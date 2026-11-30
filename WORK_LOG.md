@@ -2,6 +2,20 @@
 
 Chronological record of notable decisions and merges.
 
+### 2026-11-30
+
+- **PR #949**: refactor(tally): split voxel.rs into csv and vtk submodules
+- **Issue #948** (closed): Extract CSV, damage-export, and VTK text codecs from tally/voxel.rs
+- **PR #936**: test: share ELF setup and typed resolution in electron input tests
+- **Issue #935** (closed): Share fixture setup and resolution in electron input unit tests
+- **PR #947**: refactor(ion): split bca/mod.rs into beam, types and setup submodules
+- **Issue #946** (closed): Simplify: split 2,464-line ion/bca/mod.rs into sibling beam, types, and setup modules
+- **Issue #945** (closed): Loom resync imports private sibling-project names into this public repo's .loom/ surfaces
+
+### 2026-11-29
+
+- **PR #944**: chore: resync installed Loom surfaces
+
 ### 2026-11-26
 
 - **PR #939**: refactor(electron): split transport.rs into types/tally/sampling
