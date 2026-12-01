@@ -4,6 +4,8 @@ Chronological record of notable decisions and merges.
 
 ### 2026-11-30
 
+- **PR #952**: refactor(tally): split psf.rs into binning/model/fit/report modules
+- **Issue #951** (closed): Split tally/psf.rs (1448 lines) into submodules
 - **PR #949**: refactor(tally): split voxel.rs into csv and vtk submodules
 - **Issue #948** (closed): Extract CSV, damage-export, and VTK text codecs from tally/voxel.rs
 - **PR #936**: test: share ELF setup and typed resolution in electron input tests
