@@ -2,6 +2,12 @@
 
 Chronological record of notable decisions and merges.
 
+### 2026-12-02
+
+- **PR #956**: refactor: split ion::dynamic::grid2d into target and tally submodules
+- **PR #954**: Bump Repo Skills 0.26.1 -> 0.27.3
+- **Issue #955** (closed): Simplify: split 1,513-line ion/dynamic/grid2d.rs into sibling target and tally modules
+
 ### 2026-11-30
 
 - **PR #952**: refactor(tally): split psf.rs into binning/model/fit/report modules
