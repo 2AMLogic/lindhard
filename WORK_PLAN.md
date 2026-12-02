@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-11-28T05:47:01Z (snapshot; compare against live labels)_
+_Generated: 2026-12-02T17:13:26Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -182,13 +182,13 @@ _None._
 
 `loom:issue` issues an open linked PR already holds — native admission would refuse them (`OPEN_PR`); listed with the PR and its stage, not counted above.
 
-- **#562**: [Photon channel #548] A: photon transport with cited attenuation data and per-layer photon dose — open PR #631 (held)
+_None._
 
 ## In Progress
 
 Issues currently being built (`loom:building`).
 
-- **#935**: Share fixture setup and resolution in electron input unit tests
+- **#562**: [Photon channel #548] A: photon transport with cited attenuation data and per-layer photon dose
 
 ## PRs Awaiting Review
 
@@ -200,7 +200,7 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#936**: test: share ELF setup and typed resolution in electron input tests — closes #935
+_None._
 
 ## Proposed
 
@@ -258,7 +258,7 @@ Issues carrying `loom:curated`.
 | In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 17 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 1 |
+| Approved PRs awaiting merge | 0 |
 | Curated | 27 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 6 |
