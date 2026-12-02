@@ -332,6 +332,17 @@ pub fn build_shell_channel_tables(
     binding_provenance: &str,
 ) -> Result<ShellResolvedTables, InelasticTableError> {
     let valence = build_inelastic_table(channels.valence(), material, options)?;
+    let shells = build_inner_shell_tables(channels, material, options, binding_provenance)?;
+    Ok(ShellResolvedTables { valence, shells })
+}
+
+/// Build the inner-shell channels in order, flooring each loss at its binding energy.
+pub(crate) fn build_inner_shell_tables(
+    channels: &ShellResolvedChannels,
+    material: &Material,
+    options: &InelasticTableOptions,
+    binding_provenance: &str,
+) -> Result<Vec<ShellChannelTable>, InelasticTableError> {
     let mut shells = Vec::with_capacity(channels.inner_shells().len());
     for (i, s) in channels.inner_shells().iter().enumerate() {
         let b = s.binding_energy_ev;
@@ -360,7 +371,7 @@ pub fn build_shell_channel_tables(
             table,
         )?);
     }
-    Ok(ShellResolvedTables { valence, shells })
+    Ok(shells)
 }
 
 /// Inverse mean free paths, the (refined) probability grid and the quantile

@@ -554,3 +554,58 @@ fn shell_channel_tables_are_deterministic_and_refuse_exchange() {
         build_shell_channel_tables(&c, &silicon_label(), &options, BINDING_PROVENANCE).is_err()
     );
 }
+
+#[test]
+fn assembled_shell_tables_match_the_combined_builder() {
+    use lindhard::electron::inelastic::table::{EnergyAxis, RateRefinement};
+    use lindhard::electron::inelastic::{hydrogenic_shell_elfs, ShellElfGrid};
+    use lindhard::input::electron::{assemble, ElectronInput, ResolvedInnerShells};
+    use std::path::Path;
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/electron");
+    let input = std::fs::read_to_string(dir.join("e_10keV_si.toml")).unwrap();
+    let mut r = ElectronInput::from_toml_str(&input)
+        .unwrap()
+        .resolve_in(&dir)
+        .unwrap();
+    r.table_energy_ev = vec![10.0, 30.0, 400.0, 2500.0];
+    assert!(assemble::shell_tables(&r, &r.materials[0])
+        .unwrap()
+        .is_empty());
+
+    let subshells = [Subshell::from_label("L3").unwrap(), Subshell::K];
+    let binding = synthetic_table();
+    let m = &r.materials[0];
+    let density = m.material.number_density_of(14).unwrap();
+    let shells = hydrogenic_shell_elfs(
+        m.optical_elf.material(),
+        &binding,
+        &subshells.map(|s| (14, s, density)),
+        ShellElfGrid::default(),
+    )
+    .unwrap();
+    let fermi_ev = m.band.as_ref().unwrap().min_excitation_ev();
+    let valence = SinglePolePenn::new(m.optical_elf.clone())
+        .with_fermi_energy_ev(fermi_ev)
+        .unwrap();
+    let channels = ShellResolvedChannels::new(valence, shells).unwrap();
+    let options = InelasticTableOptions::new(r.table_energy_ev.clone())
+        .with_axis(EnergyAxis::BandBottom)
+        .with_rate_refinement(RateRefinement::default());
+    let expected =
+        build_shell_channel_tables(&channels, &m.material, &options, binding.provenance()).unwrap();
+
+    r.materials[0].inner_shells = Some(ResolvedInnerShells {
+        subshells: subshells.to_vec(),
+        binding,
+        binding_file: None,
+    });
+    assert_eq!(
+        assemble::shell_tables(&r, &r.materials[0]).unwrap(),
+        expected.shells
+    );
+    assert_eq!(
+        assemble::material_tables(&r).unwrap().shells,
+        vec![expected.shells]
+    );
+}

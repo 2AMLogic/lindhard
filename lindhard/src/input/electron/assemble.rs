@@ -43,7 +43,7 @@ use crate::electron::elastic::table::{
 };
 use crate::electron::elastic::{ElasticError, SalvatDhfs, SolverOptions};
 use crate::electron::inelastic::table::{
-    build_inelastic_table_for_model, build_shell_channel_tables, EnergyAxis, InelasticTableError,
+    build_inelastic_table_for_model, build_inner_shell_tables, EnergyAxis, InelasticTableError,
     InelasticTableOptions, RateRefinement,
 };
 use crate::electron::inelastic::{
@@ -236,8 +236,7 @@ pub fn inelastic_table(
 /// The inner-shell channel tables of one material (`inner_shells` given):
 /// one hydrogenic channel per requested subshell of every element, each
 /// tabulated with the valence channel's single-pole model on the axis of
-/// the inelastic table. The valence table of the result is not used: the
-/// run keeps the material's own inelastic table, which is the same build.
+/// the material's inelastic table.
 ///
 /// Empty for a material without `inner_shells`.
 pub fn shell_tables(
@@ -268,9 +267,12 @@ pub fn shell_tables(
     let channels = ShellResolvedChannels::new(valence, shells)?;
     let mut options = InelasticTableOptions::new(r.table_energy_ev.clone()).with_axis(axis);
     options.rate_refinement = rate_refinement(r, m);
-    let built =
-        build_shell_channel_tables(&channels, &m.material, &options, i.binding.provenance())?;
-    Ok(built.shells)
+    Ok(build_inner_shell_tables(
+        &channels,
+        &m.material,
+        &options,
+        i.binding.provenance(),
+    )?)
 }
 
 /// The rate refinement of the inelastic table of `m` (#339): the library's
