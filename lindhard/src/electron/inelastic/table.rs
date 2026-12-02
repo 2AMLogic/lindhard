@@ -302,6 +302,7 @@ mod density;
 mod refine;
 mod sampler;
 
+pub(crate) use build::build_inner_shell_tables;
 pub use build::{
     build_inelastic_table, build_inelastic_table_for_model, build_shell_channel_tables,
     default_probability_grid, InelasticTableOptions, ShellResolvedTables,
