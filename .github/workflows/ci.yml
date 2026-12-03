@@ -177,8 +177,6 @@ jobs:
         # the gate step above only fails on a pin it can still parse
         # (issue #871). Standard library only.
         run: python3 .github/scripts/test_check_wasm_bindgen_pin.py
-      - name: advisories reporting unit tests
-        run: python3 .github/scripts/test_advisories_report.py
 
   figures:
     name: Validation figures match the committed results

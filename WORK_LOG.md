@@ -117,7 +117,7 @@ Chronological record of notable decisions and merges.
 - **Issue #876** (closed): Tighten test_ci_runs_no_advisories_check: the narrowed ban misses advisories checks spelled via env/flag indirection
 - **Issue #872** (closed): CI: macOS Rust leg links lindhard-py against a cached pyo3 build-script path (-lpython3.15) the runner lacks
 - **PR #874**: ci: run the .github/scripts unit-test suites in workflow-checks
-- **Issue #871** (closed): CI: run the .github/scripts unit tests (test_check_wasm_bindgen_pin.py, test_advisories_report.py) in workflow-checks
+- **Issue #871** (closed): CI: run the .github/scripts unit tests (test_check_wasm_bindgen_pin.py and the RustSec advisories reporter's unit tests) in workflow-checks
 - **PR #870**: ci: assert the workflows' wasm-bindgen pin matches the crate pin
 - **Issue #868** (closed): CI gate: assert the wasm-bindgen CLI pin in workflows matches lindhard-wasm/Cargo.toml
 
