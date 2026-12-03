@@ -149,12 +149,12 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-03T08:12:40Z (snapshot; compare against live labels)_
+_Generated: 2026-12-03T18:11:05Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-- **#966**: ci: remove the scheduled advisories workflow, its reporter and tests *(held: champion critical-file hold)*
+_None._
 
 ## Very Important
 
@@ -182,13 +182,13 @@ _None._
 
 `loom:issue` issues an open linked PR already holds — native admission would refuse them (`OPEN_PR`); listed with the PR and its stage, not counted above.
 
-- **#562**: [Photon channel #548] A: photon transport with cited attenuation data and per-layer photon dose — open PR #631 (held)
+_None._
 
 ## In Progress
 
 Issues currently being built (`loom:building`).
 
-- **#965**: Remove the weekly advisories workflow; fleet scanning moves to 2am
+- **#562**: [Photon channel #548] A: photon transport with cited attenuation data and per-layer photon dose
 
 ## PRs Awaiting Review
 
@@ -200,7 +200,7 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#966**: ci: remove the scheduled advisories workflow, its reporter and tests — closes #965 *(held: champion critical-file hold)*
+_None._
 
 ## Proposed
 
@@ -232,7 +232,6 @@ Issues carrying `loom:curated`.
 - **#827**: Live-verify the #809 prose-only CI path gate on the forge *(curated)* *(held)*
 - **#841**: CI: measure !cancelled() vs the gate's fail-closed promise before replacing always() (measured: always() defeats cancel-in-progress, ~130 runner-min per superseded push) *(curated)* *(held)*
 - **#849**: CI: the macOS rust test step is ~96% of a 40-44 min job and growing — profile what dominates it *(curated)* *(held)*
-- **#965**: Remove the weekly advisories workflow; fleet scanning moves to 2am *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -250,15 +249,15 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 1 |
+| Operator merge-risk holds | 0 |
 | Very important | 1 |
 | Important | 5 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
 | In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 17 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 1 |
-| Curated | 27 |
+| Approved PRs awaiting merge | 0 |
+| Curated | 26 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->

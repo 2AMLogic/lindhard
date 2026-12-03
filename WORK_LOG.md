@@ -6,6 +6,8 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-03
 
+- **PR #966**: ci: remove the scheduled advisories workflow, its reporter and tests
+- **Issue #965** (closed): Remove the weekly advisories workflow; fleet scanning moves to 2am
 - **PR #971**: fix: run the same fast validation suites locally and in CI
 - **Issue #970** (closed): Share the fast validation test list between CI and local runs
 - **PR #972**: refactor(cli): split output.rs into summary, csv and dynamic submodules
