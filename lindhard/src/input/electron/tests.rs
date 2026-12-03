@@ -191,6 +191,83 @@ fn errors_name_the_field() {
     assert!(e.contains("no polarizability for Si"), "{e}");
 }
 
+/// The three stack shapes — finite layers only, a substrate only and finite
+/// layers over a substrate — give the same regions, in order, in the stack
+/// and in the layer list, at the nm-to-m depths, and each layer points at
+/// its material's entry.
+#[test]
+fn stack_shapes_build_regions_in_order() {
+    let d = dir_with_elf("stack-shapes");
+    let text = |target: &str| {
+        GOOD.replace(
+            "[target]\nsubstrate = \"Si\"\n",
+            &format!("[electron.materials.C]\noptical_elf = \"elf.toml\"\n\n{target}"),
+        )
+    };
+    let si = "[[target.layers]]\nmaterial = \"Si\"\nthickness_nm = 10.0\n";
+    let c = "[[target.layers]]\nmaterial = \"C\"\nthickness_nm = 2.5\n";
+    let substrate = "[target]\nsubstrate = \"Si\"\n";
+    let inf = f64::INFINITY;
+    let cases = [
+        (
+            "finite layers only",
+            format!("{si}{c}"),
+            vec!["Si", "C"],
+            vec![0, 1],
+            vec![0.0, 10e-9, 12.5e-9],
+            Some(12.5e-9),
+        ),
+        (
+            "substrate only",
+            substrate.to_string(),
+            vec!["Si"],
+            vec![0],
+            vec![0.0, inf],
+            None,
+        ),
+        (
+            "finite layers over a substrate",
+            format!("{substrate}{si}{c}"),
+            vec!["Si", "C", "Si"],
+            vec![0, 1, 0],
+            vec![0.0, 10e-9, 12.5e-9, inf],
+            None,
+        ),
+    ];
+    for (shape, target, sources, material, faces, back_face) in cases {
+        let r = resolve(&d, &text(&target)).unwrap();
+        assert_eq!(
+            r.layers
+                .iter()
+                .map(|l| l.source.as_str())
+                .collect::<Vec<_>>(),
+            sources,
+            "{shape}"
+        );
+        assert_eq!(r.layer_material, material, "{shape}");
+        let stack = &r.stack;
+        assert_eq!(stack.layers().len(), sources.len(), "{shape}");
+        assert_eq!(stack.back_face_m(), back_face, "{shape}");
+        for (i, l) in stack.layers().iter().enumerate() {
+            let at = format!("{shape}: region {i}");
+            assert_eq!(l.material().name(), Some(sources[i]), "{at}");
+            assert_eq!(l.material(), &r.layers[i].material, "{at}");
+            assert_eq!(l.front_m(), faces[i], "{at}");
+            assert_eq!(l.back_m(), faces[i + 1], "{at}");
+            assert_eq!(r.materials[r.layer_material[i]].name, sources[i], "{at}");
+        }
+    }
+    // A bad thickness names the indexed layer's key.
+    let e = resolve(&d, &text(&format!("{si}{}", c.replace("2.5", "-2.5")))).unwrap_err();
+    assert_eq!(
+        e,
+        InputError::Invalid {
+            field: "target.layers[1].thickness_nm".to_string(),
+            message: "-2.5 nm must be finite and positive".to_string(),
+        }
+    );
+}
+
 /// `fermi_energy_ev` sets the inelastic tables of materials without a
 /// band; with a band the table takes the band's Fermi energy, so a
 /// nonzero value is refused instead of counted twice (#241).

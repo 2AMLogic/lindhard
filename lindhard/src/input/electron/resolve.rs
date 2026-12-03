@@ -18,7 +18,8 @@ use crate::electron::transport::{
 use crate::elements::element_by_symbol;
 use crate::geometry::Stack;
 use crate::input::{
-    divergence_from_spec, invalid, read_data_file, resolve_material, InputError, ResolvedLayer,
+    divergence_from_spec, invalid, planar_stack, read_data_file, InputError, PlanarLayers,
+    ResolvedLayer,
 };
 use crate::ion::crystal::Divergence;
 use crate::material::Material;
@@ -621,41 +622,9 @@ impl ElectronInput {
                 "needs at least one [[target.layers]] entry or a substrate",
             ));
         }
-        let mut layers = Vec::new();
-        let mut fields = Vec::new();
-        let mut thick = Vec::new();
-        for (i, l) in tg.layers.iter().enumerate() {
-            let field = format!("target.layers[{i}]");
-            if !finite_pos(l.thickness_nm) {
-                return Err(invalid(
-                    format!("{field}.thickness_nm"),
-                    format!("{} nm must be finite and positive", l.thickness_nm),
-                ));
-            }
-            let f = format!("{field}.material");
-            layers.push(resolve_material(&self.materials, &f, &l.material)?);
-            fields.push(f);
-            thick.push(l.thickness_nm * NM);
-        }
-        if let Some(sub) = &tg.substrate {
-            layers.push(resolve_material(&self.materials, "target.substrate", sub)?);
-            fields.push("target.substrate".to_string());
-        }
-        let substrate = tg.substrate.as_ref().map(|_| {
-            layers
-                .last()
-                .expect("substrate pushed last")
-                .material
-                .clone()
-        });
-        let finite: Vec<(Material, f64)> = layers
-            .iter()
-            .zip(&thick)
-            .map(|(l, &t)| (l.material.clone(), t))
-            .collect();
-        let stack =
-            Stack::new(finite, substrate).map_err(|err| invalid("target", err.to_string()))?;
-        Ok((stack, layers, fields))
+        let planar = PlanarLayers::resolve(&self.materials, tg)?;
+        let stack = planar_stack(&planar.layers, &planar.thick)?;
+        Ok((stack, planar.layers, planar.fields))
     }
 
     /// Electron data, one entry per material name the target uses. Returns

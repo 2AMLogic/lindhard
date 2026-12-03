@@ -1,7 +1,7 @@
 //! Validation and resolution: turns an [`Input`] into the engine's types.
 
 use crate::elements::{element_by_symbol, symbol};
-use crate::geometry::{Csg, CsgGeometry, Geometry, GeometryError, Stack};
+use crate::geometry::{Csg, CsgGeometry, Geometry, GeometryError};
 use crate::ion::bca::{
     BcaConfig, Beam, CrystalTarget, ElectronicLoss, EnergySpectrum, MeanFreePath, Thermal,
     MAX_WEAK_COLLISIONS,
@@ -228,14 +228,7 @@ fn build_target(parts: &TargetParts) -> Result<Target, InputError> {
         }
         Ok(Target::Csg(g))
     } else {
-        let mut finite = Vec::with_capacity(parts.thick.len());
-        let mut it = parts.layers.iter();
-        for &th in &parts.thick {
-            finite.push((it.next().expect("one per layer").material.clone(), th));
-        }
-        let substrate = it.next().map(|l| l.material.clone());
-        let stack = Stack::new(finite, substrate).map_err(|e| invalid("target", e.to_string()))?;
-        Ok(Target::Stack(stack))
+        planar_stack(&parts.layers, &parts.thick).map(Target::Stack)
     }
 }
 
@@ -718,30 +711,13 @@ impl Input {
                  [[target.solids]]",
             ));
         }
+        let planar = PlanarLayers::resolve(&self.materials, t)?;
         let mut parts = TargetParts {
             shapes: Vec::with_capacity(t.solids.len()),
-            layers: Vec::with_capacity(t.layers.len() + t.solids.len() + 1),
-            fields: Vec::with_capacity(t.layers.len() + t.solids.len() + 1),
-            thick: Vec::with_capacity(t.layers.len()),
+            layers: planar.layers,
+            fields: planar.fields,
+            thick: planar.thick,
         };
-        for (i, l) in t.layers.iter().enumerate() {
-            let field = format!("target.layers[{i}]");
-            if !finite_pos(l.thickness_nm) {
-                return Err(invalid(
-                    format!("{field}.thickness_nm"),
-                    format!("{} nm must be finite and positive", l.thickness_nm),
-                ));
-            }
-            parts
-                .layers
-                .push(self.material(&format!("{field}.material"), &l.material)?);
-            parts.fields.push(format!("{field}.material"));
-            parts.thick.push(l.thickness_nm * 1e-9);
-        }
-        if let Some(s) = &t.substrate {
-            parts.layers.push(self.material("target.substrate", s)?);
-            parts.fields.push("target.substrate".to_string());
-        }
         for (i, s) in t.solids.iter().enumerate() {
             let field = format!("target.solids[{i}]");
             parts.shapes.push(solid_csg(&s.shape(), &field)?);

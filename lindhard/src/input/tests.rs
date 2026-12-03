@@ -392,6 +392,124 @@ fn negative_thickness_is_named() {
     assert_eq!(field(&e), "target.layers[0].thickness_nm");
 }
 
+/// The three stack shapes — finite layers only, a substrate only and finite
+/// layers over a substrate — give the same regions, in order, in the
+/// resolved layers and in the built geometry, at the nm-to-m depths; the
+/// geometry's materials carry the energy overrides and the tuning, so it is
+/// built from the tuned layers and not before them.
+#[test]
+fn stack_shapes_build_the_same_regions_into_the_geometry() {
+    let si = "[[target.layers]]\nmaterial = \"Si\"\nthickness_nm = 10.0\n";
+    let c = "[[target.layers]]\nmaterial = \"C\"\nthickness_nm = 2.5\n";
+    let substrate = "[target]\nsubstrate = \"Si\"\n";
+    let text = |target: &str| {
+        let c_energies = if target.contains(c) {
+            "[physics.energies.C]\ne_d_ev = 20.0\n"
+        } else {
+            ""
+        };
+        format!(
+            r#"
+[beam]
+ion = "B"
+energy_ev = 5000.0
+
+{target}
+
+[physics]
+primary_cutoff_ev = 5.0
+recoil_cutoff_ev = 2.0
+[physics.energies.Si]
+e_d_ev = 15.0
+{c_energies}
+[run]
+ions = 10
+seed = 1
+"#
+        )
+    };
+    let inf = f64::INFINITY;
+    let cases = [
+        (
+            "finite layers only",
+            format!("{si}{c}"),
+            vec!["Si", "C"],
+            vec![0.0, 10e-9, 12.5e-9],
+            Some(12.5e-9),
+        ),
+        (
+            "substrate only",
+            substrate.to_string(),
+            vec!["Si"],
+            vec![0.0, inf],
+            None,
+        ),
+        (
+            "finite layers over a substrate",
+            format!("{substrate}{si}{c}"),
+            vec!["Si", "C", "Si"],
+            vec![0.0, 10e-9, 12.5e-9, inf],
+            None,
+        ),
+    ];
+    for (shape, target, sources, faces, back_face) in cases {
+        let r = Input::from_toml_str(&text(&target))
+            .unwrap()
+            .resolve()
+            .unwrap();
+        assert_eq!(
+            r.layers
+                .iter()
+                .map(|l| l.source.as_str())
+                .collect::<Vec<_>>(),
+            sources,
+            "{shape}"
+        );
+        let stack = r.stack().unwrap();
+        assert_eq!(stack.layers().len(), sources.len(), "{shape}");
+        assert_eq!(stack.back_face_m(), back_face, "{shape}");
+        for (i, l) in stack.layers().iter().enumerate() {
+            let at = format!("{shape}: region {i}");
+            assert_eq!(l.material().name(), Some(sources[i]), "{at}");
+            assert_eq!(l.front_m(), faces[i], "{at}");
+            assert_eq!(l.back_m(), faces[i + 1], "{at}");
+            assert_eq!(l.material(), &r.layers[i].material, "{at}");
+            let (z, e_d) = match sources[i] {
+                "Si" => (14u8, 15.0),
+                "C" => (6, 20.0),
+                other => panic!("{other}"),
+            };
+            assert_eq!(l.material().displacement_energy_ev(z).unwrap(), e_d, "{at}");
+        }
+    }
+    // The tuning reaches the geometry as well: each region's surface binding
+    // energy is multiplied there, as it is in the resolved layers.
+    let plain = Input::from_toml_str(&text(&format!("{substrate}{si}")))
+        .unwrap()
+        .resolve()
+        .unwrap();
+    let tuned = resolve_fix(
+        &with_tuning(&text(&format!("{substrate}{si}")), "fixture"),
+        &[FIX],
+    )
+    .unwrap();
+    assert_eq!(tuned.stack().unwrap().layers().len(), 2);
+    for i in [0, 1] {
+        let geom_es = |r: &Resolved| {
+            r.stack().unwrap().layers()[i]
+                .material()
+                .surface_binding_energy_ev(14)
+                .unwrap()
+        };
+        assert_eq!(geom_es(&tuned), geom_es(&plain) * 1.25, "region {i}");
+        assert_eq!(
+            tuned.stack().unwrap().layers()[i].material(),
+            &tuned.layers[i].material,
+            "region {i}"
+        );
+    }
+}
+
 #[test]
 fn value_errors_name_their_field() {
     let cases = [
