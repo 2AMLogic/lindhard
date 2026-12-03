@@ -1431,9 +1431,10 @@ lock, so do not point one at a directory a current run is writing.
 A cached table is the built one bit for bit (the TOML cache form round-trips
 every `f64`), so outputs do not depend on whether the tables were built or
 read, nor on the thread count. Only `physics.materials.*_table.source` and
-`.cache`, and the timings in `run`, differ. `lindhard-cli/tests/examples.rs`
-checks a building run, a storing run and reading runs on 1 and 8 threads
-against each other; `lindhard-cli/tests/table_cache_concurrency.rs` checks
+`.cache`, and the timings in `run`, differ.
+`lindhard-cli/tests/examples/table_cache.rs` checks a building run, a storing
+run and reading runs on 1 and 8 threads against each other;
+`lindhard-cli/tests/table_cache_concurrency.rs` checks
 the concurrency contract above (threads and processes on one cold entry
 build once, different entries build at the same time, a killed holder does
 not block, a read-only cache serves its entries and refuses a miss). Remove the directory to reclaim space; nothing else prunes it.
@@ -1674,9 +1675,9 @@ For an electron run the same holds for `electron_summary.json` (apart from
 thread count, and histories run in chunks of a fixed size (16, recorded as
 `physics.transport.chunk_size`) merged in chunk order.
 `lindhard-cli/tests/examples.rs` checks this on 1 and 4 threads (1, 2 and 8
-for the dynamic example; 1 and 4 for the electron example, and with
-`--table-cache` 1 and 8). Floats are
-written in shortest round-trip form.
+for the dynamic example; 1 and 4 for the electron example), and its child
+module `lindhard-cli/tests/examples/table_cache.rs` with `--table-cache` on 1
+and 8. Floats are written in shortest round-trip form.
 
 ## Compatibility and extension
 
