@@ -1,4 +1,5 @@
-//! The resolved run: [`Resolved`], its parts and the shared material resolver.
+//! The resolved run: [`Resolved`], its parts, and the material and planar
+//! layer resolvers shared with the electron input.
 
 use crate::elements::element_by_symbol;
 use crate::geometry::{CsgGeometry, Geometry, Stack};
@@ -188,6 +189,76 @@ pub fn resolve_material(
             })
         }
     }
+}
+
+/// The planar part of a `[target]` resolved: its finite layers, front to
+/// back, and its optional substrate behind them. Shared by the ion input and
+/// the electron input ([`super::electron`]), whose layer stacks are
+/// collected the same way.
+pub(crate) struct PlanarLayers {
+    /// The resolved layers in region order, the substrate last.
+    pub(crate) layers: Vec<ResolvedLayer>,
+    /// The input key of each layer's material, for error messages.
+    pub(crate) fields: Vec<String>,
+    /// The thickness of each finite layer, in metres.
+    pub(crate) thick: Vec<f64>,
+}
+
+impl PlanarLayers {
+    /// Resolve the finite layers and the substrate of `t` against
+    /// `materials`: every thickness must be finite and positive (an error
+    /// names the layer's key) and the substrate is appended behind the
+    /// layers. A target with neither gives empty lists; which target kinds
+    /// are allowed is the caller's check.
+    pub(crate) fn resolve(
+        materials: &BTreeMap<String, MaterialSpec>,
+        t: &TargetSpec,
+    ) -> Result<Self, InputError> {
+        let mut p = Self {
+            layers: Vec::with_capacity(t.layers.len() + 1),
+            fields: Vec::with_capacity(t.layers.len() + 1),
+            thick: Vec::with_capacity(t.layers.len()),
+        };
+        for (i, l) in t.layers.iter().enumerate() {
+            let field = format!("target.layers[{i}]");
+            if !(l.thickness_nm.is_finite() && l.thickness_nm > 0.0) {
+                return Err(invalid(
+                    format!("{field}.thickness_nm"),
+                    format!("{} nm must be finite and positive", l.thickness_nm),
+                ));
+            }
+            let f = format!("{field}.material");
+            p.layers.push(resolve_material(materials, &f, &l.material)?);
+            p.fields.push(f);
+            p.thick.push(l.thickness_nm * 1e-9);
+        }
+        if let Some(s) = &t.substrate {
+            p.layers
+                .push(resolve_material(materials, "target.substrate", s)?);
+            p.fields.push("target.substrate".to_string());
+        }
+        Ok(p)
+    }
+}
+
+/// The layer stack of resolved planar layers: the first `thick.len()` layers
+/// are the finite layers, with those thicknesses (in metres), and one more
+/// layer, if any, is the semi-infinite substrate behind them. Separate from
+/// [`PlanarLayers::resolve`] so the ion input can apply its energy overrides
+/// and tuning to the layers first and build its geometry from the tuned
+/// materials.
+pub(crate) fn planar_stack(layers: &[ResolvedLayer], thick: &[f64]) -> Result<Stack, InputError> {
+    let (finite, rest) = layers.split_at(thick.len());
+    debug_assert!(rest.len() <= 1, "at most a substrate behind the layers");
+    Stack::new(
+        finite
+            .iter()
+            .zip(thick)
+            .map(|(l, &t)| (l.material.clone(), t))
+            .collect(),
+        rest.first().map(|l| l.material.clone()),
+    )
+    .map_err(|e| invalid("target", e.to_string()))
 }
 
 /// The electronic stopping model for a choice. For
