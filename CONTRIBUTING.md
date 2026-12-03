@@ -284,46 +284,24 @@ the workflow wiring have offline tests:
 
 ## Dependency advisories
 
-The weekly [`advisories`](.github/workflows/advisories.yml) workflow (also
-runnable by `workflow_dispatch`) runs `cargo deny check advisories` against the
-RustSec database, with the policy in the `[advisories]` table of `deny.toml`. It
-is not a pull-request workflow and not a required check, on purpose: the
-database changes without any commit here, so a PR-time check would fail
-unrelated PRs on a newly published advisory. `ci.yml` runs only
-`cargo deny check licenses sources`. That constraint is enforced by a
-static guard: the `BANNED_TOKENS` check in `test_advisories_report.py`
-(run in ci.yml's `workflow-checks` job) fails any step or `env` in
-`ci.yml` mentioning the common spellings — the `cargo deny check
-advisories` family, `cargo audit`, the hyphenated `cargo-audit` binary,
-or the `rustsec/audit-check` action. The guard is defence-in-depth, not
-an adversarial sandbox: it catches these spellings and no others, and
-further spellings are not chased — this list is final.
+`ci.yml` runs only `cargo deny check licenses sources`, never the advisory
+check: the RustSec database changes without any commit here, so a PR-time
+check would fail unrelated PRs on a newly published advisory. No scheduled
+workflow in this repository runs it either: the weekly `advisories` workflow
+and its tracking-issue reporter were removed on the operator's ruling of
+2026-12-03 (#965), and fleet-wide dependency-advisory scanning, run once from
+2am instead of per repository, is tracked in
+[2AMLogic/2am#9189](https://github.com/2AMLogic/2am/issues/9189). The
+`[advisories]` table of `deny.toml` stays as the statement of policy for
+that check.
 
-The workflow pins its own cargo-deny (`CARGO_DENY_VERSION` in `advisories.yml`),
-newer than the one in `ci.yml`: 0.18.2 cannot load the current database
-(`unsupported CVSS version: 4.0`). Keep `deny.toml` parseable by both.
-
-**Reading the report.** A failing run opens, reopens or comments on the single
-tracking issue (identified by the hidden `<!-- advisories-tracking -->` marker in
-its body); each comment carries the commit SHA and run URL, and the run log lists
-the advisory IDs. A green run comments "recovered" and closes the issue. A red
-run with a reporting error (API failure, or more than one issue carrying the
-marker) needs that fixed first: remove the marker from all but one issue, then
-re-run. Never create a second tracking issue by hand.
-
-**Responding.** Reproduce with `cargo deny check advisories`, then update the
-affected crate (`cargo update -p <crate>`), or replace it. If an advisory truly
-does not apply, add it to `ignore` in `deny.toml` in a pull request, with the
+**Responding.** Reproduce by hand with `cargo deny check advisories`, which
+needs a cargo-deny newer than the PR job's 0.18.2 pin (0.18.2 cannot load the
+current database: `unsupported CVSS version: 4.0`). Then update the affected
+crate (`cargo update -p <crate>`), or replace it. If an advisory truly does
+not apply, add it to `ignore` in `deny.toml` in a pull request, with the
 advisory ID and a comment giving the reason and what would let the entry go.
 Never ignore without both.
-
-To check the reporting path live, dispatch the workflow with `simulate-failure`
-set to true, confirm the tracking issue is created, dispatch it again and confirm
-no second issue appears, then dispatch a normal run and confirm the recovery
-comment and closure. The reporting logic and the workflow wiring have offline
-tests: `python3 .github/scripts/test_advisories_report.py` (needs PyYAML). All
-`.github/scripts/test_*.py` suites run in the `workflow-checks` job of
-[`ci.yml`](.github/workflows/ci.yml).
 
 ## Prose-only pull requests skip the Rust and Python suites
 
@@ -356,7 +334,8 @@ it here.
 - Every dependency must be permissively licensed and come from crates.io.
   `cargo deny check licenses sources` enforces both in CI, and `deny.toml`
   holds the allowlist. Known-vulnerable, yanked and unmaintained crates are
-  reported weekly, not gated per PR (see "Dependency advisories" above).
+  not gated per PR, and no workflow in this repository reports them (see
+  "Dependency advisories" above).
 - **Reproducibility is a feature.** Every random draw comes from a counter-based
   stream keyed on (seed, particle index), so a run gives the same bits on 1
   thread or 64. A PR that breaks this needs a test showing why it must. The invariant is
