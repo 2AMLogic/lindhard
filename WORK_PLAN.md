@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-02T17:13:26Z (snapshot; compare against live labels)_
+_Generated: 2026-12-03T00:11:56Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -236,7 +236,7 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-- **#930**: Skip the discarded valence table build during inner-shell assembly *(hermit)* *(held)*
+_None._
 
 ## Epics
 
@@ -244,7 +244,6 @@ Issues carrying `loom:curated`.
 - **#12**: Epic: M2, crystalline implant (channeling, damage accumulation, amorphization)
 - **#22**: Epic: M3, dynamic composition (fluence-dependent targets) *(held)*
 - **#25**: Epic: 2D/3D target geometry and layout cross-sections
-- **#28**: Epic: Python and WASM bindings *(held)*
 - **#548**: Photon channel for electron runs: bremsstrahlung and characteristic x-rays, and the dose they carry beyond the electron range
 
 ## Backlog Balance
@@ -260,8 +259,8 @@ Issues carrying `loom:curated`.
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 27 |
-| Architect / Hermit proposals | 1 |
-| Active epics | 6 |
+| Architect / Hermit proposals | 0 |
+| Active epics | 5 |
 <!-- guide:plan-body:end -->
 
 ## Done
