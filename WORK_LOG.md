@@ -6,6 +6,9 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-03
 
+- **Issue #199** (closed): CI: add a RustSec advisories gate to cargo-deny
+- **Issue #962** (closed): Share planar target resolution between ion and electron inputs
+- **PR #963**: refactor(input): share planar layer collection and stack construction
 - **Issue #854** (closed): Champion's out-of-band AC gate satisfies itself: its own ac-hold notice contains a current-head loom:ac-verified marker
 
 ### 2026-12-02
