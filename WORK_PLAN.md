@@ -149,12 +149,12 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-03T00:11:56Z (snapshot; compare against live labels)_
+_Generated: 2026-12-03T03:54:54Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-_None._
+- **#966**: ci: remove the scheduled advisories workflow, its reporter and tests *(held: champion critical-file hold)*
 
 ## Very Important
 
@@ -182,13 +182,14 @@ _None._
 
 `loom:issue` issues an open linked PR already holds — native admission would refuse them (`OPEN_PR`); listed with the PR and its stage, not counted above.
 
-_None._
+- **#562**: [Photon channel #548] A: photon transport with cited attenuation data and per-layer photon dose — open PR #631 (held)
 
 ## In Progress
 
 Issues currently being built (`loom:building`).
 
-- **#562**: [Photon channel #548] A: photon transport with cited attenuation data and per-layer photon dose
+- **#964**: Extract the table-cache cases from the CLI examples test suite
+- **#965**: Remove the weekly advisories workflow; fleet scanning moves to 2am
 
 ## PRs Awaiting Review
 
@@ -200,7 +201,7 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-_None._
+- **#966**: ci: remove the scheduled advisories workflow, its reporter and tests — closes #965 *(held: champion critical-file hold)*
 
 ## Proposed
 
@@ -213,7 +214,6 @@ Issues carrying `loom:curated`.
 - **#151**: [Epic #11] Validation: PSF fit vs a published resist PSF measurement *(curated)* *(held)*
 - **#162**: Source the PMMA optical ELF (Ritsko 1978) via a legitimate copy; ask operator about CXRO tables *(curated)* *(held)*
 - **#177**: [Epic #11] Benchmarks follow-up: quiet-machine thread scaling and Nebula CPU timings (remainder of #152) *(curated)* *(held)*
-- **#199**: CI: add a RustSec advisories gate to cargo-deny *(curated)* *(held)*
 - **#360**: Measure the build time and peak RSS of a penn-full table with band-bottom rate refinement (operator-run) *(curated)* *(held)*
 - **#409**: CI: clippy canary failing on latest stable or beta Rust *(curated)*
 - **#497**: [Epic #33] Digitize heavy-ion aggregate stopping plots (STOP<Z>xx / STOPxx<Z>) with cross-view dedup *(curated)* *(held)*
@@ -233,6 +233,7 @@ Issues carrying `loom:curated`.
 - **#827**: Live-verify the #809 prose-only CI path gate on the forge *(curated)* *(held)*
 - **#841**: CI: measure !cancelled() vs the gate's fail-closed promise before replacing always() (measured: always() defeats cancel-in-progress, ~130 runner-min per superseded push) *(curated)* *(held)*
 - **#849**: CI: the macOS rust test step is ~96% of a 40-44 min job and growing — profile what dominates it *(curated)* *(held)*
+- **#965**: Remove the weekly advisories workflow; fleet scanning moves to 2am *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -250,14 +251,14 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 0 |
+| Operator merge-risk holds | 1 |
 | Very important | 1 |
 | Important | 5 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 17 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 0 |
+| Approved PRs awaiting merge | 1 |
 | Curated | 27 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 5 |
