@@ -35,18 +35,12 @@ Stdlib `unittest` files guard the harness itself (level-3 provenance
 enforcement and the shared dataset rules, secondary-electron yield evaluation,
 electron table-coverage summing and oracle identity, the ion-run resume
 manifest, and the oracle scaffolding both level-2 runners share). They need no
-build, simulation or third-party package and run in under a second. CI runs
-them in the `validation-docs` job, and `validation/run.sh` runs them first:
+build, simulation or third-party package. The
+`validation-docs` CI job and `validation/run.sh` both run these tests before
+the real-CLI comparisons. You can run the fast tests alone from the repository root.
 
 ```sh
-python3 validation/experiments/test_run.py
-python3 validation/experiments/test_se_yield.py
-python3 validation/experiments/test_se_yield_candidates.py
-python3 validation/experiments/test_backscatter.py
-python3 validation/oracles/test_run_electron.py
-python3 validation/lib/test_lindhard_cli.py
-python3 validation/lib/test_dataset_checks.py
-python3 validation/lib/test_oracle.py
+validation/test-fast.sh
 ```
 
 ## Resuming a sweep
