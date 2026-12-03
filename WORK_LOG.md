@@ -6,6 +6,12 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-03
 
+- **PR #971**: fix: run the same fast validation suites locally and in CI
+- **Issue #970** (closed): Share the fast validation test list between CI and local runs
+- **PR #972**: refactor(cli): split output.rs into summary, csv and dynamic submodules
+- **Issue #968** (closed): Simplify: split 1,313-line lindhard-cli/src/output.rs into sibling summary, csv, and dynamic modules
+- **PR #969**: test(cli): extract table-cache cases into an examples child module
+- **Issue #964** (closed): Extract the table-cache cases from the CLI examples test suite
 - **Issue #199** (closed): CI: add a RustSec advisories gate to cargo-deny
 - **Issue #962** (closed): Share planar target resolution between ion and electron inputs
 - **PR #963**: refactor(input): share planar layer collection and stack construction

@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-03T03:54:54Z (snapshot; compare against live labels)_
+_Generated: 2026-12-03T08:12:40Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -188,7 +188,6 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#964**: Extract the table-cache cases from the CLI examples test suite
 - **#965**: Remove the weekly advisories workflow; fleet scanning moves to 2am
 
 ## PRs Awaiting Review
@@ -255,7 +254,7 @@ _None._
 | Very important | 1 |
 | Important | 5 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 2 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 17 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 1 |
