@@ -401,13 +401,15 @@ pub struct BandFill {
     pub affinity_ev: Option<f64>,
 }
 
-/// J. Robertson and R. M. Wallace, read in the authors' manuscript.
+/// J. Robertson and R. M. Wallace, read in the authors' manuscript (2026-10-08)
+/// and verified against the published journal PDF (2026-12-03, #975).
 macro_rules! robertson_wallace {
     () => {
         "J. Robertson and R. M. Wallace, \"High-K materials and metal gates for CMOS \
          applications\", Mater. Sci. Eng. R 88, 1-41 (2015), doi:10.1016/j.mser.2014.11.001, \
          read in the authors' manuscript in the University of Cambridge repository \
-         (hdl:1810/246441; page numbers are the manuscript's), opened 2026-10-08"
+         (hdl:1810/246441; manuscript page numbers first, published journal pages in \
+         brackets, verified 2026-12-03), opened 2026-10-08"
     };
 }
 
@@ -450,29 +452,32 @@ pub const BAND_DEFAULTS: &[BandDefaults] = &[
         fermi_ev: None,
         work_function_ev: None,
         valence_band_width_ev: None,
-        // Robertson and Wallace, Table 1, manuscript p. 43: "experimental
-        // band gap", Si 1.1 eV.
+        // Robertson and Wallace, Table 1, manuscript p. 43 [published p. 5]:
+        // "experimental band gap", Si 1.1 eV.
         band_gap_ev: Some(CitedValue {
             value_ev: 1.1,
             source: concat!(
                 robertson_wallace!(),
-                ", Table 1, p. 43 (experimental band gap of Si, 1.1 eV; Table 3, p. 45, also \
-                 prints 1.1 eV); cross-check: S. Tanuma, C. J. Powell and D. R. Penn, Surf. \
-                 Interface Anal. 43, 689 (2011), doi:10.1002/sia.3522, Table 1 (authors' \
-                 manuscript at NIMS MDR, p. 32), Eg = 1.1 eV, opened 2026-10-08"
+                ", Table 1, p. 43 [published p. 5] (experimental band gap of Si, 1.1 eV; Table 3, \
+                 p. 45 [published Table 3(b), p. 16], also prints 1.1 eV); cross-check: S. \
+                 Tanuma, C. J. Powell and D. R. Penn, Surf. Interface Anal. 43, 689 (2011), \
+                 doi:10.1002/sia.3522, Table 1 (authors' manuscript at NIMS MDR, p. 32), Eg = \
+                 1.1 eV, opened 2026-10-08"
             ),
         }),
-        // Robertson and Wallace, Fig. 42, manuscript p. 63: chi = 4.05 eV
-        // drawn from the vacuum level to the Si conduction band; Section 6.1,
-        // p. 20: n+ and p+ poly-Si gates have work functions of 4.05 and
-        // 5.15 eV (the two band edges), a difference of the 1.1 eV gap.
+        // Robertson and Wallace, Fig. 42, manuscript p. 63 [published p. 22]:
+        // chi = 4.05 eV drawn from the vacuum level to the Si conduction band;
+        // Section 6.1, p. 20 [published p. 22]: n+ and p+ poly-Si gates have
+        // work functions of 4.05 and 5.15 eV (the two band edges), a
+        // difference of the 1.1 eV gap.
         affinity_ev: Some(CitedValue {
             value_ev: 4.05,
             source: concat!(
                 robertson_wallace!(),
-                ", Fig. 42, p. 63 (electron affinity of Si, chi = 4.05 eV, vacuum level to \
-                 conduction band edge; the valence band edge is at 5.15 eV), and Section 6.1, \
-                 p. 20 (n+ and p+ poly-Si gate work functions 4.05 and 5.15 eV)"
+                ", Fig. 42, p. 63 [published p. 22] (electron affinity of Si, chi = 4.05 eV, \
+                 vacuum level to conduction band edge; the valence band edge is at 5.15 eV), and \
+                 Section 6.1, p. 20 [published p. 22] (n+ and p+ poly-Si gate work functions \
+                 4.05 and 5.15 eV)"
             ),
         }),
         gap: "valence band width: no source that was opened gives the bottom of the Si valence \
@@ -486,22 +491,25 @@ pub const BAND_DEFAULTS: &[BandDefaults] = &[
         fermi_ev: None,
         work_function_ev: None,
         valence_band_width_ev: None,
-        // Robertson and Wallace, Table 1, manuscript p. 43: SiO2 gap 9 eV.
+        // Robertson and Wallace, Table 1, manuscript p. 43 [published p. 5]:
+        // SiO2 gap 9 eV.
         band_gap_ev: Some(CitedValue {
             value_ev: 9.0,
             source: concat!(
                 robertson_wallace!(),
-                ", Table 1, p. 43 (experimental band gap of SiO2, 9 eV; Table 4, p. 45, prints \
-                 9.0 eV); cross-check: S. Tanuma, C. J. Powell and D. R. Penn, Surf. Interface \
-                 Anal. 17, 927 (1991), doi:10.1002/sia.740171305, Table 5 (authors' manuscript \
-                 at NIMS MDR, p. 21), Eg = 9.1 eV, opened 2026-10-08"
+                ", Table 1, p. 43 [published p. 5] (experimental band gap of SiO2, 9 eV; Table \
+                 4, p. 45 [published p. 33], prints 9.0 eV); cross-check: S. Tanuma, C. J. \
+                 Powell and D. R. Penn, Surf. Interface Anal. 17, 927 (1991), \
+                 doi:10.1002/sia.740171305, Table 5 (authors' manuscript at NIMS MDR, p. 21), \
+                 Eg = 9.1 eV, opened 2026-10-08"
             ),
         }),
         affinity_ev: None,
         gap: "electron affinity and valence band width: no source that was opened states them. \
-              Robertson and Wallace (2015), Table 1, give only the Si/SiO2 conduction band offset \
-              (3.2 eV), which equals the affinity difference only without an interface dipole \
-              (their Section 4.4), so no affinity is derived from it; see docs/data-provenance.md",
+              Robertson and Wallace (2015), Table 1 [published p. 5], give only the Si/SiO2 \
+              conduction band offset (3.2 eV), which equals the affinity difference only without \
+              an interface dipole (their Section 4.4 [published pp. 14-15]), so no affinity is \
+              derived from it; see docs/data-provenance.md",
     },
 ];
 
@@ -944,14 +952,19 @@ mod tests {
         assert_eq!(gap.value_ev, 1.1);
         for s in [
             "Robertson and R. M. Wallace",
-            "Table 1, p. 43",
+            "Table 1, p. 43 [published p. 5]",
+            "published Table 3(b), p. 16",
             "2026-10-08",
         ] {
             assert!(gap.source.contains(s), "{s:?} missing from {}", gap.source);
         }
         let chi = si.affinity_ev.expect("Si electron affinity");
         assert_eq!(chi.value_ev, 4.05);
-        for s in ["Fig. 42, p. 63", "Section 6.1", "2026-10-08"] {
+        for s in [
+            "Fig. 42, p. 63 [published p. 22]",
+            "Section 6.1, p. 20 [published p. 22]",
+            "2026-10-08",
+        ] {
             assert!(chi.source.contains(s), "{s:?} missing from {}", chi.source);
         }
         assert!(si.valence_band_width_ev.is_none(), "no cited W_v");
@@ -964,7 +977,12 @@ mod tests {
         assert_eq!(d.kind, BandKind::Insulator);
         let gap = d.band_gap_ev.expect("SiO2 band gap");
         assert_eq!(gap.value_ev, 9.0);
-        for s in ["Table 1, p. 43", "Table 5", "2026-10-08"] {
+        for s in [
+            "Table 1, p. 43 [published p. 5]",
+            "published p. 33",
+            "Table 5",
+            "2026-10-08",
+        ] {
             assert!(gap.source.contains(s), "{s:?} missing from {}", gap.source);
         }
         assert!(d.affinity_ev.is_none() && d.valence_band_width_ev.is_none());
