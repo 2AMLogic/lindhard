@@ -6,6 +6,8 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-03
 
+- **PR #977**: docs(provenance): cite CODATA 2022 and Robertson-Wallace pages
+- **Issue #975** (closed): Read the papers in the library that lindhard can use; request the ones still missing
 - **PR #966**: ci: remove the scheduled advisories workflow, its reporter and tests
 - **Issue #965** (closed): Remove the weekly advisories workflow; fleet scanning moves to 2am
 - **PR #971**: fix: run the same fast validation suites locally and in CI
