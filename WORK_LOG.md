@@ -10,6 +10,8 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-04
 
+- **PR #985**: refactor(py): forward package stub exports from the extension stub
+- **Issue #981** (closed): Forward Python package stub exports from the extension stub
 - **PR #983**: test(validation): replace the oracle's live-Git case with a mocked failed exit
 - **Issue #982** (closed): Remove the oracle failure test’s dependence on Git directory discovery
 
