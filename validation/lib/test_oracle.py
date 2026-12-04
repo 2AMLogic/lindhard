@@ -158,9 +158,9 @@ class GitOutput(unittest.TestCase):
         self.assertIsNone(oracle.git_output(None, "rev-parse", "HEAD"))
         self.assertIsNone(oracle.git_output("", "rev-parse", "HEAD"))
 
-    def test_a_directory_that_is_not_a_repository_is_none(self):
-        with tempfile.TemporaryDirectory() as d:
-            self.assertIsNone(oracle.git_output(d, "rev-parse", "HEAD"))
+    def test_a_failing_git_is_none_even_when_it_printed_something(self):
+        with mock.patch.object(oracle.subprocess, "run", lambda cmd, **k: completed(1, out="deadbeef\n")):
+            self.assertIsNone(oracle.git_output("/src", "rev-parse", "HEAD"))
 
     def test_empty_output_is_none_not_an_empty_string(self):
         with mock.patch.object(oracle.subprocess, "run", lambda cmd, **k: completed(out="\n")):
