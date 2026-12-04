@@ -10,6 +10,7 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-04
 
+- **PR #979**: Bump Repo Skills 0.27.3 -> 0.27.4
 - **PR #985**: refactor(py): forward package stub exports from the extension stub
 - **Issue #981** (closed): Forward Python package stub exports from the extension stub
 - **PR #983**: test(validation): replace the oracle's live-Git case with a mocked failed exit
