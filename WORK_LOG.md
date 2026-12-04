@@ -2,7 +2,16 @@
 
 Chronological record of notable decisions and merges.
 
+## Archives
+
+- [2026-10](work_log/WORK_LOG_2026-10.md)
+
 ## Entries
+
+### 2026-12-04
+
+- **PR #983**: test(validation): replace the oracle's live-Git case with a mocked failed exit
+- **Issue #982** (closed): Remove the oracle failure test’s dependence on Git directory discovery
 
 ### 2026-12-03
 
@@ -989,10 +998,6 @@ Chronological record of notable decisions and merges.
 - **Issue #3** (closed): Screened interatomic potentials + scattering integral (quadrature, magic formula, lookup tables)
 - **Issue #2** (closed): Deterministic per-particle RNG streams + parallel driver
 - **Issue #1** (closed): Materials, units and physical constants
-
-### 2026-10-04
-
-- **PR #13**: Public from 2026-10-04: drop private-until-M0 wording, full CI matrix
 
 ## 2026-10-07
 
