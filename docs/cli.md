@@ -1450,9 +1450,13 @@ adds an independent transport run of the same shots (see "Direct mode" below).
 ```text
 lindhard exposure --shots shots.csv \
     --psf-parameters out/electron_psf_parameters.csv \
-    --blur-m 1e-8 --x0-m -5e-7 --y0-m -5e-7 --dx-m 1e-8 --dy-m 1e-8 \
+    --blur-m 1e-8 --x0-m=-5e-7 --y0-m=-5e-7 --dx-m 1e-8 --dy-m 1e-8 \
     --nx 100 --ny 100 --threshold-fraction 0.5 -o exposure/
 ```
+
+A negative value written with an exponent takes the `=` form (`--x0-m=-5e-7`,
+not `--x0-m -5e-7`): with a space, `-5e-7` is not recognised as a number, so it
+is read as short flags and the command fails.
 
 **PSF.** Either a parameters file written by an electron run with
 `tally.psf` (`--psf-parameters`; `--model double_gaussian|triple_gaussian`
