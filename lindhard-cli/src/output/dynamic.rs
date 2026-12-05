@@ -182,7 +182,7 @@ pub fn dynamic_summary_json(r: &Resolved, d: &DynamicSimulation) -> serde_json::
                 .dynamic
                 .as_ref()
                 .is_some_and(|d| d.erosion)
-                .then(|| last.recession_m / NM),
+                .then_some(last.recession_m / NM),
         },
         files: DynamicFiles {
             steps: DYNAMIC_STEPS_FILE,

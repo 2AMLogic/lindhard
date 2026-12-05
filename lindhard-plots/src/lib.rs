@@ -188,7 +188,6 @@ pub fn write_or_check(args: &Args, rendered: &[u8], regenerate_command: &str) ->
 
 /// The exit code of a generator binary: 0 written or up to date, 1 missing or
 /// stale, 2 error (printed to stderr).
-#[must_use]
 pub fn exit_code(outcome: Result<bool>) -> ExitCode {
     match outcome {
         Ok(true) => ExitCode::SUCCESS,

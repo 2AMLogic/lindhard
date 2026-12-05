@@ -170,7 +170,7 @@ fn closed(points: Vec<[f64; 2]>) -> Contour {
         cy += (y0 + y1) * cross;
     }
     let area = a2 / 2.0;
-    let centroid = (area != 0.0).then(|| [cx / (6.0 * area), cy / (6.0 * area)]);
+    let centroid = (area != 0.0).then_some([cx / (6.0 * area), cy / (6.0 * area)]);
     Contour {
         points,
         closed: true,

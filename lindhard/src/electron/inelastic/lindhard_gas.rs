@@ -330,7 +330,7 @@ impl LindhardGas {
             }
         }
         let d = self.d_re_epsilon_dw(q, x);
-        (d > 0.0).then(|| LindhardPlasmon {
+        (d > 0.0).then_some(LindhardPlasmon {
             energy: x,
             weight: PI / d,
         })

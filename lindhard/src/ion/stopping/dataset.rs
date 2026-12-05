@@ -758,7 +758,7 @@ pub fn compare(
                     measured_ev_1e15_cm2: meas,
                     relative,
                     absolute_ev_1e15_cm2: absolute,
-                    pull: (p.sigma_ev_1e15_cm2 > 0.0).then(|| absolute / p.sigma_ev_1e15_cm2),
+                    pull: (p.sigma_ev_1e15_cm2 > 0.0).then_some(absolute / p.sigma_ev_1e15_cm2),
                 });
                 systems[slot].1.push(relative);
             }
