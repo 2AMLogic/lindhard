@@ -576,8 +576,8 @@ pub fn summary_json(
                 stopped: s.primaries_stopped,
                 backscattered: s.backscattered,
                 transmitted: s.transmitted,
-                stopped_depth_mean_nm: stopped.then(|| depth_mean / NM),
-                stopped_depth_std_nm: stopped.then(|| depth_std / NM),
+                stopped_depth_mean_nm: stopped.then_some(depth_mean / NM),
+                stopped_depth_std_nm: stopped.then_some(depth_std / NM),
             },
             recoils: Recoils {
                 displaced: s.recoils,
