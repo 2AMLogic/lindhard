@@ -8,8 +8,19 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-05
+
+- **PR #995**: docs(cli): make the exposure example run as written
+- **PR #993**: docs: backfill five 0.0.1 entries missing from the changelog
+- **PR #994**: docs(book): list every subcommand and drop the stale CSV count
+- **PR #991**: fix(clippy): use then_some and drop double must_use for newer clippy
+- **Issue #992** (closed): CLI reference: the `lindhard exposure` example fails as written (`--x0-m -5e-7` is parsed as flags)
+- **Issue #989** (closed): CHANGELOG: record five user-visible features that shipped in 0.0.1 without an entry
+- **Issue #990** (closed): Book guide: list the `exposure` and `stopping-table` subcommands and correct the output-page file count
+
 ### 2026-12-04
 
+- **PR #988**: Bump Repo Skills 0.27.4 -> 0.27.8
 - **PR #979**: Bump Repo Skills 0.27.3 -> 0.27.4
 - **PR #985**: refactor(py): forward package stub exports from the extension stub
 - **Issue #981** (closed): Forward Python package stub exports from the extension stub
@@ -968,39 +979,6 @@ Chronological record of notable decisions and merges.
 - **Issue #64** (closed): BCA: nuclear loss truncated at p_max while electronic loss is not, which over-damps low-energy recoils
 - **Issue #16** (closed): [Epic #11] Electron interaction data model + optical ELF provenance
 - **Issue #9** (closed): Benchmarks: hot-path criterion benches + ions/s vs oracles
-
-### 2026-10-05
-
-- **PR #63**: docs: repo hygiene pass (README status, stale refs, WORK_PLAN, directory READMEs)
-- **PR #62**: Validation level 3: B-in-a-Si range data, provenance enforcement, stopping-input attribution
-- **PR #60**: Docs: Biersack-Varelas join documented, not implemented (#44)
-- **PR #59**: Validation level 2: RustBCA and OpenTRIM oracle adapters and first committed summaries
-- **PR #57**: docs: verify screening lengths and impulse-approximation citation against primary sources
-- **PR #56**: CLI: user-supplied stopping tables via [stopping]
-- **PR #54**: CLI: tally outputs (range, damage, sputtering, escapes)
-- **PR #53**: Add hot-path benches, thread-scaling throughput and benchmarks doc
-- **PR #52**: Validation harness: level-1 checks in CI, oracle and experiment scaffolding (part of #8)
-- **PR #49**: Stopping: single-oscillator density effect; document declined Barkas/shell/straggling terms
-- **PR #48**: Tallies: range moments, Pearson IV / dual-Pearson, damage (NRT vs cascade), sputter/backscatter
-- **PR #47**: CLI: TOML input, check/run, JSON/CSV output with full physics metadata
-- **PR #46**: Amorphous 1D-layered BCA engine with full recoil cascades
-- **PR #43**: Deterministic per-particle RNG streams + parallel driver
-- **PR #42**: Electronic stopping models from published formulas (LS, OR, Bethe-Bloch, joined) + Bragg additivity
-- **PR #40**: Screened interatomic potentials and scattering integral (#3)
-- **PR #39**: docs: historical note, from the 1947 neutron histories to lindhard
-- **PR #38**: WORK_PLAN: full roadmap (9 epics, Phase 1 issues filed)
-- **PR #14**: Materials, units and physical constants
-- **Issue #55** (closed): CLI: user-supplied stopping tables
-- **Issue #50** (closed): Validation level 2: RustBCA and OpenTRIM oracle adapters and first committed summaries (follow-up to #8)
-- **Issue #44** (closed): Biersack-Varelas interpolation joining low- and high-energy stopping (deferred from #4)
-- **Issue #41** (closed): Stopping: add Barkas, shell and density-effect terms and a Chu/Yang-type straggling correction from cleanly sourced formulas
-- **Issue #7** (closed): CLI: TOML input, JSON/CSV output with full physics metadata
-- **Issue #6** (closed): Tallies: range moments, Pearson IV / dual-Pearson, damage (NRT vs full cascade), sputter/backscatter
-- **Issue #5** (closed): Amorphous 1D-layered BCA engine with full recoil cascades
-- **Issue #4** (closed): Electronic stopping models from published formulas (LS, OR, Bethe-Bloch, Biersack-Varelas) + Bragg additivity
-- **Issue #3** (closed): Screened interatomic potentials + scattering integral (quadrature, magic formula, lookup tables)
-- **Issue #2** (closed): Deterministic per-particle RNG streams + parallel driver
-- **Issue #1** (closed): Materials, units and physical constants
 
 ## 2026-10-07
 
