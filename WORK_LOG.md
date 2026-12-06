@@ -8,6 +8,11 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-06
+
+- **Issue #195** (closed): Guard refinement: resolve builder no-op marker in an owned worktree
+- **Issue #220** (closed): Guard decision review: worktree-write-confinement blocks sweep checkpoint snapshots
+
 ### 2026-12-05
 
 - **PR #995**: docs(cli): make the exposure example run as written
@@ -963,22 +968,6 @@ Chronological record of notable decisions and merges.
 - **Issue #23** (closed): [Epic #22] Composition–depth grid with volume relaxation
 - **Issue #18** (closed): [Epic #11] Penn inelastic, step 1: single-pole Penn DIIMFP, IMFP and stopping from an OpticalElf
 - **Issue #17** (closed): [Epic #11] Mott elastic, step 1: radial Dirac partial-wave solver for a screened potential
-
-### 2026-10-06
-
-- **PR #77**: feat: measured Ar -> Si, Ag, Au sputter yields with per-target comparison and generated interpretation
-- **PR #75**: feat(electron): validated electron::data types for ELF, subshell binding energies and cross-section caches
-- **PR #73**: docs: oracle ions/s comparison and profile (#9)
-- **PR #72**: data: verify constants and atomic weights against CODATA 2022 and CIAAW; record E_s, density, E_d gaps
-- **PR #71**: Level 3: measured Ar -> Cu sputter yields with independent double-check (#69)
-- **PR #68**: docs: reflect #64 (opt-in weak collisions) in README and WORK_PLAN
-- **PR #67**: bca: optional TRIDYN weak collisions beyond p_max, with an LNST partition check (#64)
-- **PR #66**: docs: refresh README status and WORK_PLAN (post #62, #61)
-- **Issue #70** (closed): Validation level 3: measured Ar sputtering yields for Si, Ag and Au (follow-up to #69)
-- **Issue #69** (closed): Validation level 3: measured Ar sputtering yields (Cu, Si, Ag, Au) from open compilations
-- **Issue #64** (closed): BCA: nuclear loss truncated at p_max while electronic loss is not, which over-damps low-energy recoils
-- **Issue #16** (closed): [Epic #11] Electron interaction data model + optical ELF provenance
-- **Issue #9** (closed): Benchmarks: hot-path criterion benches + ions/s vs oracles
 
 ## 2026-10-07
 
