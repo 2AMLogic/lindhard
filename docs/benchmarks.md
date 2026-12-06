@@ -458,24 +458,53 @@ threads in CI.
 
 | Problem | Histories | Threads | Wall (s) | Electrons/s | Speedup | Efficiency | Same report | Tables (s): elastic + inelastic | Load at start / end | Host, date |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `e_1keV_si` | 20000 | 1 | 12.9 | 1.55e+03 | 1 | 1 | yes | 2.5 + 31.7 | 22.5 / 22.8 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_1keV_si` | 20000 | 2 | 6.79 | 2.95e+03 | 1.9 | 0.951 | yes | 2.5 + 31.7 | 22.5 / 22.8 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_5keV_si` | 10000 | 1 | 31.5 | 318 | 1 | 1 | yes | 4.23 + 45.6 | 22.8 / 23.8 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_5keV_si` | 10000 | 2 | 21.6 | 462 | 1.46 | 0.728 | yes | 4.23 + 45.6 | 22.8 / 23.8 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_20keV_si` | 4000 | 1 | 64.3 | 62.3 | 1 | 1 | yes | 9.62 + 61.5 | 23.8 / 24.7 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_20keV_si` | 4000 | 2 | 38.9 | 103 | 1.65 | 0.827 | yes | 9.62 + 61.5 | 23.8 / 24.7 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_1keV_cu` | 20000 | 1 | 19.8 | 1.01e+03 | 1 | 1 | yes | 2.16 + 10.7 | 24.7 / 17.1 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_1keV_cu` | 20000 | 2 | 10.9 | 1.84e+03 | 1.82 | 0.911 | yes | 2.16 + 10.7 | 24.7 / 17.1 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_5keV_cu` | 10000 | 1 | 51.9 | 193 | 1 | 1 | yes | 3.53 + 16.6 | 17.1 / 22.1 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_5keV_cu` | 10000 | 2 | 34.3 | 291 | 1.51 | 0.757 | yes | 3.53 + 16.6 | 17.1 / 22.1 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_20keV_cu` | 4000 | 1 | 63.3 | 63.2 | 1 | 1 | yes | 8.9 + 25.7 | 22.1 / 13.1 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-| `e_20keV_cu` | 4000 | 2 | 42.5 | 94.2 | 1.49 | 0.745 | yes | 8.9 + 25.7 | 22.1 / 13.1 | Intel(R) Xeon(R) Platinum 8488C, 4 cores / 8 threads; 2026-10-08 |
-
-Not measured (placeholders, see the caveats below): 4 threads on every problem.
+| `e_1keV_si` | 60000 | 1 | 42.8 | 1.4e+03 | 1 | 1 | yes | 1.64 + 25.9 | 0.46 / 5.6 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_si` | 60000 | 2 | 22.4 | 2.68e+03 | 1.91 | 0.957 | yes | 1.64 + 25.9 | 0.46 / 5.6 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_si` | 60000 | 4 | 11.5 | 5.22e+03 | 3.72 | 0.931 | yes | 1.64 + 25.9 | 0.46 / 5.6 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_si` | 60000 | 8 | 5.96 | 1.01e+04 | 7.18 | 0.898 | yes | 1.64 + 25.9 | 0.46 / 5.6 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_si` | 60000 | 12 | 5.54 | 1.08e+04 | 7.73 | 0.644 | yes | 1.64 + 25.9 | 0.46 / 5.6 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_si` | 60000 | 16 | 4.7 | 1.28e+04 | 9.12 | 0.57 | yes | 1.64 + 25.9 | 0.46 / 5.6 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_si` | 30000 | 1 | 119 | 253 | 1 | 1 | yes | 3.49 + 38.1 | 1.89 / 12.5 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_si` | 30000 | 2 | 61 | 492 | 1.94 | 0.972 | yes | 3.49 + 38.1 | 1.89 / 12.5 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_si` | 30000 | 4 | 31 | 968 | 3.83 | 0.956 | yes | 3.49 + 38.1 | 1.89 / 12.5 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_si` | 30000 | 8 | 15.8 | 1.9e+03 | 7.5 | 0.938 | yes | 3.49 + 38.1 | 1.89 / 12.5 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_si` | 30000 | 12 | 15 | 2e+03 | 7.92 | 0.66 | yes | 3.49 + 38.1 | 1.89 / 12.5 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_si` | 30000 | 16 | 12.4 | 2.42e+03 | 9.57 | 0.598 | yes | 3.49 + 38.1 | 1.89 / 12.5 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_si` | 12000 | 1 | 196 | 61.2 | 1 | 1 | yes | 7.9 + 51.4 | 1.99 / 12.8 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_si` | 12000 | 2 | 101 | 119 | 1.94 | 0.971 | yes | 7.9 + 51.4 | 1.99 / 12.8 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_si` | 12000 | 4 | 51.3 | 234 | 3.82 | 0.955 | yes | 7.9 + 51.4 | 1.99 / 12.8 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_si` | 12000 | 8 | 26 | 462 | 7.54 | 0.942 | yes | 7.9 + 51.4 | 1.99 / 12.8 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_si` | 12000 | 12 | 24.1 | 497 | 8.12 | 0.677 | yes | 7.9 + 51.4 | 1.99 / 12.8 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_si` | 12000 | 16 | 20.2 | 594 | 9.7 | 0.606 | yes | 7.9 + 51.4 | 1.99 / 12.8 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_cu` | 60000 | 1 | 28.4 | 2.11e+03 | 1 | 1 | yes | 1.64 + 7.44 | 1.87 / 5.15 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_cu` | 60000 | 2 | 15 | 3.99e+03 | 1.89 | 0.946 | yes | 1.64 + 7.44 | 1.87 / 5.15 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_cu` | 60000 | 4 | 7.79 | 7.7e+03 | 3.65 | 0.912 | yes | 1.64 + 7.44 | 1.87 / 5.15 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_cu` | 60000 | 8 | 4.13 | 1.45e+04 | 6.89 | 0.861 | yes | 1.64 + 7.44 | 1.87 / 5.15 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_cu` | 60000 | 12 | 3.79 | 1.58e+04 | 7.49 | 0.624 | yes | 1.64 + 7.44 | 1.87 / 5.15 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_1keV_cu` | 60000 | 16 | 3.29 | 1.82e+04 | 8.63 | 0.539 | yes | 1.64 + 7.44 | 1.87 / 5.15 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_cu` | 30000 | 1 | 74.2 | 404 | 1 | 1 | yes | 3 + 13.1 | 1.89 / 8.78 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_cu` | 30000 | 2 | 38.9 | 772 | 1.91 | 0.954 | yes | 3 + 13.1 | 1.89 / 8.78 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_cu` | 30000 | 4 | 19.8 | 1.52e+03 | 3.75 | 0.939 | yes | 3 + 13.1 | 1.89 / 8.78 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_cu` | 30000 | 8 | 10.2 | 2.95e+03 | 7.3 | 0.913 | yes | 3 + 13.1 | 1.89 / 8.78 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_cu` | 30000 | 12 | 9.38 | 3.2e+03 | 7.91 | 0.659 | yes | 3 + 13.1 | 1.89 / 8.78 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_5keV_cu` | 30000 | 16 | 8.02 | 3.74e+03 | 9.26 | 0.578 | yes | 3 + 13.1 | 1.89 / 8.78 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_cu` | 12000 | 1 | 124 | 96.5 | 1 | 1 | yes | 6.43 + 20.1 | 1.95 / 12.1 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_cu` | 12000 | 2 | 64.8 | 185 | 1.92 | 0.96 | yes | 6.43 + 20.1 | 1.95 / 12.1 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_cu` | 12000 | 4 | 32.9 | 365 | 3.78 | 0.945 | yes | 6.43 + 20.1 | 1.95 / 12.1 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_cu` | 12000 | 8 | 16.7 | 717 | 7.43 | 0.928 | yes | 6.43 + 20.1 | 1.95 / 12.1 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_cu` | 12000 | 12 | 15.3 | 782 | 8.11 | 0.675 | yes | 6.43 + 20.1 | 1.95 / 12.1 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
+| `e_20keV_cu` | 12000 | 16 | 13.1 | 918 | 9.52 | 0.595 | yes | 6.43 + 20.1 | 1.95 / 12.1 | Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 8 cores / 16 threads; 2026-12-06 |
 
 **lindhard vs Nebula CPU, transport rate** (`bench-electron-<problem>.json`):
 
-Not measured yet: no `bench-electron-*.json` summary has a Nebula timing (see the caveats).
+| Problem | Threads | lindhard electrons/s | Nebula electrons/s | Ratio (lindhard / Nebula) | Nebula version | Load at start |
+|---|---|---|---|---|---|---|
+| `e_1keV_si` | 16 | 1.28e+04 | 3e+04 | 0.426 | v1.0.2-1-ga50a8e8 | 0.46 |
+| `e_5keV_si` | 16 | 2.42e+03 | 7.5e+03 | 0.323 | v1.0.2-1-ga50a8e8 | 1.89 |
+| `e_20keV_si` | 16 | 594 | 2.4e+03 | 0.248 | v1.0.2-1-ga50a8e8 | 1.99 |
+| `e_1keV_cu` | 16 | 1.82e+04 | 5.99e+04 | 0.304 | v1.0.2-1-ga50a8e8 | 1.87 |
+| `e_5keV_cu` | 16 | 3.74e+03 | 1.5e+04 | 0.25 | v1.0.2-1-ga50a8e8 | 1.89 |
+| `e_20keV_cu` | 16 | 918 | 3e+03 | 0.306 | v1.0.2-1-ga50a8e8 | 1.95 |
 
 **End-to-end wall time of the #150 comparison runs** (`nebula-<problem>.json`, `wall_s`; not re-run here). lindhard: 10 batch processes, each building its tables and running a tenth of the histories; Nebula: one process, material loading included, its deposit stream read by `run_electron.py`. Not a transport-rate comparison.
 
@@ -491,67 +520,87 @@ Not measured yet: no `bench-electron-*.json` summary has a Nebula timing (see th
 
 **Caveats, as measured.**
 
-* **Stale: the six summaries predate the band-bottom changes (status of
-  2026-10-11, #366).** All six `bench-electron-*.json` digests were made on
-  2026-10-08 at `0942eb2`, before the band-bottom inelastic tables (#241), the
-  above-Fermi-level rate refinement (#339) and the loss-window correction
-  (#342) reached `main`. Those changes alter the inelastic tables, so the
-  table-build times and the work per history, and hence the electrons/s, of
-  the rows above no longer describe the current engine. They were not
-  regenerated because the cstool clone (`CSTOOL_SRC`) that
-  `bench_electron.py` needs for the matched inputs was not available on the
-  host that prepared #366; no result has been invented. The determinism
-  statement is also from that build. The "Still to measure" run below
-  replaces all six together from one current build.
-* **The fixture built its own tables until #750, so a re-run moves the
-  inelastic rows.** `lindhard/benches/electron_common` held a hand copy of
-  `lindhard-cli`'s table assembly, written on 2026-10-08 at `0942eb2` and
-  never updated, so the Criterion benches, `electron_scaling` and the
-  determinism test timed a **different** inelastic table from the one
-  `lindhard run` builds for the same input: the copy left
-  `InelasticTableOptions::rate_refinement` at its `None` default, so the
-  above-Fermi-level refinement of #339 never reached a bench table even after
-  it reached `main` (it also fitted Mermin oscillators with the default
-  options rather than the material's, #306, built no inner-shell channels, and
-  ignored the input's elastic corrections on the DHFS potential). Since #750
-  every caller builds through `lindhard::input::electron::assemble`, the one
-  implementation the CLI uses. All six materials of the fixture have a band,
-  so their inelastic tables are now on the band-bottom axis **and** rate
-  refined: they gain the rows the refinement adds between 2 and 20 eV above
-  the Fermi level. The table-build times and the report digests above are
-  therefore stale for a second, independent reason, and the inelastic column
-  in particular will move upward when the rows above are regenerated. No
-  number above was adjusted by hand.
-* **Not a quiet machine.** The lindhard rows were taken on 2026-10-08 at
-  `0942eb2` (rustc 1.97.1, release profile with `lto = "fat"`,
-  `codegen-units = 1`, matched inputs from cstool `0c739eb`). The host is a shared
-  virtual machine, Intel Xeon Platinum 8488C, 4 physical cores with 2
-  hardware threads each, running unrelated jobs throughout: the load average
-  was 13.1 to 24.7 at the starts and ends of the problems, above the core
-  count the whole time, and our processes ran at nice 10. The repeats of one
-  thread count differed by up to 45 % (`e_5keV_cu`, 2 threads, 28.2 to
-  40.7 s). Absolute rates and efficiencies from this host are not quotable.
-* **The scaling curve stops at 2 threads.** This host's usage rules limit a
-  job to 2 threads, and with every core already busy a 4-thread run would
-  measure contention for cores, not the engine's scaling. The 4-thread
-  (physical-core) rows are therefore placeholders ("Not measured" above).
-  The 2-thread efficiencies (0.73 to 0.95) were measured with other jobs
-  competing for the same cores and say nothing yet about how the engine
-  scales.
+* **One pass, 2026-12-06, on a dedicated instance.** Every row above is from
+  one run on 2026-12-06 at `v0.0.1-145-gee410c5a` (rustc 1.100.1 (20ddd0171 2026-11-25);
+  five summaries say `-dirty` after that name because by then the pass had
+  rewritten the first summary, a tracked file: the job diffed the tree
+  against a fresh clone of the commit before building), release
+  profile with `lto = "fat"`, `codegen-units = 1`, no `RUSTFLAGS`,
+  matched inputs from cstool `0c739eb`. The host was a single AWS
+  `m6i.4xlarge` instance running nothing else: Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz,
+  8 physical cores with 2 hardware threads each
+  (16 logical CPUs), SMT on, Ubuntu 24.04.5 LTS. Each problem ran at
+  3 times the #150 history count (`--scale 3`: 60 000,
+  30 000 and 12 000 histories) at 1, 2, 4, 8, 12 and 16 threads,
+  3 repeats per count, one problem at a time. The core count
+  (8) and the hardware-thread count (16) are both powers of two, so
+  the ladder takes 12, half way between them, as its
+  non-power-of-two count.
+* **The machine was idle.** Before the first problem the job waited for the
+  1-minute load average to fall below 0.5 and kept the process list; before
+  each later problem it waited for the average to fall below 2, which is the
+  tail of the previous problem's own runs. Around each problem `/proc/stat`
+  and `getrusage(RUSAGE_CHILDREN)` were read, so the CPU time of the whole
+  machine and of the benchmark's own processes is known for exactly that
+  window: of the 12 549.1 CPU-seconds the machine was busy while the six
+  problems ran, 12 531.5 were the benchmark's own processes and the rest
+  (17.57 s, 0.0276 % of the CPUs' time; 7.25 s at most in
+  one window) the system's own daemons; steal was 0.14 s and iowait
+  0.31 s. Sampled every 5 s, the mean CPU clock over the hardware
+  threads stayed between 3.01 and 3.50 GHz. The 3 repeats of a thread
+  count differ by at most 4.8 % of their median (largest spread:
+  `e_1keV_si`, 12 threads, 5.53 to 5.8 s). The load at the end of a problem (up to 12.8) is the
+  1-minute average right after its own multi-thread runs; the load at the
+  start of every problem was at most 1.99.
+* **Scaling.** Efficiency (speedup x 1 / threads) is 0.946 to 0.972 at 2 threads, 0.912 to 0.956 at 4 threads, 0.624 to 0.677 at 12 threads. At 8
+  threads, every core, the speedup over one thread is 6.89 to 7.54 (efficiency
+  0.861 to 0.942); at 16 threads, both hardware threads of every core, it is
+  8.63 to 9.7 (efficiency 0.539 to 0.606): the second thread of a core adds 25.2 % to 28.7 %
+  over its first. The ranges are over the six problems. These are one engine
+  on one host, not a target.
 * **Determinism held at every thread count measured**: the report digest is
-  equal at 1 and 2 threads and across the three repeats, on all six problems.
-* **Table build.** One thread, 13 s (`e_1keV_cu`) to 71 s (`e_20keV_si`)
-  per material and grid on this host, mostly the inelastic table. It is paid
-  once per run, before the transport, and is not in the transport rates.
-* **Nebula was not run for #152.** (1) Nebula needs material files compiled
-  by its cstool, and cstool calls ELSEPA, a Fortran program. This host has
-  no Fortran compiler, and installing one is outside its usage rules (the
-  compiled files may not be committed either). (2) `nebula_cpu_edep` starts
-  one thread per hardware thread (`std::thread::hardware_concurrency()` in
-  `source/cpu_energydep.cpp` at `a50a8e8`) and has no option to change it.
-  That is 8 here, above the 2-thread limit. No like-for-like Nebula rate
-  exists yet. The tooling is in place: `bench_electron.py` times Nebula when
-  `NEBULA_BIN` and `NEBULA_MATERIALS` are set.
+  equal at 1, 2, 4, 8, 12 and 16 threads and across the 3 repeats, on all six
+  problems.
+* **Table build.** One thread, 9.08 s (`e_1keV_cu`) to 59.3 s
+  (`e_20keV_si`) per material and grid on this host, mostly the inelastic
+  table. It is paid once per run, before the transport, and is not in the
+  transport rates.
+* **Nebula's CPU build was timed on the same primaries** (`nebula_cpu_edep`
+  v1.0.2-1-ga50a8e8, CPU only, built in the job with g++ 13.3.0 and CMake
+  3.28.3; material files compiled in the job by cstool `0c739eb` with
+  ELSEPA, which cstool calls for the Mott tables, compiled unmodified by
+  gfortran 13.3.0 from the archive the cstool documentation links). It
+  starts one thread per hardware thread, 16 here, which is lindhard's last
+  count, so every ratio is at equal threads and equal histories. lindhard's
+  transport rate at 16 threads is 0.248 to 0.426 times
+  Nebula's own `Simulation` rate (1 keV into Si 0.426; 5 keV into Si 0.323; 20 keV into Si 0.248; 1 keV into Cu 0.304; 5 keV into Cu 0.25; 20 keV into Cu 0.306). Nebula's `Simulation` time
+  is 1 to 5 s per problem here: it comes from a progress loop
+  that sleeps one second at a time, so it has a resolution of about one
+  second, and each Nebula rate is good to about ±50 % (±12.5 % at
+  20 keV). Longer runs would sharpen it; the histories here were chosen to
+  fit one pass on one instance. Setup is kept apart: Nebula's process wall
+  time (1.3 to 5.3, material loading 0.263 to 0.278 included) is recorded next to
+  its `Simulation` time, and lindhard's table build is not in its rate. The
+  material files were compiled afresh; their SHA-256, recorded in each
+  summary, differ from those of the #150 comparison, whose files were
+  compiled on macOS. Nothing of them is committed.
+* **History: the summaries of 2026-10-08.** Until 2026-12-06 the six
+  summaries were those taken on 2026-10-08 at `0942eb2` (rustc 1.97.1) on a
+  shared virtual machine (Intel Xeon Platinum 8488C, 4 physical cores with 8
+  hardware threads, unrelated jobs throughout, load average 13.1 to 24.7, our
+  processes at nice 10, a 2-thread limit): 1 and 2 threads only, 2-thread
+  efficiencies of 0.73 to 0.95 measured with other jobs competing for the
+  same cores, repeats of one thread count differing by up to 45 %
+  (`e_5keV_cu`, 2 threads, 28.2 to 40.7 s), and no Nebula timing (no Fortran
+  compiler for cstool and ELSEPA, and `nebula_cpu_edep` would have started 8
+  threads, above the limit). They also predated the band-bottom inelastic
+  tables (#241), the above-Fermi-level rate refinement (#339) and the
+  loss-window correction (#342), and until #750 the benchmark fixture built
+  its own inelastic table without that refinement, so neither their table
+  times nor their digests described the engine. The 2026-12-06 rows replace
+  all six from one current build, every table built through
+  `lindhard::input::electron::assemble`. No number was carried over or
+  adjusted by hand.
 * **The #150 wall times are not a rate comparison.** They come from a
   different machine (Darwin arm64, 18 logical CPUs, load average 12.0, all
   threads on both sides) and from the comparison runs, not from a benchmark.
@@ -566,25 +615,33 @@ Not measured yet: no `bench-electron-*.json` summary has a Nebula timing (see th
   `docs/validation.md`, "Electron oracles". Any ratio depends on hardware,
   compiler and build flags as well.
 
-**Still to measure, on a quiet machine** (nothing else running; record the
-load average, as the summaries do):
+**How the 2026-12-06 rows were taken, and how to repeat them** (on a machine
+where nothing else runs; the harness records the load average at the start
+and end of each problem):
 
 ```sh
-export CSTOOL_SRC=<cstool clone> NEBULA_BIN=<nebula_cpu_edep> \
+cargo build --release -p lindhard --example electron_scaling
+export CSTOOL_SRC=<cstool clone at 0c739eb> NEBULA_BIN=<nebula_cpu_edep of a50a8e8> \
        NEBULA_MATERIALS=<cstool-compiled .mat files> NEBULA_SRC=<nebula clone>
-validation/oracles/bench_electron.py --threads 1,2,4,...,<physical cores>,<logical CPUs> --repeat 3
+for p in e_1keV_si e_5keV_si e_20keV_si e_1keV_cu e_5keV_cu e_20keV_cu; do
+    validation/oracles/bench_electron.py --threads 1,2,4,8,12,16 --repeat 3 --scale 3 --problem $p
+done
 validation/oracles/bench_electron.py --update-docs
 ```
 
-That run replaces the six summaries. It gives the 1..N curve up to the
-physical cores, adds the logical-CPU count that Nebula always uses, so the
-Nebula ratio is at equal threads, and fills the Nebula table above.
+The thread counts are that host's: 1, 2, 4, ... up to the physical cores,
+then, on an SMT host, the count half way between the cores and the hardware
+threads, then the hardware threads, which Nebula always uses; take another
+host's own counts there. `--scale` sets the histories: raise it where
+Nebula's one-second timer leaves its rate too coarse. The pass itself ran as
+one job on a batch-fleet instance that installed gfortran and built cstool,
+ELSEPA and Nebula in the job; its commands, revisions, toolchain and the CPU
+accounting of every problem window are in the measurement record of the
+pull request (#177).
+
 
 ## Not yet covered
 
-* **Electron engine on a quiet machine (#152).** The thread-scaling curve
-  beyond 2 threads and the Nebula CPU timing; see "Still to measure" in the
-  electron section above.
 * **A quiet-machine re-measure of the oracle comparison, and a thread-scaling
   curve (#76).** The numbers above were taken under load (30 to 66); re-run
   `validation/oracles/run.py` on an idle machine, one problem at a time, to
