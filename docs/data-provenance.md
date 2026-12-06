@@ -630,6 +630,33 @@ row, B into Si) and `SRIM_COEFFICIENTS` in `lindhard-cli/tests/examples.rs`
 one row here per printed table (origin: published table, origin class 5
 above; entered twice and diffed), arrive in #633.
 
+## SRIM output file layouts (#643)
+
+`lindhard export-srim` writes its files in the layout that chapter 9, "TRIM:
+Output Files", of the SRIM book describes
+(`docs/srim-export-format.md`). The layout was read from the copy its author
+publishes on srim.org,
+<http://www.srim.org/SRIM/SRIM%2009.pdf> (41 pages, PDF created 2007-12-14;
+its first page says "This text is Chapter 9 of the SRIM textbook (2008)"),
+SHA-256
+`782f489ec8686e32c4a3534b88c275aecdcd4a0ea41cdcd742b56283f49eea59`, on
+2026-12-06. The page and table numbers the export cites (`9-1` to `9-41`,
+Tables 9-1 to 9-17) are that chapter's own; the pagination of the 2015
+printing, which this file cites elsewhere, was not checked.
+
+The chapter supplies the file names, column titles, units and definitions
+(equations 9-1 to 9-3), including the column layout of Table 9-7
+(p. 9-17). The population standard deviation of radial distance is defined in
+[chapter 8, “TRIM – Setup and Input”, p. 8-25](https://srim.org/SRIM/SRIM%2008.pdf#page=25).
+
+The format guide quotes illustrative lines from
+Tables 9-3 and 9-4 (pp. 9-11 and 9-12) and Table 9-9 (p. 9-19). These
+are published table data (origin 5, #629). Two formatting tests in
+`lindhard-cli/src/export_srim.rs` use Table 9-9's energy field
+(`.15625E+05`) and version banner (`SRIM-2006.02`). The hand-written run fixtures and expected lateral
+table are synthetic. The export reads its results
+from the completed lindhard run. No SRIM program was run or read.
+
 ## Tuning factor sets (opt-in, #80)
 
 `[physics] tuning = "<set>"` selects a named, versioned set of
