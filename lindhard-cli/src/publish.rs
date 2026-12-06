@@ -80,50 +80,55 @@ impl OutputSet {
     /// candidate is skipped and the next one tried. Only a file this call
     /// created is ever removed on failure.
     pub fn publish(self) -> Result<()> {
-        let dst = self.out.join(&self.summary_name);
-        let (tmp, mut file) = self.create_temp()?;
-        let result = file
-            .write_all(self.summary.as_bytes())
-            .and_then(|()| file.sync_all())
-            .with_context(|| format!("writing {}", tmp.display()))
-            .and_then(|()| {
-                drop(file);
-                std::fs::rename(&tmp, &dst).with_context(|| format!("writing {}", dst.display()))
-            });
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        result
+        publish_text(&self.out.join(&self.summary_name), &self.summary)
     }
+}
 
-    /// Exclusively creates a fresh temporary sibling of the summary.
-    fn create_temp(&self) -> Result<(PathBuf, std::fs::File)> {
-        const ATTEMPTS: u32 = 100;
-        for n in 0..ATTEMPTS {
-            let name = if n == 0 {
-                format!(".{}.tmp", self.summary_name)
-            } else {
-                format!(".{}.{}.{n}.tmp", self.summary_name, std::process::id())
-            };
-            let path = self.out.join(name);
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(f) => return Ok((path, f)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => {
-                    return Err(e).with_context(|| format!("creating {}", path.display()));
-                }
-            }
-        }
-        anyhow::bail!(
-            "could not create a temporary file for {} in {}: all candidate names exist",
-            self.summary_name,
-            self.out.display()
-        )
+/// Writes text to a temporary sibling and replaces the destination on success.
+pub fn publish_text(dst: &Path, text: &str) -> Result<()> {
+    let (tmp, mut file) = create_temp(dst)?;
+    let result = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .with_context(|| format!("writing {}", tmp.display()))
+        .and_then(|()| {
+            drop(file);
+            std::fs::rename(&tmp, dst).with_context(|| format!("writing {}", dst.display()))
+        });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
+    result
+}
+
+/// Exclusively creates a fresh temporary sibling of the destination.
+fn create_temp(dst: &Path) -> Result<(PathBuf, std::fs::File)> {
+    const ATTEMPTS: u32 = 100;
+    let file_name = dst
+        .file_name()
+        .with_context(|| format!("missing output filename in {}", dst.display()))?;
+    for n in 0..ATTEMPTS {
+        let mut name = std::ffi::OsString::from(".");
+        name.push(file_name);
+        if n != 0 {
+            name.push(format!(".{}.{n}", std::process::id()));
+        }
+        name.push(".tmp");
+        let path = dst.with_file_name(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(f) => return Ok((path, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e).with_context(|| format!("creating {}", path.display())),
+        }
+    }
+    anyhow::bail!(
+        "could not create a temporary file for {}: all candidate names exist",
+        dst.display()
+    )
 }
 
 /// Publishes a static ion run's outputs into the existing directory `out`:

@@ -12,6 +12,8 @@ use lindhard_cli::publish::{self, OutputSet};
 use lindhard_cli::table_cache::TableCache;
 use lindhard_cli::{dynamic, electron, export_srim, exposure, output, sim, stopping_table};
 
+mod import_trim;
+
 const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
@@ -33,6 +35,14 @@ enum Command {
     Check {
         /// Input TOML file.
         input: PathBuf,
+    },
+    /// Convert a TRIM.IN batch input to lindhard TOML.
+    ImportTrim {
+        /// TRIM.IN file.
+        input: PathBuf,
+        /// Output TOML file. Defaults to standard output.
+        #[arg(long, short)]
+        out: Option<PathBuf>,
     },
     /// Run an input file and write summary.json and CSV profiles
     /// (electron_summary.json and electron_*.csv for an `[electron]` input).
@@ -434,6 +444,7 @@ fn run_dynamic(r: &Resolved, threads: Option<usize>, out: &Path) -> Result<()> {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Check { input } => check(&input),
+        Command::ImportTrim { input, out } => import_trim::run(&input, out.as_deref()),
         Command::Exposure(a) => exposure::run(&a),
         Command::StoppingTable(a) => stopping_table::run(&a),
         Command::ExportSrim { run_dir } => export_srim::run(&run_dir),
