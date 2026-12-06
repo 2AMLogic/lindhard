@@ -426,7 +426,7 @@ profile that motivates them.
   of the electron tests; `lindhard/benches/electron_common`), because no
   optical or band data of real materials is in this tree. With
   `LINDHARD_BENCH_ELECTRON_INPUTS` set to the directory that
-  `validation/oracles/bench_electron.py --write-inputs` prints, they run on
+  `python3 validation/oracles/bench_electron.py --write-inputs` prints, they run on
   the matched inputs (cstool's files, read at run time, as in #150).
   `LINDHARD_BENCH_THREADS=1,2,4` adds thread counts.
 * `cargo run --release -p lindhard --example electron_scaling -- --problem
@@ -435,7 +435,7 @@ profile that motivates them.
   primaries with the same seed on explicit pools of each thread count and
   prints wall times, electrons/s, speedup and parallel efficiency
   (`speedup x first count / count`).
-* `CSTOOL_SRC=<cstool clone> validation/oracles/bench_electron.py --threads
+* `CSTOOL_SRC=/path/to/cstool python3 validation/oracles/bench_electron.py --threads
   1,2,4 --repeat 3`: writes lindhard's matched inputs exactly as
   `run_electron.py` does, runs `electron_scaling` on each, times Nebula's CPU
   build on the same primaries when `NEBULA_BIN` and `NEBULA_MATERIALS` are set
@@ -520,70 +520,44 @@ threads in CI.
 
 **Caveats, as measured.**
 
-* **One pass, 2026-12-06, on a dedicated instance.** Every row above is from
-  one run on 2026-12-06 at `v0.0.1-145-gee410c5a` (rustc 1.100.1 (20ddd0171 2026-11-25);
-  five summaries say `-dirty` after that name because by then the pass had
-  rewritten the first summary, a tracked file: the job diffed the tree
-  against a fresh clone of the commit before building), release
-  profile with `lto = "fat"`, `codegen-units = 1`, no `RUSTFLAGS`,
-  matched inputs from cstool `0c739eb`. The host was a single AWS
-  `m6i.4xlarge` instance running nothing else: Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz,
-  8 physical cores with 2 hardware threads each
-  (16 logical CPUs), SMT on, Ubuntu 24.04.5 LTS. Each problem ran at
-  3 times the #150 history count (`--scale 3`: 60 000,
-  30 000 and 12 000 histories) at 1, 2, 4, 8, 12 and 16 threads,
-  3 repeats per count, one problem at a time. The core count
-  (8) and the hardware-thread count (16) are both powers of two, so
-  the ladder takes 12, half way between them, as its
-  non-power-of-two count.
-* **The machine was idle.** Before the first problem the job waited for the
-  1-minute load average to fall below 0.5 and kept the process list; before
-  each later problem it waited for the average to fall below 2, which is the
-  tail of the previous problem's own runs. Around each problem `/proc/stat`
-  and `getrusage(RUSAGE_CHILDREN)` were read, so the CPU time of the whole
-  machine and of the benchmark's own processes is known for exactly that
-  window: of the 12 549.1 CPU-seconds the machine was busy while the six
-  problems ran, 12 531.5 were the benchmark's own processes and the rest
-  (17.57 s, 0.0276 % of the CPUs' time; 7.25 s at most in
-  one window) the system's own daemons; steal was 0.14 s and iowait
-  0.31 s. Sampled every 5 s, the mean CPU clock over the hardware
-  threads stayed between 3.01 and 3.50 GHz. The 3 repeats of a thread
-  count differ by at most 4.8 % of their median (largest spread:
-  `e_1keV_si`, 12 threads, 5.53 to 5.8 s). The load at the end of a problem (up to 12.8) is the
-  1-minute average right after its own multi-thread runs; the load at the
-  start of every problem was at most 1.99.
-* **Scaling.** Efficiency (speedup x 1 / threads) is 0.946 to 0.972 at 2 threads, 0.912 to 0.956 at 4 threads, 0.624 to 0.677 at 12 threads. At 8
-  threads, every core, the speedup over one thread is 6.89 to 7.54 (efficiency
-  0.861 to 0.942); at 16 threads, both hardware threads of every core, it is
-  8.63 to 9.7 (efficiency 0.539 to 0.606): the second thread of a core adds 25.2 % to 28.7 %
-  over its first. The ranges are over the six problems. These are one engine
-  on one host, not a target.
-* **Determinism held at every thread count measured**: the report digest is
-  equal at 1, 2, 4, 8, 12 and 16 threads and across the 3 repeats, on all six
-  problems.
-* **Table build.** One thread, 9.08 s (`e_1keV_cu`) to 59.3 s
-  (`e_20keV_si`) per material and grid on this host, mostly the inelastic
-  table. It is paid once per run, before the transport, and is not in the
-  transport rates.
-* **Nebula's CPU build was timed on the same primaries** (`nebula_cpu_edep`
-  v1.0.2-1-ga50a8e8, CPU only, built in the job with g++ 13.3.0 and CMake
-  3.28.3; material files compiled in the job by cstool `0c739eb` with
-  ELSEPA, which cstool calls for the Mott tables, compiled unmodified by
-  gfortran 13.3.0 from the archive the cstool documentation links). It
-  starts one thread per hardware thread, 16 here, which is lindhard's last
-  count, so every ratio is at equal threads and equal histories. lindhard's
-  transport rate at 16 threads is 0.248 to 0.426 times
-  Nebula's own `Simulation` rate (1 keV into Si 0.426; 5 keV into Si 0.323; 20 keV into Si 0.248; 1 keV into Cu 0.304; 5 keV into Cu 0.25; 20 keV into Cu 0.306). Nebula's `Simulation` time
-  is 1 to 5 s per problem here: it comes from a progress loop
-  that sleeps one second at a time, so it has a resolution of about one
-  second, and each Nebula rate is good to about ±50 % (±12.5 % at
-  20 keV). Longer runs would sharpen it; the histories here were chosen to
-  fit one pass on one instance. Setup is kept apart: Nebula's process wall
-  time (1.3 to 5.3, material loading 0.263 to 0.278 included) is recorded next to
-  its `Simulation` time, and lindhard's table build is not in its rate. The
-  material files were compiled afresh; their SHA-256, recorded in each
-  summary, differ from those of the #150 comparison, whose files were
-  compiled on macOS. Nothing of them is committed.
+* **Host and build.** The scaling and transport-rate tables come from one
+  dedicated AWS `m6i.4xlarge` on 2026-12-06. Its Xeon Platinum 8375C had 8
+  physical cores and 16 hardware threads. The job ran Ubuntu 24.04.5 LTS and
+  built lindhard at `ee410c5a` with rustc 1.100.1, fat LTO, one codegen unit
+  and no `RUSTFLAGS`. The job verified the source tree before building.
+  Five summaries have a `-dirty` suffix because the first benchmark had
+  already rewritten a tracked summary. Each problem ran separately with
+  seed 1 and three times the #150 history count.
+* **Host load and repeatability.** The one-minute load average was 0.46
+  before the first problem. The job let load settle below 2 before each
+  subsequent problem. End loads reached 12.8 after the multithreaded runs.
+  Comparing `/proc/stat` with child-process CPU accounting across the six
+  measurement windows attributed 12,531.5 of 12,549.1 busy CPU-seconds to
+  the benchmark. Other processes used 17.57 CPU-seconds (0.028% of the
+  available CPU time), and steal time totaled 0.14 s. The widest spread
+  among three lindhard repeats was 4.8% of their median, from 5.53 to 5.80 s
+  for 1 keV into Si at 12 threads.
+* **Scaling and determinism.** Across the six problems, eight threads gave
+  6.89–7.54× the one-thread transport rate (86–94% efficiency). Using all
+  16 hardware threads gave 8.63–9.70× (54–61% efficiency). The full tally
+  report for each problem had the same SHA-256 digest at every thread count
+  and on every repeat. Before transport began, one thread built the elastic
+  and inelastic tables. Build times ranged from 9.08 s for 1 keV into Cu to
+  59.3 s for 20 keV into Si.
+* **Nebula CPU comparison.** Both codes ran the same primary counts at 16
+  threads. Lindhard achieved 0.248–0.426× Nebula's reported transport
+  rate. Nebula's `Simulation` times ranged from 1.001 to 5.001 s. Its
+  progress loop sleeps for one second between queue checks and joins the
+  workers before stopping the timer. A final poll can therefore add
+  substantial time on these short workloads. Longer runs reduce its effect
+  on the ratio. The summaries record process wall time (1.30–5.30 s) and
+  material-loading time (0.263–0.278 s) separately.
+  [Nebula CPU timing loop](https://github.com/Nebula-simulator/nebula/blob/a50a8e83207980ed221ac83cfe874751d39b86a9/source/cpu_energydep.cpp#L214-L240)
+* **Nebula build and materials.** The job built `nebula_cpu_edep` at
+  `v1.0.2-1-ga50a8e8` with g++ 13.3.0 and CMake 3.28.3 in release mode.
+  cstool `0c739eb` compiled the material files using ELSEPA built with
+  gfortran 13.3.0. Each summary records the material SHA-256. The files
+  differed from those compiled on macOS for #150.
 * **History: the summaries of 2026-10-08.** Until 2026-12-06 the six
   summaries were those taken on 2026-10-08 at `0942eb2` (rustc 1.97.1) on a
   shared virtual machine (Intel Xeon Platinum 8488C, 4 physical cores with 8
@@ -601,13 +575,11 @@ threads in CI.
   all six from one current build, every table built through
   `lindhard::input::electron::assemble`. No number was carried over or
   adjusted by hand.
-* **The #150 wall times are not a rate comparison.** They come from a
-  different machine (Darwin arm64, 18 logical CPUs, load average 12.0, all
-  threads on both sides) and from the comparison runs, not from a benchmark.
-  lindhard's figure includes ten table builds, and Nebula's includes material
-  loading and our reading of its deposit stream. They are listed because
-  they are the only Nebula timings committed so far. Do not divide them
-  into a speed ratio.
+* **Historical end-to-end timings (#150).** The last table comes from the
+  original comparison on Darwin arm64 with 18 logical CPUs and a starting
+  load of 12.0. Those wall times include ten lindhard table builds and, on
+  the Nebula side, material loading and reading the deposit stream. The
+  transport-rate table uses the dedicated-host measurements.
 * **Different physics means different work per history.** Even a
   like-for-like timing compares full Penn with inner shells and ELSEPA Mott
   with phonon and recoil losses (Nebula) against single-pole Penn and the
@@ -615,30 +587,36 @@ threads in CI.
   `docs/validation.md`, "Electron oracles". Any ratio depends on hardware,
   compiler and build flags as well.
 
-**How the 2026-12-06 rows were taken, and how to repeat them** (on a machine
-where nothing else runs; the harness records the load average at the start
-and end of each problem):
+**Reproducing the 2026-12-06 pass.** Use a disposable checkout at
+`ee410c5a` because the harness overwrites the tracked summaries. Set the
+paths below to the external builds and the directory containing
+`silicon.mat` and `copper.mat`. Set `NEBULA_BUILD` to describe the build
+used. This Linux example waits for the one-minute load average to settle
+before each problem.
 
 ```sh
+export CSTOOL_SRC=/path/to/cstool
+export NEBULA_SRC=/path/to/nebula
+export NEBULA_BIN=/path/to/nebula_cpu_edep
+export NEBULA_MATERIALS=/path/to/materials
 cargo build --release -p lindhard --example electron_scaling
-export CSTOOL_SRC=<cstool clone at 0c739eb> NEBULA_BIN=<nebula_cpu_edep of a50a8e8> \
-       NEBULA_MATERIALS=<cstool-compiled .mat files> NEBULA_SRC=<nebula clone>
+load_limit=0.5
 for p in e_1keV_si e_5keV_si e_20keV_si e_1keV_cu e_5keV_cu e_20keV_cu; do
-    validation/oracles/bench_electron.py --threads 1,2,4,8,12,16 --repeat 3 --scale 3 --problem $p
+    until awk -v limit="$load_limit" '{exit !($1 < limit)}' /proc/loadavg; do
+        sleep 5
+    done
+    python3 validation/oracles/bench_electron.py --threads 1,2,4,8,12,16 --repeat 3 --scale 3 --problem "$p" || exit 1
+    load_limit=2
 done
-validation/oracles/bench_electron.py --update-docs
+python3 validation/oracles/bench_electron.py --update-docs
+python3 validation/oracles/bench_electron.py --update-docs --check
 ```
 
-The thread counts are that host's: 1, 2, 4, ... up to the physical cores,
-then, on an SMT host, the count half way between the cores and the hardware
-threads, then the hardware threads, which Nebula always uses; take another
-host's own counts there. `--scale` sets the histories: raise it where
-Nebula's one-second timer leaves its rate too coarse. The pass itself ran as
-one job on a batch-fleet instance that installed gfortran and built cstool,
-ELSEPA and Nebula in the job; its commands, revisions, toolchain and the CPU
-accounting of every problem window are in the measurement record of the
-pull request (#177).
-
+The job sampled powers of two through the eight physical cores, then 12
+and 16 threads. On another host, include its physical-core count and
+Nebula's reported CPU-driver count. Increase `--scale` for longer Nebula
+timings. The measurement record gives the commands, toolchain revisions
+and CPU accounting for each problem. [Issue #177 measurement record](https://github.com/2AMLogic/lindhard/issues/177#issuecomment-7458424118)
 
 ## Not yet covered
 
@@ -646,7 +624,7 @@ pull request (#177).
   curve (#76).** The numbers above were taken under load (30 to 66); re-run
   `validation/oracles/run.py` on an idle machine, one problem at a time, to
   replace them, and report ions/s at 1, 2, 4, ... N threads (the only
-  scaling data here is 1 vs 28 threads on a loaded machine).
+  scaling data for these ion problems is 1 vs 28 threads on a loaded machine).
 * **A like-for-like OpenTRIM comparison (#58)**, which needs an
   electronic-loss-off choice in lindhard's CLI.
 * **Profile of the all-thread run, and of the As and Ar problems.** The
