@@ -1,22 +1,22 @@
 {
   "format": "lindhard-electron-bench/1",
   "problem": "e_1keV_si",
-  "date": "2026-10-08",
-  "lindhard_version": "lindhard 0.0.1 (0942eb2)",
+  "date": "2026-12-06",
+  "lindhard_version": "lindhard 0.0.1 (v0.0.1-145-gee410c5a)",
   "build": {
     "profile": "release (lto = fat, codegen-units = 1)",
-    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)"
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
   },
   "host": {
     "system": "Linux",
     "machine": "x86_64",
-    "cpu_model": "Intel(R) Xeon(R) Platinum 8488C",
-    "logical_cpus": 8,
-    "physical_cores": 4
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+    "logical_cpus": 16,
+    "physical_cores": 8
   },
   "load_average": {
-    "start": 22.51,
-    "end": 22.75
+    "start": 0.46,
+    "end": 5.6
   },
   "materials": {
     "cstool_source": "https://github.com/Nebula-simulator/cstool",
@@ -52,7 +52,7 @@
     "deterministic": true,
     "energy_ev": 1000.0,
     "format": "lindhard-electron-scaling/1",
-    "histories": 20000,
+    "histories": 60000,
     "material_data": "input file",
     "materials": [
       "Si"
@@ -61,43 +61,121 @@
     "runs": [
       {
         "efficiency": 1.0,
-        "electrons_per_s": 1547.73,
+        "electrons_per_s": 1401.42,
         "identical_to_first": true,
-        "report_sha256": "fde395ea0c48460eb22f9a4390a080a0af7373e6c2e6ce157039b55a05e26b62",
+        "report_sha256": "94c8dba645379523bc472beae98265df9ea06029f9d9f3de7c137735e9df77da",
         "speedup": 1.0,
         "threads": 1,
         "wall_s": [
-          12.9222,
-          13.0934,
-          12.1681
+          42.9777,
+          42.7841,
+          42.8138
         ],
-        "wall_s_median": 12.9222
+        "wall_s_median": 42.8138
       },
       {
-        "efficiency": 0.951466,
-        "electrons_per_s": 2945.22,
+        "efficiency": 0.957284,
+        "electrons_per_s": 2683.11,
         "identical_to_first": true,
-        "report_sha256": "fde395ea0c48460eb22f9a4390a080a0af7373e6c2e6ce157039b55a05e26b62",
-        "speedup": 1.90293,
+        "report_sha256": "94c8dba645379523bc472beae98265df9ea06029f9d9f3de7c137735e9df77da",
+        "speedup": 1.91457,
         "threads": 2,
         "wall_s": [
-          6.89849,
-          6.79067,
-          6.07855
+          22.3677,
+          22.3621,
+          22.3523
         ],
-        "wall_s_median": 6.79067
+        "wall_s_median": 22.3621
+      },
+      {
+        "efficiency": 0.931073,
+        "electrons_per_s": 5219.28,
+        "identical_to_first": true,
+        "report_sha256": "94c8dba645379523bc472beae98265df9ea06029f9d9f3de7c137735e9df77da",
+        "speedup": 3.72429,
+        "threads": 4,
+        "wall_s": [
+          11.495,
+          11.4958,
+          11.4965
+        ],
+        "wall_s_median": 11.4958
+      },
+      {
+        "efficiency": 0.897765,
+        "electrons_per_s": 10065.1,
+        "identical_to_first": true,
+        "report_sha256": "94c8dba645379523bc472beae98265df9ea06029f9d9f3de7c137735e9df77da",
+        "speedup": 7.18212,
+        "threads": 8,
+        "wall_s": [
+          5.94279,
+          5.96117,
+          5.97043
+        ],
+        "wall_s_median": 5.96117
+      },
+      {
+        "efficiency": 0.643751,
+        "electrons_per_s": 10825.9,
+        "identical_to_first": true,
+        "report_sha256": "94c8dba645379523bc472beae98265df9ea06029f9d9f3de7c137735e9df77da",
+        "speedup": 7.72501,
+        "threads": 12,
+        "wall_s": [
+          5.79578,
+          5.53035,
+          5.54224
+        ],
+        "wall_s_median": 5.54224
+      },
+      {
+        "efficiency": 0.569934,
+        "electrons_per_s": 12779.4,
+        "identical_to_first": true,
+        "report_sha256": "94c8dba645379523bc472beae98265df9ea06029f9d9f3de7c137735e9df77da",
+        "speedup": 9.11894,
+        "threads": 16,
+        "wall_s": [
+          4.69505,
+          4.69594,
+          4.68371
+        ],
+        "wall_s_median": 4.69505
       }
     ],
     "seed": 1,
     "tables": {
-      "elastic_s": 2.50394,
+      "elastic_s": 1.64232,
       "energies": 42,
-      "inelastic_s": 31.684,
+      "inelastic_s": 25.9424,
+      "shells_s": 2.2087e-05,
       "threads": 1
     }
   },
-  "nebula": null,
-  "comparison": null,
+  "nebula": {
+    "histories": 60000,
+    "threads": 16,
+    "process_wall_s": 2.28401,
+    "simulation_s": 2.001,
+    "loading_materials_s": 0.263,
+    "electrons_per_s": 29985.0,
+    "nebula_reports": "Nebula version 1.0.2",
+    "material_file": "silicon.mat",
+    "material_sha256": "24a72365af5f51cd59886ed5accaca1c5ff1e8eb0a61abdde60b734cc75a33b6",
+    "version": "v1.0.2-1-ga50a8e8",
+    "commit": "a50a8e83207980ed221ac83cfe874751d39b86a9",
+    "build": "cmake -DCMAKE_BUILD_TYPE=Release (Ubuntu 24.04.5 LTS, g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, cmake 3.28.3), CPU only (no CUDA); material files by cstool v1.0.7 (0c739eb3fcc3fe5297e74c601ac4a9546db596cf) with ELSEPA compiled by gfortran 13.3.0 from the archive the cstool docs link (doi:10.17632/5zzrz874tt.1)",
+    "source": "https://github.com/Nebula-simulator/nebula",
+    "license": "BSD-3-Clause (Tier A); run unmodified (CPU build, nebula_cpu_edep) with material files compiled by its cstool (BSD-3-Clause) from cstool's own parameter files; cstool calls ELSEPA (Tier C: run unmodified, locally, only inside this toolchain; none of its output is committed) for the Mott cross sections. Only scalar summaries are committed"
+  },
+  "comparison": {
+    "threads": 16,
+    "lindhard_electrons_per_s": 12779.4,
+    "nebula_electrons_per_s": 29985.0,
+    "electrons_per_s_ratio": 0.426194,
+    "note": "> 1: lindhard faster; transport only on both sides (lindhard after its table build, Nebula's own Simulation time after loading its cstool material file)"
+  },
   "caveats": [
     "timings depend on the hardware, the build (compiler, flags) and the load of the machine; compare ratios within one summary, not absolute numbers across machines",
     "the physics differs between the codes (run_electron.py mismatches: full vs single-pole Penn, ELSEPA vs Thomas-Fermi Yukawa Mott, phonon and recoil losses), so the work per history differs",
