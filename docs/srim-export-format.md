@@ -29,10 +29,11 @@ chapter's own. [`CONTRIBUTING.md`](../CONTRIBUTING.md) cites the 2015 printing
 for page numbers elsewhere in this tree; the pagination of this chapter in
 that printing was not checked.
 
-Only the description was used: file names, column titles, units, and the
-definitions the chapter prints. No SRIM program was run or read, and no sample
-value printed in the chapter is in this tree. The numbers in the examples
-below are from lindhard runs, and the fixtures in the tests are invented.
+The columns headed “The chapter” quote lines from Tables 9-3, 9-4 and 9-9.
+The number-notation and banner tests also use examples from Table 9-9.
+The run fixtures are synthetic, and the abridged export listings below
+come from lindhard runs. The quoted data are listed in the
+[provenance record](data-provenance.md#srim-output-file-layouts-643).
 
 ## Files
 

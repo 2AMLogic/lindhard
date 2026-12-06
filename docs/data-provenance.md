@@ -644,12 +644,14 @@ SHA-256
 Tables 9-1 to 9-17) are that chapter's own; the pagination of the 2015
 printing, which this file cites elsewhere, was not checked.
 
-Only the description was taken: file names, column titles, units and the
-definitions the chapter prints (its equations 9-1 to 9-3). A published
-file-format description is documentation, not code. No SRIM program was run
-or read, and no sample value printed in the chapter is in the tree: the
-fixtures of `lindhard-cli/src/export_srim.rs` are invented, and the export
-writes numbers from lindhard runs only.
+The chapter supplies the file names, column titles, units and definitions
+(equations 9-1 to 9-3). The format guide quotes illustrative lines from
+Tables 9-3 and 9-4 (pp. 9-11 and 9-12) and Table 9-9 (p. 9-19). These
+are published table data (origin 5, #629). Two formatting tests in
+`lindhard-cli/src/export_srim.rs` use Table 9-9's energy field
+(`.15625E+05`) and version banner (`SRIM-2006.02`). The run fixtures
+(`SUMMARY`, `DEPTH`, `IONS`) are synthetic. The export reads its results
+from the completed lindhard run. No SRIM program was run or read.
 
 ## Tuning factor sets (opt-in, #80)
 
