@@ -29,6 +29,7 @@ pub mod input;
 pub mod ion;
 pub(crate) mod linalg;
 pub mod material;
+pub mod photon;
 pub mod rng;
 pub mod tally;
 pub mod units;
