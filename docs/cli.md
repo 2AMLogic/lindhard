@@ -8,6 +8,7 @@ lindhard run input.toml --out dir/ --ions 200 --seed 7 --threads 4
 lindhard run electron.toml --out dir/ --table-cache cache/   # reuse built electron tables
 lindhard exposure --shots shots.csv ... -o dir/   # dose of a shot list (see "Exposure")
 lindhard stopping-table input.toml -o dir/ # stopping and range table (see "Stopping tables")
+lindhard export-srim dir/                 # SRIM-style text files from a completed ion run
 lindhard --version                         # crate version and git describe
 ```
 
@@ -1631,6 +1632,88 @@ range, Bethe-Bloch far below its validity range) is an error naming the key
 (`energy.values_ev[0] (1 eV): ...`), and nothing is written. An energy outside
 only a model's advisory validity range is a warning on stderr and in the JSON.
 
+## SRIM-style export: `lindhard export-srim`
+
+```text
+lindhard export-srim dir/
+```
+
+Reshapes a completed ion run, read back from its output directory, into text
+files laid out as the SRIM book describes its own output files, so that a
+script written for those files can read a lindhard run. Nothing is simulated
+and no file of the run is changed: the export is a function of `dir/` alone,
+so the same run directory gives byte-identical files however many threads
+the run used. The line-by-line layout, with the edition and page of the book
+behind each line, is in [SRIM-style export format](srim-export-format.md).
+
+| File | The book | Written | From the run |
+|---|---|---|---|
+| `RANGE.TXT` | Tables 9-3 and 9-4 | always, with the ion column only | `summary.json`, `depth_profile.csv`, and stopped coordinates from `ions.csv` when available |
+| `BACKSCAT.txt` | Table 9-9 | with `tally.per_ion = true` | `ions.csv`, rows with fate `backscattered` |
+| `TRANSMIT.txt` | Table 9-10 | with `tally.per_ion = true` | `ions.csv`, rows with fate `transmitted` |
+| `LATERAL.txt` | Table 9-7 | with `tally.per_ion = true` | final positions of stopped primaries in `ions.csv`, grouped by depth |
+| `VACANCY.txt` | Table 9-16 | not today | vacancies are summed over the elements and knock-ons are not counted by depth |
+| `IONIZ.txt`, `PHONON.txt` | Tables 9-14 and 9-15 | not today | `energy_profile.csv` does not split ions from recoils |
+| `SPUTTER.txt` | Tables 9-11 and 9-12 | not today | sputtered atoms are tallied as spectra, not one line per atom |
+
+**A file is written only when the run holds its quantity.** Whatever the run
+does not hold is left out and named in one note on stderr, never zero-filled.
+`RANGE.TXT` always carries its header and the ion column. Its recoil-atom
+columns are left out. With per-ion output, the lateral range and straggling
+come from the coordinates of stopped primaries. Without those coordinates,
+both fields are blank and the note names them. `BACKSCAT.txt` and `TRANSMIT.txt` need
+`ions.csv`, which a run with `tally.per_ion = false` does not have; they hold
+beam particles only, and the note counts the target atoms that left through
+the back face, which are not recorded one by one. Stopped primaries beyond
+the depth grid contribute to the overall moments. Both depth tables omit the
+overflow row, and the note reports its stopped count. `LATERAL.txt` also
+omits empty bins, where the means and spreads are undefined.
+
+Each column and its unit conversions (lindhard writes nm and per-ion-per-nm;
+the book's files are in Å):
+
+| File | Column or value | Run source | Conversion |
+|---|---|---|---|
+| `RANGE.TXT` | `DEPTH (Ang.)` | `depth_profile.csv` `depth_lo_nm` | Å = nm × 10; the lower edge of the bin |
+| `RANGE.TXT` | ion column (`Ions`) | `depth_profile.csv` `fraction_per_nm` | per Å = per nm ÷ 10 |
+| `RANGE.TXT` | `Ion Average Range`, `Straggling` | `results.range.depth.mean_nm`, `.std_dev_nm` | × 10 |
+| `RANGE.TXT`, `LATERAL.txt` | overall lateral range and straggling | stopped `ions.csv` rows, `y_nm` and `z_nm` | mean of `abs(y)` and RMS of `(abs(y) + abs(z))/2`, × 10 |
+| `RANGE.TXT`, `LATERAL.txt` | overall radial range and straggling | `results.range.radial.mean_nm`, `.std_dev_nm`, or the recorded radii | × 10 |
+| `LATERAL.txt` | depth, projected range, projected straggling, radial range, radial straggling | `depth_lo_nm` and stopped `ions.csv` rows in that bin | lower edge, mean of `abs(y)`, RMS of `(abs(y) + abs(z))/2`, mean and population standard deviation of `hypot(y,z)`, all × 10 |
+| `RANGE.TXT` | `Range Skewness`, `Range Kurtosis` | `results.range.depth.skewness`, `.kurtosis` | none |
+| `RANGE.TXT` | `Total Ions calculated` | `results.histories` | none |
+| `RANGE.TXT` | `Transmitted Ions`, `Backscattered Ions` | `results.primaries.transmitted`, `.backscattered` | none |
+| `RANGE.TXT` | `Ion`, `Energy` | `input.beam.ion`, `input.beam.energy_ev` | keV = eV ÷ 1000 |
+| `RANGE.TXT` | `TARGET MATERIAL` | `physics.target[]` | width Å = (`back_nm` − `front_nm`) × 10; atomic % = `atom_fraction` × 100; mass % from the standard atomic weights |
+| `BACKSCAT.txt`, `TRANSMIT.txt` | #1 | `ions.csv` `fate` | `backscattered` → `B`, `transmitted` → `T` |
+| | #2 `Ion Numb` | `index` | + 1 |
+| | #3 `Atom Numb` | the beam species of `results.escapes.species` | none |
+| | #4 `Energy (eV)` | `energy_ev` | none |
+| | #5–7 `X(A)`, `Y(A)`, `Z(A)` | `x_nm`, `y_nm`, `z_nm` | × 10 |
+| | #8–10 `Cos(X)`, `Cos(Y)`, `Cos(Z)` | `dir_x`, `dir_y`, `dir_z` | none |
+
+For `[[target.solids]]`, the kinetics headers give the x span of the region
+bounds. The range header refers to the solid description in `summary.json`.
+Layer widths and compositions appear for layered targets.
+
+Data values are rounded to five significant digits in the book's `.dddddE±ee`
+notation, cosines to four decimals; the run's own files keep full precision.
+
+**Errors.** Input that is not a completed ion run exits non-zero naming the
+problem and writes nothing: a directory without `summary.json` (one holding
+`electron_summary.json`, `dynamic_summary.json` or `exposure_summary.json`
+is named as that kind of run), a summary of another format name or version, a
+file the summary lists but that is missing or malformed, and files that do
+not agree with the summary, such as a depth profile or a per-ion table from
+another run. The depth grid must match the configured bin count and width and end
+with its overflow row, including when that row is empty.
+
+**Directory reuse.** The eight names above belong to the export. It removes
+all eight first and then writes the ones the run holds, so a stale file never
+outlives a later export (after a rerun with `tally.per_ion = false`,
+`BACKSCAT.txt` is gone). A failed write leaves an incomplete set, never a
+stale one.
+
 ## Reusing an output directory
 
 `--out` may name an existing directory; the run overwrites the files it
@@ -1646,7 +1729,9 @@ and `electron_psf_profile.csv` and `electron_psf_parameters.csv` (without
 matching `tally.dose` part), and, for `lindhard exposure`,
 `exposure_contours.csv` and `exposure_features.csv` (without `--threshold` or
 `--threshold-fraction`) and `exposure_direct.csv` and
-`exposure_comparison.csv` (without `--direct`).
+`exposure_comparison.csv` (without `--direct`). For `lindhard export-srim`,
+every one of its eight SRIM-style names that the run does not hold is removed
+if present (see "SRIM-style export").
 A missing file is not an error; a failed removal is, and names the path. The
 summary is written last (also for dynamic runs, after both CSVs, so a failed
 CSV write leaves no new summary) and lists only files that exist.

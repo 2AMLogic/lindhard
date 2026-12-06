@@ -1,0 +1,257 @@
+# SRIM-style export format
+
+`lindhard export-srim RUN_DIR` reshapes a completed ion run into text files
+laid out as the SRIM book describes its own output files, so that a script
+written for those files can read a lindhard run. The command is documented in
+[`cli.md`](cli.md#srim-style-export-lindhard-export-srim); this page is the
+line-by-line layout, with the page of the book behind each line. Code:
+`lindhard-cli/src/export_srim.rs`.
+
+**Status.** The export writes what the run holds and nothing else. Where a
+run holds less than the chapter's file, less is written and the rest is named
+in one note on stderr; a quantity is never zero-filled. lindhard's own files
+(`summary.json` and the CSVs) remain the record of a run: the export prints
+rounded values for the convenience of other readers.
+
+## Source of the layout
+
+The layout follows chapter 9, "TRIM: Output Files", of J. F. Ziegler, J. P.
+Biersack and M. D. Ziegler, *SRIM: The Stopping and Range of Ions in Matter*,
+in the copy its author publishes on srim.org:
+<http://www.srim.org/SRIM/SRIM%2009.pdf> (41 pages; the file was created on
+2007-12-14 and its first page says "This text is Chapter 9 of the SRIM
+textbook (2008)"). SHA-256 of the file that was read:
+`782f489ec8686e32c4a3534b88c275aecdcd4a0ea41cdcd742b56283f49eea59`; read on
+2026-12-06.
+
+Page numbers below (`9-1` to `9-41`) and table numbers (9-1 to 9-17) are that
+chapter's own. [`CONTRIBUTING.md`](../CONTRIBUTING.md) cites the 2015 printing
+for page numbers elsewhere in this tree; the pagination of this chapter in
+that printing was not checked.
+
+The columns headed “The chapter” quote lines from Tables 9-3, 9-4 and 9-9.
+The number-notation and banner tests also use examples from Table 9-9.
+The run fixtures are synthetic, and the abridged export listings below
+come from lindhard runs. The quoted data are listed in the
+[provenance record](data-provenance.md#srim-output-file-layouts-643).
+
+## Files
+
+| File | Chapter | Written | What the chapter describes |
+|---|---|---|---|
+| `RANGE.TXT` | Tables 9-3 and 9-4, pp. 9-11 and 9-12 | always, with the ion column only | The final depth distribution of the ions and of the recoiling target atoms, with the range statistics |
+| `BACKSCAT.txt` | Table 9-9, p. 9-19 | with `tally.per_ion = true` | The kinetics of the ions that left through the front face |
+| `TRANSMIT.txt` | Table 9-10, p. 9-20 | with `tally.per_ion = true` | The kinetics of the ions that left through the back face |
+| `LATERAL.txt` | Table 9-7, p. 9-17 | with `tally.per_ion = true` | The lateral and radial range and their straggling by depth |
+| `VACANCY.txt` | Table 9-16, p. 9-30 | not today | Vacancies by depth, one column per target element, and the primary knock-ons caused by the ion |
+| `IONIZ.txt` | Table 9-14, p. 9-26 | not today | Energy lost to the target electrons, by depth, by ions and by recoils |
+| `PHONON.txt` | Table 9-15, p. 9-27 | not today | Energy lost to phonons, by depth, by ions and by recoils |
+| `SPUTTER.txt` | Tables 9-11 and 9-12, pp. 9-22 and 9-23 | not today | The kinetics of the sputtered target atoms |
+
+The chapter is not consistent about the case of `txt`: its prose writes
+`RANGE.TXT`, and some of its table titles write `LATERAL.TXT`, `BACKSCAT.TXT`
+and `TRANSMIT.TXT`. The export uses the spelling of the prose that introduces
+each file (`RANGE.TXT` on p. 9-9, `LATERAL.txt` on p. 9-16, `VACANCY.txt` on
+p. 9-27, `IONIZ.txt` and `PHONON.txt` on p. 9-26, `SPUTTER.txt` on p. 9-21,
+`BACKSCAT.txt` on p. 9-18 and `TRANSMIT.txt` on p. 9-20).
+
+## `RANGE.TXT`
+
+From `lindhard run examples/as_50keV_si_sio2.toml` (abridged):
+
+```text
+====== As into SiO2/Si =======
+...
+==================================================
+      ION Distributions
+See file :  summary.json   for details of calculation
+ Ion    = As   Energy = 50   keV
+============= TARGET MATERIAL ======================================
+Layer  1 : SiO2
+Layer Width=.10000E+03A  Layer #1- Density=6.615E22 atoms/cm3 = 2.2 g/cm3
+  Layer # 1- Si = 33.3 Atomic Percent = 46.7 Mass Percent
+  Layer # 1-  O = 66.7 Atomic Percent = 53.3 Mass Percent
+Layer  2 : Si
+Layer Width=substrate  Layer #2- Density=4.994E22 atoms/cm3 = 2.329 g/cm3
+  Layer # 2- Si = 100  Atomic Percent = 100  Mass Percent
+====================================================================
+ Total Ions calculated = 2000
+ Ion Average Range =    382.73 A   Straggling =    132.34 A
+ Ion Lateral Range =     88.39 A   Straggling =     95.79 A
+ Ion Radial  Range =    130.13 A   Straggling =     75.05 A
+====================================================================
+ Transmitted Ions = 0;  Backscattered Ions = 0
+ (These are not included in Skewness and Kurtosis below.)
+ Range Skewness =   0.4168  = [Σ(X-Rp)^3]/[N*Straggle^3]
+ Range Kurtosis =   3.0320  = [Σ(X-Rp)^4]/[N*Straggle^4]
+================================================================
+  Table Distribution Units are >>>  Atoms / Angstrom / Ion  <<<
+================================================================
+   DEPTH         As
+   (Ang.)       Ions
+-----------  ----------
+ .00000E+00  .00000E+00
+ .10000E+02  .00000E+00
+```
+
+Line by line against Table 9-3 (p. 9-11) and Table 9-4 (p. 9-12). "Run" names
+the key of `summary.json` a value comes from.
+
+| The chapter | `lindhard export-srim` writes | Run |
+|---|---|---|
+| `====== B into W/SiO2/Silicon (Double Peak)      =======` | `====== <ion> into <layers joined by /> =======`. The parenthetical text is a title of that SRIM calculation; a lindhard run has none | `input.beam.ion`, `physics.target[].source` |
+| `SRIM-2006.02` | `lindhard <version> (<git describe>)`, the binary that made the run | `software` |
+| 50 `=` | verbatim | |
+| `ION and final RECOIL ATOM Distributions` | `ION Distributions`: no recoil-atom column is written | |
+| `See  SRIM Outputs\TDATA.txt for calculation details`, then a line of `=` | not written: there is no `TDATA.txt` | |
+| `See file :  SRIM Outputs\TDATA.txt   for details of calculation` | `See file :  summary.json   for details of calculation` | |
+| ` Ion    =  B   Energy = 200  keV` | the ion symbol and the energy in keV; `spectrum` for a beam with a `[beam]` spectrum | `input.beam.ion`, `input.beam.energy_ev` |
+| `============= TARGET MATERIAL ======================================` | verbatim | |
+| `Layer  1 : Tungsten` | one line per target layer, counted from 1 | `physics.target[].source` |
+| `Layer Width=2.E+03A  Layer #1- Density=6.351E22 atoms/cm3 = 19.3 g/cm3` | the width in Å, or `substrate` for a semi-infinite layer (the chapter's targets are all finite); the atom density with four significant digits; `= <g/cm3>` only when the material records a mass density (a gas records none) | `front_nm`, `back_nm`, `atom_density_per_cm3`, `material.density_g_cm3` |
+| `  Layer # 1-  W = 100  Atomic Percent = 100  Mass Percent` | one line per element of the layer: the atom fraction in percent, and the mass percent computed from the standard atomic weights | `material.elements[]` |
+| 68 `=` | verbatim | |
+| ` Total Ions calculated =13073.00` | an integer. TRIM counts the ion it was stopped on as a fraction (p. 9-26); lindhard has no partial ion | `results.histories` |
+| ` Ion Average Range =      2.E+03 A   Straggling =      1.E+03 A` | the mean depth and its standard deviation in Å, two decimals. The chapter's own skewness formula below these lines makes `Straggle` the standard deviation with `N` in the denominator, which is lindhard's convention | `results.range.depth.mean_nm`, `.std_dev_nm` |
+| ` Ion Lateral Range =      1.E+03 A   Straggling =      1.E+03 A` | mean of `abs(y)` and root mean square of `(abs(y) + abs(z))/2` in Å (eqs. 9-1 and 9-2, p. 9-15). Both are blank when no stopped-ion coordinates are available | `ions.csv` stopped primaries |
+| ` Ion Radial  Range =      2.E+03 A   Straggling =      7.E+02 A` | mean and population standard deviation of the radial distance in Å (eq. 9-3, p. 9-15 and chapter 8, p. 8-25) | `results.range.radial.mean_nm` and `.std_dev_nm`, or stopped-ion coordinates when the summary omits the moments |
+| 68 `=` | verbatim | |
+| ` Transmitted Ions =;  Backscattered Ions =770` | both counts. (In the chapter the first value is blank.) | `results.primaries.transmitted`, `.backscattered` |
+| ` (These are not included in Skewness and Kurtosis below.)` | verbatim, and true of lindhard's moments too: they are of the primaries that stopped | |
+| ` Range Skewness = 000.3955  = [Σ(X-Rp)^3]/[N*Straggle^3]` | the skewness with four decimals and the formula as printed. The formula is lindhard's definition as well (`M3/N` over `(M2/N)^(3/2)`) | `results.range.depth.skewness` |
+| ` Range Kurtosis = 002.1326  = [Σ(X-Rp)^4]/[N*Straggle^4]` | likewise; this is the kurtosis itself, not the excess over 3 | `results.range.depth.kurtosis` |
+| 64 `=`, `  Table Distribution Units are >>>  Atoms / Angstrom / Ion  <<<`, 64 `=` | verbatim | |
+| `   DEPTH          B          W          Si           O` | `DEPTH` and the ion symbol over the first data column | |
+| `   (Ang.)       Ions     Tgt.Atoms   Tgt.Atoms   Tgt.Atoms` | `(Ang.)` and `Ions`. No `Tgt.Atoms` column is written | |
+| `-----------  ----------  ---------- …` | one 10-dash group, for the ion column | |
+| ` 700100.E-04  1.6391E-05  2.0148E-01 …` | one row per finite depth bin of the run: the lower edge in Å, then the stopped primaries per ion per Å | `depth_profile.csv` |
+
+Where the summary omits moments, stopped-ion coordinates still determine the
+lateral and radial fields, even for a single stop. Overall fields with no
+samples are blank.
+
+For a solid target, the title identifies a solid target and the material
+block points to `input.target.solids` in the summary. The numbered layers
+and widths shown above apply to planar stacks.
+
+Three things in the chapter's table are not in lindhard's:
+
+- **The `Tgt.Atoms` columns**, the final distribution of the recoiling target
+  atoms (p. 9-12). No file of a run holds a depth profile of target atoms at
+  rest.
+- **The overflow bin.** The last row of `depth_profile.csv` also collects
+  everything deeper than the grid and has no density. It is not a row, and
+  the note says how many stopped primaries it holds. The chapter's table has
+  exactly 100 rows over its viewing window (p. 9-12); lindhard has the grid of
+  the run (`tally.depth_bin_nm`, `tally.depth_bins`).
+- **The depth column's notation.** The chapter prints the first row of a 70 Å
+  grid as `700100.E-04`; lindhard prints the lower edge of the bin in the
+  notation below. That it is the lower edge is the chapter's rule for all its
+  tables (p. 9-26: "the depth of the bottom of each bin").
+
+## `LATERAL.txt`
+
+Table 9-7 (p. 9-17) gives the title, the three overall range lines also used
+in `RANGE.TXT`, and five data columns in Å. The export groups the stopped
+primaries in `ions.csv` by their final `x_nm` on the run’s depth grid. Only
+populated finite bins have rows. Stops in the overflow bin contribute to
+the overall moments. A per-ion run with no stops has headers only.
+
+| Column | Value within the bin, in nm before multiplication by 10 |
+|---|---|
+| Target depth | Lower edge from `depth_profile.csv` |
+| Lateral projected range | Mean of `abs(y_nm)` |
+| Projected straggling | Root mean square of `(abs(y_nm) + abs(z_nm))/2` |
+| Lateral radial range | Mean of `r = hypot(y_nm, z_nm)` |
+| Radial straggling | Population standard deviation of `r` |
+
+The radial straggling definition appears in [chapter 8, p. 8-25](https://srim.org/SRIM/SRIM%2008.pdf#page=25).
+
+## `BACKSCAT.txt` and `TRANSMIT.txt`
+
+From a lindhard run of 5 keV boron on a 10 nm nickel film (abridged):
+
+```text
+================= lindhard 0.0.1 (v0.0.1-134-g11fd0d45) ==================
+==========================================================================
+= BACKSCAT.txt : File of Backscattered Ions                              =
+= This file tabulates the kinetics of ions or atoms leaving the target.  =
+= Column #1: S= Sputtered Atom, B= Backscattered Ion, T= Transmitted Ion.=
+= Col.#2: Ion Number, Col.#3: Z of atom leaving, Col.#4: Atom energy (eV)=
+= Col.#5-7: Last location:  X= Depth into target, Y,Z= Transverse axes.  =
+=  Col.#8-10: Cosines of final trajectory.                               =
+= lindhard Calc.=  B(5 keV) ==> Ni( .10000E+03 A )                       =
+   Ion Atom     Energy       Depth      Lateral-Position          Atom Direction
+  Numb Numb       (eV)        X(A)         Y(A)         Z(A)  Cos(X)  Cos(Y)  Cos(Z)
+B     2   5  .32755E+02  .00000E+00   .68620E+02  -.31801E+02  -.8011   .3549  -.4819
+B     7   5  .16715E+04  .00000E+00   .63474E+02   .14708E+03  -.4173  -.2774   .8654
+```
+
+The chapter states that `BACKSCAT.txt`, `TRANSMIT.txt` and `SPUTTER.txt` have
+one format (pp. 9-19 and 9-20). Both files are the same except for the title
+line and the letter of their rows.
+
+| The chapter (Table 9-9, p. 9-19) | `lindhard export-srim` writes |
+|---|---|
+| `============================== SRIM-2006.02 ==============================` | lindhard's name, version and git describe of the run, centred in the same 74 columns |
+| 74 `=` | verbatim |
+| `= SRIM Outputs\BACKSCATSRIM Outputs\ : File of Backscattered Ions        =` | `= BACKSCAT.txt : File of Backscattered Ions … =`. The chapter prints this line as shown, which looks like a typesetting fault; lindhard writes the file name without the SRIM Outputs directory, as Table 9-10's title line does (`================  TRANSMIT.txt : File of Transmitted Ions  =============`) |
+| the five column-description lines | verbatim |
+| `= *** This data file is in the same format as TRIM.DAT (see manual)      =` | not written: a statement about SRIM's own files |
+| `= TRIM Calc.=  B(200 keV) ==> Tungsten+SiO@2+Silicon( 7000 A)            =` | `= lindhard Calc.=  <ion>(<keV> keV) ==> <layers joined by +>( <finite depth in Å> A ) =`, with `+ substrate` after the depth for a semi-infinite layer. For solids, the calculation line gives `solid target` and the x span from the smallest front bound to the largest back bound |
+| the two column-title lines | the same words. Their positions are lindhard's: the chapter's are not on a fixed grid |
+| `B   18   5  .15625E+05 -44030E-07   .3389E+03  .1930E+04   -.7723  -.2483  .5846` | one row per particle, ten columns |
+
+The columns, as the chapter describes them on pp. 9-19 and 9-20:
+
+| # | Title | Meaning in the chapter | `ions.csv` |
+|---|---|---|---|
+| 1 | | `B` for a backscattered ion, `T` for a transmitted one | `fate` |
+| 2 | `Ion Numb` | the sequential ion number | `index` + 1 (the chapter numbers ions from 1, `ions.csv` from 0) |
+| 3 | `Atom Numb` | the atomic number of the atom leaving | the beam species (`results.escapes.species`, the one with `beam: true`) |
+| 4 | `Energy (eV)` | its energy as it leaves the target | `energy_ev` |
+| 5 | `Depth X(A)` | its position when it was declared backscattered or transmitted | `x_nm` |
+| 6, 7 | `Y(A)`, `Z(A)` | its lateral position where it leaves | `y_nm`, `z_nm` |
+| 8, 9, 10 | `Cos(X)`, `Cos(Y)`, `Cos(Z)` | the direction cosines of its final trajectory | `dir_x`, `dir_y`, `dir_z` |
+
+`BACKSCAT.txt` holds the `ions.csv` rows whose fate is `backscattered` and
+`TRANSMIT.txt` those whose fate is `transmitted`, in the order of the file.
+With no such row the file has its eleven title lines and no row: the run
+tallied the quantity and found none. The chapter notes that cos(X) is
+negative for a backscattered ion and positive for a transmitted one; the
+tests check that lindhard's rows agree.
+
+Not in lindhard's files:
+
+- **Transmitted target atoms.** The chapter's `TRANSMIT.txt` lists every
+  particle that leaves through the back face. lindhard records final states of
+  beam particles only; target atoms that leave through the back face
+  (`results.recoils.transmitted`) are counted, not listed, and the note says
+  so when there are any.
+- **Beam particles that left through a lateral face** (`ions.csv` fate
+  `lateral`, on a voxel-grid or CSG target) are in neither file, and the note
+  names them.
+
+## Numbers
+
+- Data values are printed with five significant digits in the notation of the
+  chapter's rows, a mantissa in `[0.1, 1)` and a signed two-digit exponent:
+  `.33890E+03`, `-.44030E-07`, and `.00000E+00` for zero. The chapter's own
+  rows show four or five.
+- Direction cosines have four decimals and no leading zero, `-.7723`.
+- The range, straggling and radial range in the header of `RANGE.TXT` have
+  two decimals; its skewness and kurtosis four.
+- The run's files keep full precision; a value read back from an export is
+  rounded to the digits shown.
+
+## What a run would need for the other files
+
+Each is a tally the ion run does not keep today. The note names the file
+whenever it is left out.
+
+| File | What is missing |
+|---|---|
+| `VACANCY.txt` | Vacancies by depth and by target element, and the primary knock-ons caused by the ion by depth. `damage_profile.csv` sums the elements; `nrt_profile.csv` holds displacement estimates at the primary knock-on's depth, not their count |
+| `IONIZ.txt`, `PHONON.txt` | The electronic loss and the lattice energy by depth, split into the ion's part and the recoils' part. `energy_profile.csv` holds one column for all particles. Whether lindhard's lattice-energy channel is the same bookkeeping as the chapter's phonons (p. 9-26: the recoil energy of an atom that stays at its site) has not been established either |
+| `SPUTTER.txt` | One line per sputtered atom. A run has the energy and angle spectra (`escape_spectra.csv`) and the yield by element (`results.sputtering`) |
+| the `Tgt.Atoms` columns of `RANGE.TXT` | A depth profile of the target atoms at rest |
