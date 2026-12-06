@@ -10,6 +10,10 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-06
 
+- **PR #1000**: docs(validation): restate unmet M3 criteria and missing evidence
+- **PR #631**: feat: add photon transport with EPDL2017 cross sections and per-region photon dose
+- **Issue #998** (closed): M3 validation: restate the two unmet criteria and identify the missing high-fluence profile
+- **Issue #562** (closed): [Photon channel #548] A: photon transport with cited attenuation data and per-layer photon dose
 - **Issue #195** (closed): Guard refinement: resolve builder no-op marker in an owned worktree
 - **Issue #220** (closed): Guard decision review: worktree-write-confinement blocks sweep checkpoint snapshots
 
