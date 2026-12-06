@@ -10,7 +10,7 @@ use lindhard::input::electron::{ElectronInput, ResolvedElectron};
 use lindhard::input::{Input, Resolved};
 use lindhard_cli::publish::{self, OutputSet};
 use lindhard_cli::table_cache::TableCache;
-use lindhard_cli::{dynamic, electron, exposure, output, sim, stopping_table};
+use lindhard_cli::{dynamic, electron, export_srim, exposure, output, sim, stopping_table};
 
 const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
@@ -65,6 +65,15 @@ enum Command {
     /// Electronic and nuclear stopping and the CSDA range of ions in targets
     /// over an energy grid (stopping_table.csv, stopping_table.json).
     StoppingTable(stopping_table::StoppingTableArgs),
+    /// Write the SRIM-style text files (RANGE.TXT, BACKSCAT.txt, TRANSMIT.txt)
+    /// that a completed ion run holds, back from its output directory; a
+    /// quantity the run does not hold is left out with a note (docs/cli.md,
+    /// "SRIM-style export").
+    ExportSrim {
+        /// Output directory of a completed `lindhard run` of an ion input
+        /// without `[dynamic]`.
+        run_dir: PathBuf,
+    },
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -427,6 +436,7 @@ fn main() -> Result<()> {
         Command::Check { input } => check(&input),
         Command::Exposure(a) => exposure::run(&a),
         Command::StoppingTable(a) => stopping_table::run(&a),
+        Command::ExportSrim { run_dir } => export_srim::run(&run_dir),
         Command::Run {
             input,
             out,

@@ -1,0 +1,1331 @@
+//! `lindhard export-srim`: the SRIM-style text files of a completed ion run.
+//!
+//! The command, its file list and the run column behind each output column
+//! are in `docs/cli.md`, "SRIM-style export"; the line-by-line layout, with
+//! the edition and page of the book it follows, is in
+//! `docs/srim-export-format.md`.
+//!
+//! The export is a function of the run directory alone: it reads
+//! `summary.json` and the CSVs that summary lists, and writes nothing it did
+//! not read. A file is written only when the run holds its quantity, and
+//! every quantity the run does not hold is left out and named in one note,
+//! never zero-filled.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use lindhard::elements;
+use serde::Deserialize;
+
+use crate::output;
+use crate::tally::Fate;
+
+/// Å per nm: the run files are in nm, the chapter's files in Å.
+const ANGSTROM_PER_NM: f64 = 10.0;
+
+/// The ion range distribution (Tables 9-3 and 9-4, pp. 9-11 and 9-12).
+pub const RANGE_FILE: &str = "RANGE.TXT";
+/// The lateral spread by depth (Table 9-7, p. 9-17).
+pub const LATERAL_FILE: &str = "LATERAL.txt";
+/// The vacancy production by depth (Table 9-16, p. 9-30).
+pub const VACANCY_FILE: &str = "VACANCY.txt";
+/// The ionization by depth (Table 9-14, p. 9-26).
+pub const IONIZ_FILE: &str = "IONIZ.txt";
+/// The phonons by depth (Table 9-15, p. 9-27).
+pub const PHONON_FILE: &str = "PHONON.txt";
+/// The kinetics of the sputtered atoms (Tables 9-11 and 9-12, pp. 9-22 and 9-23).
+pub const SPUTTER_FILE: &str = "SPUTTER.txt";
+/// The kinetics of the backscattered ions (Table 9-9, p. 9-19).
+pub const BACKSCAT_FILE: &str = "BACKSCAT.txt";
+/// The kinetics of the transmitted ions (Table 9-10, p. 9-20).
+pub const TRANSMIT_FILE: &str = "TRANSMIT.txt";
+
+/// Every file the export owns.
+const OWNED: [&str; 8] = [
+    RANGE_FILE,
+    LATERAL_FILE,
+    VACANCY_FILE,
+    IONIZ_FILE,
+    PHONON_FILE,
+    SPUTTER_FILE,
+    BACKSCAT_FILE,
+    TRANSMIT_FILE,
+];
+
+/// The column descriptions of the kinetics files (Table 9-9, p. 9-19), as
+/// printed between the `=` of the banner.
+const KINETICS_COLUMNS: [&str; 5] = [
+    "This file tabulates the kinetics of ions or atoms leaving the target.",
+    "Column #1: S= Sputtered Atom, B= Backscattered Ion, T= Transmitted Ion.",
+    "Col.#2: Ion Number, Col.#3: Z of atom leaving, Col.#4: Atom energy (eV)",
+    "Col.#5-7: Last location:  X= Depth into target, Y,Z= Transverse axes.",
+    " Col.#8-10: Cosines of final trajectory.",
+];
+
+/// Writes the SRIM-style files the run in `run_dir` holds into `run_dir`, and
+/// reports on stderr what was written and what was left out.
+pub fn run(run_dir: &Path) -> Result<()> {
+    let export = Export::read(run_dir)?;
+    let written = export.write()?;
+    eprintln!("{}: wrote {}", run_dir.display(), written.join(", "));
+    if !export.note.is_empty() {
+        eprintln!("note: left out because the run does not hold it (nothing is zero-filled):");
+        for item in &export.note {
+            eprintln!("  - {item}");
+        }
+    }
+    Ok(())
+}
+
+/// A run directory read back, with every file the export will write already
+/// built in memory: nothing is written before the whole directory has been
+/// read and checked.
+struct Export {
+    dir: PathBuf,
+    /// `(file name, text)` of the files this run holds.
+    texts: Vec<(&'static str, String)>,
+    note: Vec<String>,
+}
+
+impl Export {
+    /// Reads and checks the run in `dir`.
+    fn read(dir: &Path) -> Result<Self> {
+        let summary = read_summary(dir)?;
+        let depth_name = summary.files.depth_profile.as_deref().with_context(|| {
+            format!(
+                "{}: lists no depth profile, so the run holds no ion range distribution",
+                dir.join(output::SUMMARY_FILE).display()
+            )
+        })?;
+        let depth_text = read_listed(dir, depth_name)?;
+        let depth = parse_depth(&depth_text, &shown(dir, depth_name))?;
+        let ions = match summary.files.ions.as_deref() {
+            Some(name) => {
+                let text = read_listed(dir, name)?;
+                Some(parse_ions(&text, &shown(dir, name))?)
+            }
+            None => None,
+        };
+        check_run(dir, &summary, &depth, ions.as_deref())?;
+
+        let range = range_txt(&summary, &depth)?;
+        let mut texts = vec![(RANGE_FILE, range)];
+        if let Some(ions) = &ions {
+            let beam_z = beam_z(&summary)?;
+            let of = |fate| {
+                ions.iter()
+                    .filter(move |i| i.fate == fate)
+                    .collect::<Vec<_>>()
+            };
+            texts.push((
+                BACKSCAT_FILE,
+                kinetics_txt(
+                    &summary,
+                    beam_z,
+                    'B',
+                    BACKSCAT_FILE,
+                    "Backscattered Ions",
+                    &of(Fate::Backscattered),
+                ),
+            ));
+            texts.push((
+                TRANSMIT_FILE,
+                kinetics_txt(
+                    &summary,
+                    beam_z,
+                    'T',
+                    TRANSMIT_FILE,
+                    "Transmitted Ions",
+                    &of(Fate::Transmitted),
+                ),
+            ));
+        }
+        let note = note(&summary, &depth, ions.as_deref());
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            texts,
+            note,
+        })
+    }
+
+    /// Removes the eight owned names first, so that a failed write leaves an
+    /// incomplete set, never a stale one, then writes the files this run holds.
+    fn write(&self) -> Result<Vec<&'static str>> {
+        for name in OWNED {
+            let path = self.dir.join(name);
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).with_context(|| format!("removing stale {}", path.display()));
+                }
+                _ => {}
+            }
+        }
+        for (name, text) in &self.texts {
+            let path = self.dir.join(name);
+            std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+        }
+        Ok(self.texts.iter().map(|(name, _)| *name).collect())
+    }
+}
+
+/// The part of `summary.json` the export reads; keys it does not name are
+/// ignored.
+#[derive(Deserialize)]
+struct Summary {
+    software: SummarySoftware,
+    input: SummaryInput,
+    physics: SummaryPhysics,
+    results: SummaryResults,
+    files: SummaryFiles,
+}
+
+#[derive(Deserialize)]
+struct SummarySoftware {
+    name: String,
+    version: String,
+    git_describe: String,
+}
+
+#[derive(Deserialize)]
+struct SummaryInput {
+    beam: SummaryBeam,
+}
+
+#[derive(Deserialize)]
+struct SummaryBeam {
+    ion: String,
+    #[serde(default)]
+    energy_ev: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct SummaryPhysics {
+    target: Vec<SummaryLayer>,
+}
+
+#[derive(Deserialize)]
+struct SummaryLayer {
+    source: String,
+    front_nm: f64,
+    #[serde(default)]
+    back_nm: Option<f64>,
+    atom_density_per_cm3: f64,
+    material: SummaryMaterial,
+}
+
+#[derive(Deserialize)]
+struct SummaryMaterial {
+    #[serde(default)]
+    density_g_cm3: Option<f64>,
+    elements: Vec<SummaryElement>,
+}
+
+#[derive(Deserialize)]
+struct SummaryElement {
+    #[serde(default)]
+    symbol: Option<String>,
+    #[serde(default)]
+    z: Option<u8>,
+    #[serde(default)]
+    atom_fraction: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct SummaryResults {
+    histories: u64,
+    primaries: SummaryPrimaries,
+    recoils: SummaryRecoils,
+    range: SummaryRange,
+    escapes: SummaryEscapes,
+}
+
+#[derive(Deserialize)]
+struct SummaryPrimaries {
+    stopped: u64,
+    backscattered: u64,
+    transmitted: u64,
+}
+
+#[derive(Deserialize)]
+struct SummaryRecoils {
+    transmitted: u64,
+}
+
+#[derive(Deserialize)]
+struct SummaryRange {
+    stopped: u64,
+    #[serde(default)]
+    depth: Option<SummaryMoments>,
+    #[serde(default)]
+    radial: Option<SummaryMoments>,
+}
+
+/// The moments of one length distribution, in nm.
+#[derive(Deserialize)]
+struct SummaryMoments {
+    mean_nm: f64,
+    std_dev_nm: f64,
+    skewness: f64,
+    kurtosis: f64,
+}
+
+#[derive(Deserialize)]
+struct SummaryEscapes {
+    species: Vec<SummarySpecies>,
+}
+
+#[derive(Deserialize)]
+struct SummarySpecies {
+    z: u8,
+    beam: bool,
+}
+
+#[derive(Deserialize)]
+struct SummaryFiles {
+    depth_profile: Option<String>,
+    ions: Option<String>,
+}
+
+fn read_summary(dir: &Path) -> Result<Summary> {
+    let path = dir.join(output::SUMMARY_FILE);
+    if !path.is_file() {
+        for (name, kind) in [
+            (crate::electron::SUMMARY_FILE, "an electron run"),
+            (output::DYNAMIC_SUMMARY_FILE, "a dynamic run"),
+            (crate::exposure::SUMMARY_FILE, "an exposure run"),
+        ] {
+            if dir.join(name).is_file() {
+                bail!(
+                    "{} holds {}, {}: `lindhard export-srim` needs the {} of a completed ion run \
+                     without [dynamic]",
+                    dir.display(),
+                    name,
+                    kind,
+                    output::SUMMARY_FILE
+                );
+            }
+        }
+        if !dir.is_dir() {
+            bail!(
+                "{} is not a directory, so not a completed ion run",
+                dir.display()
+            );
+        }
+        bail!(
+            "{} not found: {} is not a completed ion run",
+            path.display(),
+            dir.display()
+        );
+    }
+    let text =
+        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .with_context(|| format!("{}: not a summary the export can read", path.display()))?;
+    let shown = |key: &str| value["format"][key].as_str();
+    let (Some(name), Some(version)) = (shown("name"), value["format"]["version"].as_u64()) else {
+        bail!(
+            "{}: not a summary the export can read: no `format` with a name and a version",
+            path.display()
+        );
+    };
+    if name != output::FORMAT_NAME || version != u64::from(output::FORMAT_VERSION) {
+        bail!(
+            "{}: format {name} version {version}, but the export reads {} version {}",
+            path.display(),
+            output::FORMAT_NAME,
+            output::FORMAT_VERSION
+        );
+    }
+    let summary: Summary = serde_json::from_value(value)
+        .with_context(|| format!("{}: not a summary the export can read", path.display()))?;
+    Ok(summary)
+}
+
+/// The path of a file the summary lists, for messages.
+fn shown(dir: &Path, name: &str) -> String {
+    dir.join(name).display().to_string()
+}
+
+fn read_listed(dir: &Path, name: &str) -> Result<String> {
+    let path = dir.join(name);
+    std::fs::read_to_string(&path).with_context(|| {
+        format!(
+            "{}: listed in {} but not readable, so the output set is incomplete",
+            path.display(),
+            output::SUMMARY_FILE
+        )
+    })
+}
+
+/// One row of `depth_profile.csv`. `per_nm` is `None` for the overflow row,
+/// whose upper edge is `inf` and whose density is empty.
+#[derive(Debug)]
+struct DepthBin {
+    lo_nm: f64,
+    stopped: u64,
+    per_nm: Option<f64>,
+}
+
+fn parse_depth(text: &str, what: &str) -> Result<Vec<DepthBin>> {
+    const HEADER: &str = "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm";
+    let mut lines = text.lines();
+    if lines.next() != Some(HEADER) {
+        bail!("{what}: not a depth profile: expected the header `{HEADER}`");
+    }
+    let mut bins = Vec::new();
+    let mut overflow = false;
+    for (i, line) in lines.enumerate() {
+        let at = format!("{what}: line {}", i + 2);
+        if overflow {
+            bail!("{at}: a row follows the overflow row");
+        }
+        let f = fields(line, 4, &at)?;
+        let lo = finite(f[0], &at)?;
+        let hi = f[1]
+            .parse::<f64>()
+            .with_context(|| format!("{at}: `{}` is not a number", f[1]))?;
+        if hi.is_nan() || hi < lo {
+            bail!("{at}: the upper edge {hi} is not at or above the lower edge {lo}");
+        }
+        let stopped = count(f[2], &at)?;
+        let per_nm = match (f[3].is_empty(), hi.is_infinite()) {
+            (true, true) => {
+                overflow = true;
+                None
+            }
+            (false, false) => Some(finite(f[3], &at)?),
+            (true, false) => bail!("{at}: an empty density in a row with a finite upper edge"),
+            (false, true) => bail!("{at}: a density in the overflow row"),
+        };
+        bins.push(DepthBin {
+            lo_nm: lo,
+            stopped,
+            per_nm,
+        });
+    }
+    if bins.is_empty() {
+        bail!("{what}: no depth rows");
+    }
+    Ok(bins)
+}
+
+/// One row of `ions.csv`: the final state of one primary.
+#[derive(Debug)]
+struct Ion {
+    index: u64,
+    fate: Fate,
+    pos_nm: [f64; 3],
+    energy_ev: f64,
+    dir: [f64; 3],
+}
+
+fn parse_ions(text: &str, what: &str) -> Result<Vec<Ion>> {
+    const HEADER: &str = "index,fate,x_nm,y_nm,z_nm,energy_ev,dir_x,dir_y,dir_z,layer";
+    let mut lines = text.lines();
+    if lines.next() != Some(HEADER) {
+        bail!("{what}: not a per-ion table: expected the header `{HEADER}`");
+    }
+    let mut ions = Vec::new();
+    for (i, line) in lines.enumerate() {
+        let at = format!("{what}: line {}", i + 2);
+        let f = fields(line, 10, &at)?;
+        let fate = match f[1] {
+            "stopped" => Fate::Stopped,
+            "backscattered" => Fate::Backscattered,
+            "transmitted" => Fate::Transmitted,
+            "lateral" => Fate::Lateral,
+            other => bail!("{at}: unknown fate `{other}`"),
+        };
+        ions.push(Ion {
+            index: count(f[0], &at)?,
+            fate,
+            pos_nm: [finite(f[2], &at)?, finite(f[3], &at)?, finite(f[4], &at)?],
+            energy_ev: finite(f[5], &at)?,
+            dir: [finite(f[6], &at)?, finite(f[7], &at)?, finite(f[8], &at)?],
+        });
+    }
+    Ok(ions)
+}
+
+fn fields<'a>(line: &'a str, n: usize, at: &str) -> Result<Vec<&'a str>> {
+    let f: Vec<&str> = line.split(',').collect();
+    if f.len() != n {
+        bail!(
+            "{at}: expected {n} comma-separated fields, found {}",
+            f.len()
+        );
+    }
+    Ok(f)
+}
+
+fn finite(s: &str, at: &str) -> Result<f64> {
+    let x = s
+        .parse::<f64>()
+        .with_context(|| format!("{at}: `{s}` is not a number"))?;
+    if !x.is_finite() {
+        bail!("{at}: `{s}` is not a finite number");
+    }
+    Ok(x)
+}
+
+fn count(s: &str, at: &str) -> Result<u64> {
+    s.parse::<u64>()
+        .with_context(|| format!("{at}: `{s}` is not a count"))
+}
+
+/// Refuses a directory whose files do not describe one run: a summary beside
+/// the CSVs of another run would export numbers that belong together only by
+/// accident.
+fn check_run(
+    dir: &Path,
+    summary: &Summary,
+    depth: &[DepthBin],
+    ions: Option<&[Ion]>,
+) -> Result<()> {
+    let summary_path = dir.join(output::SUMMARY_FILE).display().to_string();
+    let stopped: u64 = depth.iter().map(|b| b.stopped).sum();
+    if stopped != summary.results.range.stopped {
+        bail!(
+            "{summary_path}: the depth profile holds {stopped} stopped primaries, the summary \
+             says {}",
+            summary.results.range.stopped
+        );
+    }
+    if let Some(ions) = ions {
+        let with = |fate| ions.iter().filter(|i| i.fate == fate).count() as u64;
+        let p = &summary.results.primaries;
+        if ions.len() as u64 != summary.results.histories
+            || with(Fate::Stopped) != p.stopped
+            || with(Fate::Backscattered) != p.backscattered
+            || with(Fate::Transmitted) != p.transmitted
+        {
+            bail!(
+                "{summary_path}: the per-ion table does not match the primary counts of the summary"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `x` in the notation of the chapter's data rows: a mantissa in `[0.1, 1)`
+/// with five significant digits and a signed two-digit exponent, for example
+/// `.33890E+03` or `-.44030E-07`; zero as `.00000E+00`.
+fn e_format(x: f64) -> String {
+    if !x.is_finite() {
+        return format!("{x:.4e}");
+    }
+    let x = if x == 0.0 { 0.0 } else { x };
+    let text = format!("{:.4e}", x.abs());
+    let (mantissa, exponent) = text.split_once('e').expect("Rust writes an exponent");
+    let mut m: f64 = mantissa.parse().expect("Rust writes a mantissa");
+    let mut exp: i32 = exponent.parse().expect("Rust writes an integer exponent");
+    if m >= 10.0 {
+        m /= 10.0;
+        exp += 1;
+    }
+    let digits = (m * 1e4).round() as u64;
+    if digits == 0 {
+        return ".00000E+00".to_string();
+    }
+    let sign = if x.is_sign_negative() { "-" } else { "" };
+    exp += 1;
+    let esign = if exp < 0 { '-' } else { '+' };
+    format!("{sign}.{digits:05}E{esign}{:02}", exp.abs())
+}
+
+/// A direction cosine as the chapter's rows print it: four decimals and no
+/// leading zero, `-.7723` or `.5846`.
+fn cosine(x: f64) -> String {
+    let x = if x == 0.0 { 0.0 } else { x };
+    let s = format!("{x:.4}");
+    if let Some(rest) = s.strip_prefix("0.") {
+        format!(".{rest}")
+    } else if let Some(rest) = s.strip_prefix("-0.") {
+        format!("-.{rest}")
+    } else {
+        s
+    }
+}
+
+/// A percentage as the chapter's target block prints it: three significant
+/// digits with trailing zeros dropped (`100`, `33.3`, `46.7`).
+fn percent(x: f64) -> String {
+    let a = x.abs();
+    if a >= 99.95 {
+        format!("{x:.0}")
+    } else if a >= 9.95 {
+        format!("{x:.1}")
+    } else {
+        let s = format!("{x:.2}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+/// The beam energy in keV, or `spectrum` for a beam without a single energy.
+fn kev(beam: &SummaryBeam) -> String {
+    beam.energy_ev
+        .map_or_else(|| "spectrum".to_string(), |e| format!("{}", e / 1000.0))
+}
+
+/// A length in nm as Å with two decimals, right-aligned in nine columns;
+/// blank for a value the run does not hold.
+fn angstrom(nm: Option<f64>) -> String {
+    nm.map_or_else(
+        || " ".repeat(9),
+        |x| format!("{:>9.2}", x * ANGSTROM_PER_NM),
+    )
+}
+
+/// One of the chapter's two-value header lines (Table 9-3, p. 9-11).
+fn moment_line(label: &str, range: Option<f64>, straggling: Option<f64>) -> String {
+    format!(
+        " {label} = {} A   Straggling = {} A",
+        angstrom(range),
+        angstrom(straggling)
+    )
+}
+
+fn pad_to(line: &mut String, column: usize) {
+    while line.len() < column {
+        line.push(' ');
+    }
+}
+
+/// Appends `word` centred in the column of `width` characters that starts at
+/// `start`, as the chapter centres its column titles.
+fn centred(line: &mut String, word: &str, start: usize, width: usize) {
+    pad_to(line, start + (width - word.len()).div_ceil(2));
+    line.push_str(word);
+}
+
+/// A fixed-width text line, built by placing words at column positions.
+struct Line(String);
+
+impl Line {
+    /// Right-aligns `word` so that it ends just before column `end`.
+    fn right(mut self, word: &str, end: usize) -> Self {
+        pad_to(&mut self.0, end.saturating_sub(word.len()));
+        self.0.push_str(word);
+        self
+    }
+
+    /// Centres `word` over the columns `lo..hi`.
+    fn centre(mut self, word: &str, lo: usize, hi: usize) -> Self {
+        pad_to(&mut self.0, lo + (hi - lo).saturating_sub(word.len()) / 2);
+        self.0.push_str(word);
+        self
+    }
+
+    fn finish(self) -> String {
+        self.0
+    }
+}
+
+/// `text` centred between `=` runs on a 74-column line, as the chapter's
+/// version banner (Table 9-9, p. 9-19).
+fn banner(text: &str) -> String {
+    let room = 72usize.saturating_sub(text.len());
+    let left = room / 2;
+    format!("{} {text} {}", "=".repeat(left), "=".repeat(room - left))
+}
+
+fn layer_names(layers: &[SummaryLayer], separator: &str) -> String {
+    layers
+        .iter()
+        .map(|l| l.source.as_str())
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
+/// The atomic number the run records for its beam species.
+fn beam_z(summary: &Summary) -> Result<u8> {
+    summary
+        .results
+        .escapes
+        .species
+        .iter()
+        .find(|s| s.beam)
+        .map(|s| s.z)
+        .context("summary.json: no beam species under results.escapes")
+}
+
+/// The element a target entry names: by its symbol, else by its atomic number.
+fn element(e: &SummaryElement) -> Result<&'static elements::Element> {
+    let (named, found) = match (&e.symbol, e.z) {
+        (Some(s), _) => (format!("`{s}`"), elements::element_by_symbol(s)),
+        (None, Some(z)) => (format!("with Z = {z}"), elements::element(z)),
+        (None, None) => (String::from("with neither `symbol` nor `z`"), None),
+    };
+    found.with_context(|| format!("target element {named} is not in the element table"))
+}
+
+/// The layer's lines of the chapter's TARGET MATERIAL block (Table 9-3,
+/// p. 9-11). The mass percent is the atom fraction times the standard atomic
+/// weight, normalised.
+fn target_material(out: &mut String, n: usize, layer: &SummaryLayer) -> Result<()> {
+    writeln!(out, "Layer{n:>3} : {}", layer.source).unwrap();
+    let width = layer.back_nm.map_or_else(
+        || "substrate".to_string(),
+        |back| format!("{}A", e_format((back - layer.front_nm) * ANGSTROM_PER_NM)),
+    );
+    let mass = layer
+        .material
+        .density_g_cm3
+        .map_or_else(String::new, |rho| format!(" = {rho} g/cm3"));
+    writeln!(
+        out,
+        "Layer Width={width}  Layer #{n}- Density={:.3E} atoms/cm3{mass}",
+        layer.atom_density_per_cm3
+    )
+    .unwrap();
+    let mut parts = Vec::new();
+    for e in &layer.material.elements {
+        let fraction = e.atom_fraction.with_context(|| {
+            format!(
+                "target layer `{}`: an element without an atom fraction",
+                layer.source
+            )
+        })?;
+        let el = element(e)?;
+        parts.push((fraction, fraction * el.atomic_weight, el.symbol));
+    }
+    let total: f64 = parts.iter().map(|p| p.1).sum();
+    if total.is_nan() || total <= 0.0 {
+        bail!(
+            "target layer `{}`: its atom fractions carry no mass",
+            layer.source
+        );
+    }
+    for (fraction, weight, symbol) in parts {
+        writeln!(
+            out,
+            "  Layer #{n:>2}- {symbol:>2} = {:<4} Atomic Percent = {:<4} Mass Percent",
+            percent(fraction * 100.0),
+            percent(weight / total * 100.0)
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+/// `RANGE.TXT`: the header of Table 9-3 and the table of Table 9-4 with the
+/// ion column only (pp. 9-11 and 9-12).
+fn range_txt(summary: &Summary, depth: &[DepthBin]) -> Result<String> {
+    let beam = &summary.input.beam;
+    let r = &summary.results;
+    let mut out = String::new();
+    writeln!(
+        out,
+        "====== {} into {} =======",
+        beam.ion,
+        layer_names(&summary.physics.target, "/")
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "{} {} ({})",
+        summary.software.name, summary.software.version, summary.software.git_describe
+    )
+    .unwrap();
+    out.push_str("==================================================\n");
+    out.push_str("      ION Distributions\n");
+    writeln!(
+        out,
+        "See file :  {}   for details of calculation",
+        output::SUMMARY_FILE
+    )
+    .unwrap();
+    writeln!(
+        out,
+        " Ion    = {:>2}   Energy = {:<4} keV",
+        beam.ion,
+        kev(beam)
+    )
+    .unwrap();
+    out.push_str("============= TARGET MATERIAL ======================================\n");
+    for (i, layer) in summary.physics.target.iter().enumerate() {
+        target_material(&mut out, i + 1, layer)?;
+    }
+    out.push_str("====================================================================\n");
+    writeln!(out, " Total Ions calculated = {}", r.histories).unwrap();
+    let d = r.range.depth.as_ref();
+    writeln!(
+        out,
+        "{}",
+        moment_line(
+            "Ion Average Range",
+            d.map(|m| m.mean_nm),
+            d.map(|m| m.std_dev_nm)
+        )
+    )
+    .unwrap();
+    writeln!(out, "{}", moment_line("Ion Lateral Range", None, None)).unwrap();
+    writeln!(
+        out,
+        "{}",
+        moment_line(
+            "Ion Radial  Range",
+            r.range.radial.as_ref().map(|m| m.mean_nm),
+            None
+        )
+    )
+    .unwrap();
+    out.push_str("====================================================================\n");
+    writeln!(
+        out,
+        " Transmitted Ions = {};  Backscattered Ions = {}",
+        r.primaries.transmitted, r.primaries.backscattered
+    )
+    .unwrap();
+    out.push_str(" (These are not included in Skewness and Kurtosis below.)\n");
+    writeln!(
+        out,
+        " Range Skewness = {:>8}  = [Σ(X-Rp)^3]/[N*Straggle^3]",
+        d.map_or(String::new(), |m| format!("{:.4}", m.skewness))
+    )
+    .unwrap();
+    writeln!(
+        out,
+        " Range Kurtosis = {:>8}  = [Σ(X-Rp)^4]/[N*Straggle^4]",
+        d.map_or(String::new(), |m| format!("{:.4}", m.kurtosis))
+    )
+    .unwrap();
+    out.push_str("================================================================\n");
+    out.push_str("  Table Distribution Units are >>>  Atoms / Angstrom / Ion  <<<\n");
+    out.push_str("================================================================\n");
+    let mut titles = String::from("   DEPTH");
+    centred(&mut titles, &beam.ion, 13, 10);
+    writeln!(out, "{}", titles.trim_end()).unwrap();
+    let mut titles = String::from("   (Ang.)");
+    centred(&mut titles, "Ions", 13, 10);
+    writeln!(out, "{}", titles.trim_end()).unwrap();
+    out.push_str("-----------  ----------\n");
+    for bin in depth {
+        if let Some(per_nm) = bin.per_nm {
+            writeln!(
+                out,
+                "{:>11}  {:>10}",
+                e_format(bin.lo_nm * ANGSTROM_PER_NM),
+                e_format(per_nm / ANGSTROM_PER_NM)
+            )
+            .unwrap();
+        }
+    }
+    Ok(out)
+}
+
+/// The target of the chapter's calculation line (Table 9-9, p. 9-19): the
+/// layers joined by `+` and the total depth in Å, with `+ substrate` when the
+/// last layer is semi-infinite (the chapter's targets are always finite).
+fn calc_target(layers: &[SummaryLayer]) -> String {
+    let finite_nm: f64 = layers
+        .iter()
+        .filter_map(|l| l.back_nm.map(|back| back - l.front_nm))
+        .sum();
+    let substrate = layers.iter().any(|l| l.back_nm.is_none());
+    let depth = if substrate {
+        format!("{} A + substrate", e_format(finite_nm * ANGSTROM_PER_NM))
+    } else {
+        format!("{} A", e_format(finite_nm * ANGSTROM_PER_NM))
+    };
+    format!("{}( {depth} )", layer_names(layers, "+"))
+}
+
+/// A kinetics file in the layout of Table 9-9 (p. 9-19): the banner, the two
+/// column-title lines, then one row per particle.
+fn kinetics_txt(
+    summary: &Summary,
+    beam_z: u8,
+    letter: char,
+    file: &str,
+    title: &str,
+    rows: &[&Ion],
+) -> String {
+    let beam = &summary.input.beam;
+    let version = format!(
+        "{} {} ({})",
+        summary.software.name, summary.software.version, summary.software.git_describe
+    );
+    let mut out = String::new();
+    writeln!(out, "{}", banner(&version)).unwrap();
+    out.push_str("==========================================================================\n");
+    writeln!(out, "= {:<71}=", format!("{file} : File of {title}")).unwrap();
+    for column in KINETICS_COLUMNS {
+        writeln!(out, "= {column:<71}=").unwrap();
+    }
+    writeln!(
+        out,
+        "= {:<71}=",
+        format!(
+            "lindhard Calc.=  {}({} keV) ==> {}",
+            beam.ion,
+            kev(beam),
+            calc_target(&summary.physics.target)
+        )
+    )
+    .unwrap();
+    let head = Line(String::new())
+        .right("Ion", 6)
+        .right("Atom", 11)
+        .right("Energy", 22)
+        .right("Depth", 34)
+        .centre("Lateral-Position", 35, 61)
+        .centre("Atom Direction", 61, 85)
+        .finish();
+    writeln!(out, "{}", head.trim_end()).unwrap();
+    let head = Line(String::new())
+        .right("Numb", 6)
+        .right("Numb", 11)
+        .right("(eV)", 22)
+        .right("X(A)", 34)
+        .right("Y(A)", 47)
+        .right("Z(A)", 60)
+        .right("Cos(X)", 68)
+        .right("Cos(Y)", 76)
+        .right("Cos(Z)", 84)
+        .finish();
+    writeln!(out, "{}", head.trim_end()).unwrap();
+    for ion in rows {
+        let [x, y, z] = ion.pos_nm;
+        let [cx, cy, cz] = ion.dir;
+        writeln!(
+            out,
+            "{letter}{:>6}{:>4}{:>12}{:>12}{:>13}{:>13}{:>8}{:>8}{:>8}",
+            ion.index + 1,
+            beam_z,
+            e_format(ion.energy_ev),
+            e_format(x * ANGSTROM_PER_NM),
+            e_format(y * ANGSTROM_PER_NM),
+            e_format(z * ANGSTROM_PER_NM),
+            cosine(cx),
+            cosine(cy),
+            cosine(cz)
+        )
+        .unwrap();
+    }
+    out
+}
+
+/// What the export left out and why.
+fn note(summary: &Summary, depth: &[DepthBin], ions: Option<&[Ion]>) -> Vec<String> {
+    let r = &summary.results;
+    let mut note = vec![
+        format!(
+            "{LATERAL_FILE}: not written; the run has no lateral range or straggling by depth, \
+             only overall histograms (`lateral_profile.csv`)"
+        ),
+        format!(
+            "{VACANCY_FILE}: not written; `damage_profile.csv` holds vacancies by depth summed \
+             over the target elements, not one column per element, and primary knock-ons are \
+             not tallied by depth"
+        ),
+        format!(
+            "{IONIZ_FILE}: not written; `energy_profile.csv` holds the electronic loss of ions \
+             and recoils together, and the file needs them in separate columns"
+        ),
+        format!(
+            "{PHONON_FILE}: not written; `energy_profile.csv` holds one lattice-energy column \
+             for ions and recoils together, and the file needs them in separate columns"
+        ),
+        format!(
+            "{SPUTTER_FILE}: not written; sputtered atoms are tallied as spectra \
+             (`escape_spectra.csv`), not one line per atom"
+        ),
+        format!(
+            "{RANGE_FILE}: the recoil-atom columns are left out; the run has no depth profile \
+             of target atoms at rest"
+        ),
+        format!(
+            "{RANGE_FILE}: `Ion Lateral Range` and its `Straggling` are left blank; not tallied \
+             (`results.range.lateral_y` and `lateral_z` are moments of the signed coordinates, \
+             not the chapter's mean of |y| and its straggling)"
+        ),
+        format!(
+            "{RANGE_FILE}: the `Straggling` of `Ion Radial Range` is left blank; the chapter \
+             prints it but defines it only in its chapter 8, which this export did not read"
+        ),
+    ];
+    let beyond: u64 = depth
+        .iter()
+        .filter(|b| b.per_nm.is_none())
+        .map(|b| b.stopped)
+        .sum();
+    if beyond > 0 {
+        note.push(format!(
+            "{RANGE_FILE}: {beyond} stopped primaries lie beyond the depth grid (the overflow \
+             row of `depth_profile.csv`) and are in no row"
+        ));
+    }
+    match ions {
+        None => note.push(format!(
+            "{BACKSCAT_FILE}, {TRANSMIT_FILE}: not written; the run has no `ions.csv` \
+             (`tally.per_ion = false`), so no per-particle final state was recorded"
+        )),
+        Some(ions) => {
+            let lateral = ions.iter().filter(|i| i.fate == Fate::Lateral).count();
+            if lateral > 0 {
+                note.push(format!(
+                    "{BACKSCAT_FILE}, {TRANSMIT_FILE}: {lateral} beam particles left through a \
+                     lateral face (`ions.csv` fate `lateral`) and are in neither file"
+                ));
+            }
+            if r.recoils.transmitted > 0 {
+                note.push(format!(
+                    "{TRANSMIT_FILE}: {} target atoms left through the back face \
+                     (`results.recoils.transmitted`) and are not recorded per atom; the file \
+                     holds beam particles only",
+                    r.recoils.transmitted
+                ));
+            }
+        }
+    }
+    note
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A run made up by hand: B at 5 keV into 10 nm of SiO2 on silicon, every
+    /// number chosen to be easy to check. Invented for these tests; no SRIM
+    /// output was used.
+    const SUMMARY: &str = r#"{
+  "format": {"name": "lindhard-summary", "version": 1},
+  "software": {"name": "lindhard", "version": "0.0.1", "git_describe": "v0.0.1-134-g11fd0d45"},
+  "input": {"beam": {"ion": "B", "energy_ev": 5000.0, "tilt_deg": 7.0, "azimuth_deg": 0.0}},
+  "physics": {"models": [], "target": [
+    {"index": 0, "source": "SiO2", "front_nm": 0.0, "back_nm": 10.0,
+     "atom_density_per_cm3": 6.615203804071035e22,
+     "material": {"name": "SiO2", "density_g_cm3": 2.2, "elements": [
+       {"symbol": "Si", "atom_fraction": 0.3333333333333333, "e_d_ev": 15.0},
+       {"symbol": "O", "atom_fraction": 0.6666666666666666, "e_d_ev": 20.0}]}},
+    {"index": 1, "source": "Si", "front_nm": 10.0, "back_nm": null,
+     "atom_density_per_cm3": 4.9939703863414624e22,
+     "material": {"name": "Si", "density_g_cm3": 2.329,
+       "elements": [{"symbol": "Si", "atom_fraction": 1.0, "e_d_ev": 15.0}]}}
+  ]},
+  "results": {
+    "histories": 6,
+    "primaries": {"stopped": 2, "backscattered": 2, "transmitted": 1},
+    "recoils": {"displaced": 0, "sputtered": 3, "transmitted": 2},
+    "range": {"stopped": 2,
+      "depth": {"n": 2, "mean_nm": 38.27258479550196, "std_dev_nm": 13.234251121507443,
+                "skewness": 0.41676958728456287, "kurtosis": 3.032025043133684},
+      "radial": {"n": 2, "mean_nm": 13.013406964457404, "std_dev_nm": 7.505481858914651,
+                 "skewness": 0.8782337463214497, "kurtosis": 3.778191497776325}},
+    "escapes": {"species": [{"species": 0, "z": 5, "symbol": "B", "beam": true}]}
+  },
+  "files": {"depth_profile": "depth_profile.csv", "ions": "ions.csv"}
+}"#;
+
+    const DEPTH: &str = concat!(
+        "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm\n",
+        "0.0,10.0,1,0.025\n",
+        "10.0,20.0,1,0.00125\n",
+        "20.0,inf,0,\n",
+    );
+
+    const IONS: &str = concat!(
+        "index,fate,x_nm,y_nm,z_nm,energy_ev,dir_x,dir_y,dir_z,layer\n",
+        "0,stopped,5.0,1.0,2.0,3.0,0.1,0.2,0.3,1\n",
+        "1,backscattered,0.0,6.862019473671732,-3.180099781745736,32.7553454892334,-0.8011145009239917,0.35489422902950557,-0.48193945948724337,0\n",
+        "2,transmitted,10.0,-0.15807329254629848,-2.01664375823409,2836.08559302985,0.8556849661808028,0.49036987912545116,-0.16534999334335865,0\n",
+        "3,backscattered,-1.0e-7,0.25,0.0,1562.5,0.0,-1.0,0.0,0\n",
+        "4,lateral,1.0,2.0,3.0,10.0,0.0,1.0,0.0,0\n",
+        "5,stopped,1.0,-2.0,0.5,4.0,0.0,0.0,1.0,1\n",
+    );
+
+    /// `RANGE.TXT` of the fixture run: the header of Table 9-3 and the table
+    /// of Table 9-4 (pp. 9-11 and 9-12) with the ion column only.
+    const RANGE: &str = concat!(
+        "====== B into SiO2/Si =======\n",
+        "lindhard 0.0.1 (v0.0.1-134-g11fd0d45)\n",
+        "==================================================\n",
+        "      ION Distributions\n",
+        "See file :  summary.json   for details of calculation\n",
+        " Ion    =  B   Energy = 5    keV\n",
+        "============= TARGET MATERIAL ======================================\n",
+        "Layer  1 : SiO2\n",
+        "Layer Width=.10000E+03A  Layer #1- Density=6.615E22 atoms/cm3 = 2.2 g/cm3\n",
+        "  Layer # 1- Si = 33.3 Atomic Percent = 46.7 Mass Percent\n",
+        "  Layer # 1-  O = 66.7 Atomic Percent = 53.3 Mass Percent\n",
+        "Layer  2 : Si\n",
+        "Layer Width=substrate  Layer #2- Density=4.994E22 atoms/cm3 = 2.329 g/cm3\n",
+        "  Layer # 2- Si = 100  Atomic Percent = 100  Mass Percent\n",
+        "====================================================================\n",
+        " Total Ions calculated = 6\n",
+        " Ion Average Range =    382.73 A   Straggling =    132.34 A\n",
+        " Ion Lateral Range =           A   Straggling =           A\n",
+        " Ion Radial  Range =    130.13 A   Straggling =           A\n",
+        "====================================================================\n",
+        " Transmitted Ions = 1;  Backscattered Ions = 2\n",
+        " (These are not included in Skewness and Kurtosis below.)\n",
+        " Range Skewness =   0.4168  = [Σ(X-Rp)^3]/[N*Straggle^3]\n",
+        " Range Kurtosis =   3.0320  = [Σ(X-Rp)^4]/[N*Straggle^4]\n",
+        "================================================================\n",
+        "  Table Distribution Units are >>>  Atoms / Angstrom / Ion  <<<\n",
+        "================================================================\n",
+        "   DEPTH          B\n",
+        "   (Ang.)       Ions\n",
+        "-----------  ----------\n",
+        " .00000E+00  .25000E-02\n",
+        " .10000E+03  .12500E-03\n",
+    );
+
+    /// The first two lines of a kinetics file, in the layout of Table 9-9
+    /// (p. 9-19).
+    const KINETICS_OPEN: &str = concat!(
+        "================= lindhard 0.0.1 (v0.0.1-134-g11fd0d45) ==================\n",
+        "==========================================================================\n",
+    );
+
+    /// The lines every kinetics file shares after its title line.
+    const KINETICS_REST: &str = concat!(
+        "= This file tabulates the kinetics of ions or atoms leaving the target.  =\n",
+        "= Column #1: S= Sputtered Atom, B= Backscattered Ion, T= Transmitted Ion.=\n",
+        "= Col.#2: Ion Number, Col.#3: Z of atom leaving, Col.#4: Atom energy (eV)=\n",
+        "= Col.#5-7: Last location:  X= Depth into target, Y,Z= Transverse axes.  =\n",
+        "=  Col.#8-10: Cosines of final trajectory.                               =\n",
+        "= lindhard Calc.=  B(5 keV) ==> SiO2+Si( .10000E+03 A + substrate )      =\n",
+        "   Ion Atom     Energy       Depth      Lateral-Position          Atom Direction\n",
+        "  Numb Numb       (eV)        X(A)         Y(A)         Z(A)  Cos(X)  Cos(Y)  Cos(Z)\n",
+    );
+
+    /// A complete kinetics file: the opening, its title line, the shared
+    /// lines, then the rows.
+    fn kinetics_text(title: &str, rows: &str) -> String {
+        format!("{KINETICS_OPEN}{title}\n{KINETICS_REST}{rows}")
+    }
+
+    fn summary() -> Summary {
+        serde_json::from_str(SUMMARY).expect("the fixture parses")
+    }
+
+    fn depth() -> Vec<DepthBin> {
+        parse_depth(DEPTH, "depth_profile.csv").expect("the fixture parses")
+    }
+
+    fn ions() -> Vec<Ion> {
+        parse_ions(IONS, "ions.csv").expect("the fixture parses")
+    }
+
+    fn rows(ions: &[Ion], fate: Fate) -> Vec<&Ion> {
+        ions.iter().filter(|i| i.fate == fate).collect()
+    }
+
+    #[test]
+    fn range_txt_matches_the_hand_written_fixture() {
+        assert_eq!(range_txt(&summary(), &depth()).unwrap(), RANGE);
+    }
+
+    #[test]
+    fn backscat_txt_matches_the_hand_written_fixture() {
+        let ions = ions();
+        let backscat = kinetics_txt(
+            &summary(),
+            5,
+            'B',
+            BACKSCAT_FILE,
+            "Backscattered Ions",
+            &rows(&ions, Fate::Backscattered),
+        );
+        let expected = kinetics_text(
+            "= BACKSCAT.txt : File of Backscattered Ions                              =",
+            concat!(
+                "B     2   5  .32755E+02  .00000E+00   .68620E+02  -.31801E+02  -.8011   .3549  -.4819\n",
+                "B     4   5  .15625E+04 -.10000E-05   .25000E+01   .00000E+00   .0000 -1.0000   .0000\n",
+            ),
+        );
+        assert_eq!(backscat, expected);
+    }
+
+    #[test]
+    fn transmit_txt_is_the_same_layout_with_t_rows() {
+        let ions = ions();
+        let transmit = kinetics_txt(
+            &summary(),
+            5,
+            'T',
+            TRANSMIT_FILE,
+            "Transmitted Ions",
+            &rows(&ions, Fate::Transmitted),
+        );
+        let expected = kinetics_text(
+            "= TRANSMIT.txt : File of Transmitted Ions                                =",
+            "T     3   5  .28361E+04  .10000E+03  -.15807E+01  -.20166E+02   .8557   .4904  -.1653\n",
+        );
+        assert_eq!(transmit, expected);
+    }
+
+    #[test]
+    fn kinetics_txt_without_rows_keeps_the_titles() {
+        let text = kinetics_txt(&summary(), 5, 'B', BACKSCAT_FILE, "Backscattered Ions", &[]);
+        assert_eq!(
+            text,
+            kinetics_text(
+                "= BACKSCAT.txt : File of Backscattered Ions                              =",
+                ""
+            )
+        );
+    }
+
+    #[test]
+    fn note_names_every_file_and_value_left_out() {
+        let s = summary();
+        let d = depth();
+        let with = note(&s, &d, Some(&ions()));
+        let named = |file: &str| with.iter().any(|item| item.contains(file));
+        for file in [
+            LATERAL_FILE,
+            VACANCY_FILE,
+            IONIZ_FILE,
+            PHONON_FILE,
+            SPUTTER_FILE,
+            RANGE_FILE,
+            TRANSMIT_FILE,
+        ] {
+            assert!(named(file), "{file} is not named: {with:?}");
+        }
+        let omitted = |file: &str| {
+            with.iter()
+                .any(|item| item.contains(file) && item.contains("not written"))
+        };
+        assert!(omitted(LATERAL_FILE) && omitted(VACANCY_FILE) && omitted(IONIZ_FILE));
+        assert!(omitted(PHONON_FILE) && omitted(SPUTTER_FILE));
+        assert!(
+            !omitted(BACKSCAT_FILE),
+            "a written file is in the note: {with:?}"
+        );
+        assert!(with
+            .iter()
+            .any(|item| item.contains("2 target atoms left through the back face")));
+        assert!(with
+            .iter()
+            .any(|item| item.contains("1 beam particles left through a lateral face")));
+
+        let without = note(&s, &d, None);
+        assert!(without
+            .iter()
+            .any(|item| item.contains(BACKSCAT_FILE) && item.contains(TRANSMIT_FILE)));
+        assert_eq!(without.len(), with.len() - 1);
+    }
+
+    #[test]
+    fn note_names_the_stopped_primaries_beyond_the_depth_grid() {
+        let mut d = depth();
+        d[2].stopped = 7;
+        let with = note(&summary(), &d, None);
+        assert!(with
+            .iter()
+            .any(|item| item.contains("7 stopped primaries lie beyond the depth grid")));
+    }
+
+    #[test]
+    fn missing_moments_leave_their_values_blank() {
+        let mut json: serde_json::Value = serde_json::from_str(SUMMARY).unwrap();
+        json["results"]["range"]["depth"] = serde_json::Value::Null;
+        json["results"]["range"]["radial"] = serde_json::Value::Null;
+        let without: Summary = serde_json::from_value(json).unwrap();
+        assert!(without.results.range.depth.is_none());
+        let text = range_txt(&without, &depth()).unwrap();
+        assert!(text.contains(" Ion Average Range =           A   Straggling =           A\n"));
+        assert!(text.contains(" Ion Radial  Range =           A   Straggling =           A\n"));
+        assert!(text.contains(" Range Skewness =           = ["));
+        assert!(text.contains(" Range Kurtosis =           = ["));
+    }
+
+    #[test]
+    fn number_notation_follows_the_chapters_rows() {
+        for (x, text) in [
+            (15625.0, ".15625E+05"),
+            (0.3389, ".33890E+00"),
+            (-4.4e-7, "-.44000E-06"),
+            (100.0, ".10000E+03"),
+            (0.0, ".00000E+00"),
+            (-0.0, ".00000E+00"),
+            (9.99996e-1, ".10000E+01"),
+            (1.0, ".10000E+01"),
+            (-1.0e-6, "-.10000E-05"),
+            (2836.08559302985, ".28361E+04"),
+        ] {
+            assert_eq!(e_format(x), text, "{x}");
+        }
+        for (x, text) in [
+            (-0.8011145009239917, "-.8011"),
+            (0.35489422902950557, ".3549"),
+            (0.0, ".0000"),
+            (-0.0, ".0000"),
+            (-1.0, "-1.0000"),
+        ] {
+            assert_eq!(cosine(x), text, "{x}");
+        }
+        for (x, text) in [
+            (100.0, "100"),
+            (33.333333333333336, "33.3"),
+            (46.743671254764244, "46.7"),
+            (1.25, "1.25"),
+            (2.0, "2"),
+            (0.5, "0.5"),
+        ] {
+            assert_eq!(percent(x), text, "{x}");
+        }
+    }
+
+    #[test]
+    fn banner_centres_its_text_in_74_columns() {
+        assert_eq!(
+            banner("SRIM-2006.02"),
+            "============================== SRIM-2006.02 =============================="
+        );
+        assert_eq!(banner("lindhard 0.0.1 (v0.0.1-134-g11fd0d45)").len(), 74);
+    }
+
+    #[test]
+    fn check_run_refuses_files_that_do_not_belong_to_one_run() {
+        let s = summary();
+        let dir = Path::new("/never/written");
+        let mut d = depth();
+        check_run(dir, &s, &d, Some(&ions())).unwrap();
+        d[1].stopped = 2;
+        let e = check_run(dir, &s, &d, Some(&ions()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("the depth profile holds 3 stopped primaries"),
+            "{e}"
+        );
+        d[1].stopped = 1;
+        let mut fewer = ions();
+        fewer.pop();
+        let e = check_run(dir, &s, &d, Some(&fewer))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("does not match the primary counts"), "{e}");
+    }
+
+    #[test]
+    fn parsers_name_the_row_they_refuse() {
+        let bad = "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm\n0.0,1.0,x,0.5\n";
+        let e = parse_depth(bad, "d/depth_profile.csv")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("d/depth_profile.csv: line 2"), "{e}");
+        let e = parse_ions("index\n", "d/ions.csv").unwrap_err().to_string();
+        assert!(e.contains("d/ions.csv: not a per-ion table"), "{e}");
+        let e = parse_ions(
+            "index,fate,x_nm,y_nm,z_nm,energy_ev,dir_x,dir_y,dir_z,layer\n0,lost,0,0,0,0,0,0,0,0\n",
+            "d/ions.csv",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("unknown fate `lost`"), "{e}");
+        let e = parse_depth(
+            "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm\n0.0,1.0,0,0.5\n2.0,inf,1,\n3.0,4.0,0,0.5\n",
+            "d",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("a row follows the overflow row"), "{e}");
+    }
+}

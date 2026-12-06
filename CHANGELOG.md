@@ -7,6 +7,10 @@ the crates use [Semantic Versioning](https://semver.org/) (`lindhard` and
 
 ## [Unreleased]
 
+### Added
+
+- `lindhard export-srim RUN_DIR`: SRIM-style text files reshaped from a completed ion run's own output directory, in the layout that chapter 9 of the SRIM book describes (`docs/srim-export-format.md`): `RANGE.TXT`, the ion range distribution with the range statistics, and with `tally.per_ion = true` the kinetics files `BACKSCAT.txt` and `TRANSMIT.txt`. A quantity the run does not hold is left out and named in one note, never zero-filled, so `LATERAL.txt`, `VACANCY.txt`, `IONIZ.txt`, `PHONON.txt` and `SPUTTER.txt` are not written today. Nothing is simulated: the export is a function of the run directory alone and byte-identical at any thread count (#643).
+
 ## [0.0.1] - 2026-11-19
 
 First release, published to crates.io as `lindhard` and `lindhard-cli`.

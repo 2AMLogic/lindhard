@@ -13,6 +13,7 @@ from this directory rather than copying them, so edit them here.
 | [`cli.md`](cli.md) | The `lindhard` command: subcommands, TOML input schema, output files, reproducibility |
 | [`python.md`](python.md) | The `lindhard` Python package: classes, NumPy outputs, TOML round trip, error mapping |
 | [`damage-export-format.md`](damage-export-format.md) | The versioned damage-map exchange file: header keys, columns, per-column units |
+| [`srim-export-format.md`](srim-export-format.md) | The SRIM-style files of `lindhard export-srim`: the line-by-line layout, the page of the SRIM book behind each, and what a run must hold for a file to be written |
 | [`stopping-models.md`](stopping-models.md) | Electronic stopping models, their validity ranges, sources, and the terms declined or deferred |
 | [`stopping-data-format.md`](stopping-data-format.md) | The CSV format for measured stopping points (per-point citation and uncertainty), its validation rules, and the model comparison |
 | [`crystal-orientation.md`](crystal-orientation.md) | Crystal targets: the cubic lattice model, the tilt/twist/wafer-rotation conventions (with a figure) and beam divergence sampling |

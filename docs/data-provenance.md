@@ -627,6 +627,27 @@ row, B into Si) and `SRIM_COEFFICIENTS` in `lindhard-cli/tests/examples.rs`
 one row here per printed table (origin: published table, origin class 5
 above; entered twice and diffed), arrive in #633.
 
+## SRIM output file layouts (#643)
+
+`lindhard export-srim` writes its files in the layout that chapter 9, "TRIM:
+Output Files", of the SRIM book describes
+(`docs/srim-export-format.md`). The layout was read from the copy its author
+publishes on srim.org,
+<http://www.srim.org/SRIM/SRIM%2009.pdf> (41 pages, PDF created 2007-12-14;
+its first page says "This text is Chapter 9 of the SRIM textbook (2008)"),
+SHA-256
+`782f489ec8686e32c4a3534b88c275aecdcd4a0ea41cdcd742b56283f49eea59`, on
+2026-12-06. The page and table numbers the export cites (`9-1` to `9-41`,
+Tables 9-1 to 9-17) are that chapter's own; the pagination of the 2015
+printing, which this file cites elsewhere, was not checked.
+
+Only the description was taken: file names, column titles, units and the
+definitions the chapter prints (its equations 9-1 to 9-3). A published
+file-format description is documentation, not code. No SRIM program was run
+or read, and no sample value printed in the chapter is in the tree: the
+fixtures of `lindhard-cli/src/export_srim.rs` are invented, and the export
+writes numbers from lindhard runs only.
+
 ## Tuning factor sets (opt-in, #80)
 
 `[physics] tuning = "<set>"` selects a named, versioned set of
