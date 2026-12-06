@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn binding_suppresses_forward_incoherent_scattering() {
-        let t = PhotonTable::epdl2017();
+        let t = PhotonTable::standard();
         let pb = t.atom(82).unwrap();
         let mut rng = stream(3, 1);
         let n = 20_000;
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn coherent_sampler_matches_the_numerical_distribution() {
-        let t = PhotonTable::epdl2017();
+        let t = PhotonTable::standard();
         let a = t.atom(13).unwrap();
         let e = 6.0e4;
         let sampler = CoherentSampler::new(&a.form_factor);
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn coherent_integral_and_inverse_agree() {
-        let t = PhotonTable::epdl2017();
+        let t = PhotonTable::standard();
         let s = CoherentSampler::new(&t.atom(29).unwrap().form_factor);
         for &tt in &[1e-6, 3e-4, 0.02, 1.0, 40.0, 5000.0] {
             let a = s.integral(tt);

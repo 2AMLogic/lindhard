@@ -6,7 +6,7 @@ use lindhard::photon::{PhotonSource, PhotonTable, PhotonTransport};
 use lindhard::tally::PhotonTally;
 
 fn run(threads: usize) -> PhotonTally {
-    let table = PhotonTable::epdl2017();
+    let table = PhotonTable::standard();
     let al = Material::from_atom_fractions(&[(13, 1.0)], Some(2699.0)).unwrap();
     let cu = Material::from_atom_fractions(&[(29, 1.0)], Some(8960.0)).unwrap();
     let stack = Stack::new(vec![(al.clone(), 2.0e-3), (cu, 5.0e-4)], Some(al)).unwrap();

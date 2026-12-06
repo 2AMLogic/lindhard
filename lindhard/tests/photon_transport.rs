@@ -12,44 +12,51 @@ fn element(z: u8, rho_kg_m3: f64) -> Material {
     Material::from_atom_fractions(&[(z, 1.0)], Some(rho_kg_m3)).unwrap()
 }
 
-/// EPDL2017 `MF=23 MT=501` total cross sections, barns per atom, read from
-/// the source file by linear interpolation in its own (linear-linear) law at
-/// the energies below (the sum of partials equals the total there; pair
-/// production is zero below 1.022 MeV). These are cited facts from the
-/// operator-approved source (`docs/data-provenance.md`), independent of the
-/// committed (thinned) table the transport reads.
-const EPDL_TOTAL_BARNS: [(u8, f64, f64); 6] = [
-    (13, 6.0e4, 12.4705),
-    (13, 6.62e5, 3.34126),
-    (29, 6.0e4, 168.638),
-    (29, 6.62e5, 7.65147),
-    (8, 6.0e4, 5.06699),
-    (1, 6.0e4, 0.545205),
+/// NIST XCOM "total attenuation with coherent scattering", cm^2/g, read from
+/// the saved XCOM result pages (`docs/data-provenance.md`) at grid energies
+/// (no pair production below 1.022 MeV): `(Z, E in eV, mu/rho)`. These are
+/// XCOM's own printed totals (4 digits), independent of the committed table's
+/// per-process columns and of the barns conversion the transport reads.
+const XCOM_TOTAL_CM2_G: [(u8, f64, f64); 10] = [
+    (1, 6.0e4, 0.3260),
+    (1, 6.0e5, 0.1599),
+    (8, 6.0e4, 0.1907),
+    (8, 6.0e5, 0.08070),
+    (13, 6.0e4, 0.2778),
+    (13, 6.0e5, 0.07802),
+    (29, 6.0e4, 1.593),
+    (29, 6.0e5, 0.07625),
+    (82, 1.0e5, 5.549),
+    (82, 6.0e5, 0.1248),
 ];
 
 #[test]
-fn committed_table_reproduces_the_source_totals() {
-    let t = PhotonTable::epdl2017();
-    for (z, e, barns) in EPDL_TOTAL_BARNS {
-        let got = t.atom(z).unwrap().total_barns(e);
+fn committed_table_reproduces_the_xcom_totals() {
+    let t = PhotonTable::standard();
+    for (z, e, mu_rho) in XCOM_TOTAL_CM2_G {
+        let a = lindhard::elements::element(z).unwrap().atomic_weight;
+        // barns per atom -> cm^2/g: sigma * 1e-24 * N_A / A.
+        let got = t.atom(z).unwrap().total_barns(e) * 0.602_214_076 / a;
         assert!(
-            (got / barns - 1.0).abs() < 2e-3,
-            "Z = {z}, E = {e}: {got} vs {barns}"
+            (got / mu_rho - 1.0).abs() < 2e-3,
+            "Z = {z}, E = {e}: {got} vs {mu_rho}"
         );
     }
 }
 
 /// Narrow beam through a slab of `mu t = 1`: the uncollided fraction leaving
-/// the back face is `exp(-mu t)`, with `mu` from the EPDL totals.
-fn narrow_beam(z: u8, rho: f64, e: f64, expected_barns: f64, a_gmol: f64, seed: u64) {
-    let table = PhotonTable::epdl2017();
+/// the back face is `exp(-mu t)`, with `mu` from the XCOM totals.
+fn narrow_beam(z: u8, rho: f64, e: f64, xcom_mu_rho_cm2_g: f64, a_gmol: f64, seed: u64) {
+    // XCOM total (cm^2/g) -> barns per atom with this test's atomic weight.
+    let expected_barns = xcom_mu_rho_cm2_g * a_gmol / 0.602_214_076;
+    let table = PhotonTable::standard();
     let mat = element(z, rho);
     let n = rho * 1.0e3 * N_A / a_gmol; // atoms per m^3
     let mu = n * expected_barns * 1.0e-28;
     let thickness = 1.0 / mu;
     let stack = Stack::new(vec![(mat, thickness)], None).unwrap();
     let tr = PhotonTransport::new(&stack, &table).unwrap();
-    // The coefficient the transport uses agrees with the EPDL total.
+    // The coefficient the transport uses agrees with the XCOM total.
     let mu_t = tr.attenuation_coefficient(0, e);
     assert!((mu_t / mu - 1.0).abs() < 3e-3, "mu {mu_t} vs {mu}");
 
@@ -64,7 +71,7 @@ fn narrow_beam(z: u8, rho: f64, e: f64, expected_barns: f64, a_gmol: f64, seed: 
         (p - p_expect).abs() < 4.0 * sigma,
         "Z = {z}, E = {e}: {p} vs {p_expect} (sigma {sigma})"
     );
-    // The EPDL-total expectation (exp(-1)) within the same error plus the
+    // The XCOM-total expectation (exp(-1)) within the same error plus the
     // table's own 0.3 % in mu.
     assert!((p - (-1.0f64).exp()).abs() < 4.0 * sigma + 0.004);
     let bal = tally.energy_balance();
@@ -77,27 +84,27 @@ fn narrow_beam(z: u8, rho: f64, e: f64, expected_barns: f64, a_gmol: f64, seed: 
 
 #[test]
 fn aluminium_narrow_beam_60_kev() {
-    narrow_beam(13, 2699.0, 6.0e4, 12.4705, 26.981_538, 1);
+    narrow_beam(13, 2699.0, 6.0e4, 0.2778, 26.981_538, 1);
 }
 
 #[test]
-fn aluminium_narrow_beam_662_kev() {
-    narrow_beam(13, 2699.0, 6.62e5, 3.34126, 26.981_538, 2);
+fn aluminium_narrow_beam_600_kev() {
+    narrow_beam(13, 2699.0, 6.0e5, 0.07802, 26.981_538, 2);
 }
 
 #[test]
 fn copper_narrow_beam_60_kev() {
-    narrow_beam(29, 8960.0, 6.0e4, 168.638, 63.546, 3);
+    narrow_beam(29, 8960.0, 6.0e4, 1.593, 63.546, 3);
 }
 
 #[test]
-fn copper_narrow_beam_662_kev() {
-    narrow_beam(29, 8960.0, 6.62e5, 7.65147, 63.546, 4);
+fn copper_narrow_beam_600_kev() {
+    narrow_beam(29, 8960.0, 6.0e5, 0.07625, 63.546, 4);
 }
 
 #[test]
 fn energy_balance_closes_in_a_thick_multilayer_target() {
-    let table = PhotonTable::epdl2017();
+    let table = PhotonTable::standard();
     let stack = Stack::new(
         vec![(element(13, 2699.0), 2.0e-3), (element(29, 8960.0), 1.0e-3)],
         Some(element(13, 2699.0)),
@@ -120,7 +127,7 @@ fn energy_balance_closes_in_a_thick_multilayer_target() {
 
 #[test]
 fn photon_below_the_table_is_refused_and_one_scattered_below_is_absorbed() {
-    let table = PhotonTable::epdl2017();
+    let table = PhotonTable::standard();
     let stack = Stack::semi_infinite(element(13, 2699.0));
     let tr = PhotonTransport::new(&stack, &table).unwrap();
     for e in [999.0, 1.0e6 + 1.0, f64::NAN] {
@@ -138,7 +145,7 @@ fn photon_below_the_table_is_refused_and_one_scattered_below_is_absorbed() {
 
 #[test]
 fn source_validation() {
-    let table = PhotonTable::epdl2017();
+    let table = PhotonTable::standard();
     let stack = Stack::semi_infinite(element(13, 2699.0));
     let tr = PhotonTransport::new(&stack, &table).unwrap();
     let mut s = PhotonSource::beam(1e5);
@@ -162,7 +169,7 @@ fn source_validation() {
 
 #[test]
 fn photon_starting_outside_the_target_is_counted_as_missed() {
-    let table = PhotonTable::epdl2017();
+    let table = PhotonTable::standard();
     let stack = Stack::new(vec![(element(13, 2699.0), 1e-3)], None).unwrap();
     let tr = PhotonTransport::new(&stack, &table).unwrap();
     let mut s = PhotonSource::beam(1e5);
@@ -179,7 +186,7 @@ fn zero_thickness_layer_is_refused_by_the_geometry() {
 
 #[test]
 fn photon_born_on_an_interface_goes_either_way() {
-    let table = PhotonTable::epdl2017();
+    let table = PhotonTable::standard();
     let stack = Stack::new(
         vec![(element(13, 2699.0), 1.0e-3), (element(29, 8960.0), 1.0e-3)],
         None,
@@ -204,7 +211,7 @@ fn photon_born_on_an_interface_goes_either_way() {
 
 #[test]
 fn photons_leave_through_each_face_of_a_voxel_grid() {
-    let table = PhotonTable::epdl2017();
+    let table = PhotonTable::standard();
     // A 1 mm aluminium cube grid of 4x4x4 voxels, vacuum on every face.
     let grid = VoxelGrid::new(
         vec![element(13, 2699.0)],
@@ -239,7 +246,7 @@ fn photons_leave_through_each_face_of_a_voxel_grid() {
 
 #[test]
 fn missing_element_is_reported() {
-    let table = PhotonTable::epdl2017();
+    let table = PhotonTable::standard();
     // Build a table lacking Z = 13 by keeping only hydrogen.
     let h_only = PhotonTable::new("test", vec![table.atom(1).unwrap().clone()]).unwrap();
     let stack = Stack::semi_infinite(element(13, 2699.0));

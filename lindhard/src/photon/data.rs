@@ -1,17 +1,29 @@
-//! Photon interaction data: the EPDL2017 tables and the reader that makes them.
+//! Photon interaction data: NIST XCOM cross sections and EPDL2017 angular data.
 //!
-//! The committed table (`epdl2017.toml`, embedded in the library) holds, for
-//! each element `Z = 1..=92`, five curves read from the Evaluated Photon Data
-//! Library (EPDL97, as distributed in EPICS2017; D. E. Cullen, IAEA-NDS-225
-//! Rev. 1 (February 2018)) file `EPDL2017.ALL`, in ENDF-6 format:
+//! The data come from two committed files, each embedded in the library:
+//!
+//! * `xcom.toml`: for each element `Z = 1..=92`, the photoelectric absorption,
+//!   incoherent and coherent cross sections in barns per atom against photon
+//!   energy in eV, generated mechanically from the output of NIST XCOM
+//!   (M. J. Berger et al., XCOM: Photon Cross Sections Database, NIST SRD 8,
+//!   doi:10.18434/T48G6X) by [`CrossSectionTable::from_xcom_pages`]. XCOM
+//!   prints cm²/g; the conversion to barns per atom uses the standard atomic
+//!   weight of [`crate::elements`] and the Avogadro constant (see
+//!   [`CrossSectionTable::from_xcom_pages`]).
+//! * `epdl2017_angular.toml`: for each element, the two angular curves that
+//!   XCOM does not publish, read from the Evaluated Photon Data Library (EPDL97,
+//!   as distributed in EPICS2017; D. E. Cullen, IAEA-NDS-225 Rev. 1 (February
+//!   2018)) file `EPDL2017.ALL`, in ENDF-6 format:
 //!
 //! | Curve | ENDF-6 section | Axes |
 //! |---|---|---|
-//! | `photoelectric` | MF=23, MT=522 (total photoionization) | photon energy, eV; barns per atom |
-//! | `incoherent` | MF=23, MT=504 | photon energy, eV; barns per atom |
-//! | `coherent` | MF=23, MT=502 | photon energy, eV; barns per atom |
 //! | `form_factor` | MF=27, MT=502 (atomic form factor `F(x, Z)`) | `x`, 1/Å; dimensionless |
 //! | `scattering_function` | MF=27, MT=504 (incoherent scattering function `S(x, Z)`) | `x`, 1/Å; dimensionless |
+//!
+//! [`PhotonTable::standard`] joins the two. The transport uses the XCOM curves
+//! for the probability of each process and the EPDL curves only for the
+//! scattering angle (the Rayleigh angle and the Compton binding correction), so
+//! the narrow-beam attenuation follows XCOM exactly.
 //!
 //! `x = sin(θ/2)/λ` with `λ` the photon wavelength in Å (checked against the
 //! hydrogenic form factor `1/(1 + (2π a₀ x)²)²`, which the hydrogen table
@@ -26,16 +38,14 @@
 //!
 //! # What is kept
 //!
-//! Each curve is restricted to a window (energy `1 keV ..= 1 MeV`, below the
-//! 1.022 MeV pair-production threshold, which is not modelled; `x` from
-//! `1e-3` to `100` 1/Å, which covers `E ≤ 1 MeV` at every angle) and then
-//! thinned: a source point is dropped when log-log interpolation between its
-//! kept neighbours reproduces it within [`THIN_TOLERANCE`] (relative). Pairs of
-//! points at equal energy (an absorption edge) are always both kept. The
-//! window ends are the source's own linear interpolation there. The tolerance
-//! bounds the effect on each tabulated source point, so the committed values
-//! are the source's values within 0.1 % (tested against a local copy of the
-//! file when `LINDHARD_EPDL2017` is set). Nothing is typed by hand.
+//! XCOM curves keep every point XCOM printed in `1 keV ..= 1 MeV` (below the
+//! 1.022 MeV pair-production threshold, which is not modelled), including its
+//! absorption-edge rows, as equal-energy pairs; XCOM's own interpolation is
+//! log-log. The EPDL angular curves are restricted to `x` from `1e-3` to `100`
+//! 1/Å (which covers `E ≤ 1 MeV` at every angle) and thinned: a source point is
+//! dropped when log-log interpolation between its kept neighbours reproduces it
+//! within [`THIN_TOLERANCE`] (relative). The window ends are the source's own
+//! linear interpolation there. Nothing is typed by hand.
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -54,7 +64,11 @@ pub const THIN_TOLERANCE: f64 = 1.0e-3;
 /// Highest element number in the table.
 pub const Z_MAX: u8 = 92;
 
-const EPDL2017_TOML: &str = include_str!("epdl2017.toml");
+const XCOM_TOML: &str = include_str!("xcom.toml");
+const EPDL2017_ANGULAR_TOML: &str = include_str!("epdl2017_angular.toml");
+/// Avogadro constant in units of 1e24 per mole, so that
+/// `barns = (cm²/g) · A / AVOGADRO_E24` (CODATA 2018 exact value).
+const AVOGADRO_E24: f64 = 0.602_214_076;
 
 /// Errors from reading or validating photon data.
 #[derive(Debug, thiserror::Error)]
@@ -265,44 +279,237 @@ impl PhotonTable {
         toml::to_string(self).map_err(|e| PhotonDataError::Parse(e.to_string()))
     }
 
-    /// The committed EPDL2017 table, `Z = 1..=92`, 1 keV to 1 MeV (see the
-    /// module docs; the provenance row is in `docs/data-provenance.md`).
+    /// The committed table: XCOM cross sections joined with EPDL2017 angular
+    /// data, `Z = 1..=92`, 1 keV to 1 MeV (see the module docs; the provenance
+    /// rows are in `docs/data-provenance.md`).
     ///
     /// # Panics
     ///
-    /// Never in a correct build: the embedded file is validated by the tests.
-    pub fn epdl2017() -> Self {
-        Self::from_toml_str(EPDL2017_TOML).expect("the embedded EPDL2017 table is valid")
+    /// Never in a correct build: the embedded files are validated by the tests.
+    pub fn standard() -> Self {
+        let xs =
+            CrossSectionTable::from_toml_str(XCOM_TOML).expect("the embedded XCOM table is valid");
+        let ang = AngularTable::from_toml_str(EPDL2017_ANGULAR_TOML)
+            .expect("the embedded EPDL2017 angular table is valid");
+        Self::from_parts(&xs, &ang).expect("the embedded tables cover the same elements")
     }
 
-    /// Read the five curves of every element `Z = 1..=92` from an
-    /// `EPDL2017.ALL` file's text (ENDF-6; see the module docs) and thin them.
-    /// Materials beyond `Z = 92` are skipped. `provenance` names the file,
-    /// edition and retrieval.
+    /// Join cross sections and angular data; both must list the same elements.
+    pub fn from_parts(xs: &CrossSectionTable, ang: &AngularTable) -> Result<Self, PhotonDataError> {
+        if xs.atoms.len() != ang.atoms.len()
+            || xs.atoms.iter().zip(&ang.atoms).any(|(a, b)| a.z != b.z)
+        {
+            return Err(invalid(
+                "cross-section and angular tables list different elements",
+            ));
+        }
+        let atoms = xs
+            .atoms
+            .iter()
+            .zip(&ang.atoms)
+            .map(|(x, a)| AtomPhotonData {
+                z: x.z,
+                photoelectric: x.photoelectric.clone(),
+                incoherent: x.incoherent.clone(),
+                coherent: x.coherent.clone(),
+                form_factor: a.form_factor.clone(),
+                scattering_function: a.scattering_function.clone(),
+            })
+            .collect();
+        Self::new(format!("{}; {}", xs.provenance, ang.provenance), atoms)
+    }
+}
+
+/// The three cross-section curves of one element (XCOM).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtomCrossSections {
+    /// Atomic number.
+    pub z: u8,
+    /// Photoelectric absorption, barns per atom against photon energy in eV.
+    pub photoelectric: Curve,
+    /// Incoherent (Compton) cross section, barns per atom against eV.
+    pub incoherent: Curve,
+    /// Coherent (Rayleigh) cross section, barns per atom against eV.
+    pub coherent: Curve,
+}
+
+/// The two angular curves of one element (EPDL2017).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtomAngularData {
+    /// Atomic number.
+    pub z: u8,
+    /// Atomic form factor `F(x, Z)` against `x` in 1/Å.
+    pub form_factor: Curve,
+    /// Incoherent scattering function `S(x, Z)` against `x` in 1/Å.
+    pub scattering_function: Curve,
+}
+
+fn check_z_sequence(zs: impl Iterator<Item = u8> + Clone) -> Result<(), PhotonDataError> {
+    if zs.clone().ne(1..=Z_MAX) {
+        return Err(invalid(
+            "a table must list every element Z = 1..=92 in order",
+        ));
+    }
+    Ok(())
+}
+
+/// XCOM cross sections, `Z = 1..=92`, with provenance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrossSectionTable {
+    provenance: String,
+    atoms: Vec<AtomCrossSections>,
+}
+
+impl CrossSectionTable {
+    /// Provenance string.
+    pub fn provenance(&self) -> &str {
+        &self.provenance
+    }
+
+    /// All atoms, increasing `Z`.
+    pub fn atoms(&self) -> &[AtomCrossSections] {
+        &self.atoms
+    }
+
+    /// Parse the TOML form.
+    pub fn from_toml_str(text: &str) -> Result<Self, PhotonDataError> {
+        let t: Self = toml::from_str(text).map_err(|e| PhotonDataError::Parse(e.to_string()))?;
+        t.validated()
+    }
+
+    /// Serialize to the TOML form.
+    pub fn to_toml_string(&self) -> Result<String, PhotonDataError> {
+        toml::to_string(self).map_err(|e| PhotonDataError::Parse(e.to_string()))
+    }
+
+    fn validated(self) -> Result<Self, PhotonDataError> {
+        if self.provenance.trim().is_empty() {
+            return Err(invalid("provenance must not be blank"));
+        }
+        check_z_sequence(self.atoms.iter().map(|a| a.z))?;
+        Ok(self)
+    }
+
+    /// Build the table from the saved XCOM result pages of `Z = 1..=92`
+    /// (`pages[z - 1]` is the HTML of the "Photon Cross Sections" page XCOM
+    /// returns for a single element, standard energy grid plus absorption
+    /// edges, 1 keV to 1 MeV, "Hand" output).
+    ///
+    /// Each table row has the shell label (edge rows only), the photon energy
+    /// in MeV and the coherent, incoherent, photoelectric, nuclear-field pair,
+    /// electron-field pair, total-with-coherent and total-without-coherent
+    /// cross sections in cm²/g. The first three cross-section columns are kept;
+    /// the pair-production and total columns are not read. Energy goes to eV.
+    /// A cross section in cm²/g becomes barns per atom as `σ = (μ/ρ) · A / N_A`
+    /// with `A` the standard atomic weight of `crate::elements` (g/mol; our
+    /// choice: XCOM's page does not print the weights it used, so the result
+    /// can differ from XCOM's barns by the difference between the two weight
+    /// tables, below 1e-3 relative for these elements).
+    /// An edge row repeats the energy of the row before it; the pair is kept. An
+    /// unlabelled grid row at the energy of the row before it is dropped.
+    pub fn from_xcom_pages(pages: &[&str], provenance: &str) -> Result<Self, PhotonDataError> {
+        if pages.len() != usize::from(Z_MAX) {
+            return Err(invalid("need one XCOM page per element, Z = 1..=92"));
+        }
+        let mut atoms = Vec::with_capacity(pages.len());
+        for (i, page) in pages.iter().enumerate() {
+            let z = (i + 1) as u8;
+            let weight = crate::elements::element(z)
+                .ok_or_else(|| invalid(format!("no atomic weight for Z = {z}")))?
+                .atomic_weight;
+            let rows = parse_xcom_rows(page, z)?;
+            let barns = |col: usize| -> Result<Curve, PhotonDataError> {
+                Curve::new(
+                    rows.iter().map(|r| r[0] * 1.0e6).collect(),
+                    rows.iter()
+                        .map(|r| r[col] * weight / AVOGADRO_E24)
+                        .collect(),
+                )
+                .map_err(|e| invalid(format!("Z = {z}: {e}")))
+            };
+            atoms.push(AtomCrossSections {
+                z,
+                coherent: barns(1)?,
+                incoherent: barns(2)?,
+                photoelectric: barns(3)?,
+            });
+        }
+        Self {
+            provenance: provenance.to_string(),
+            atoms,
+        }
+        .validated()
+    }
+}
+
+/// EPDL2017 angular curves, `Z = 1..=92`, with provenance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AngularTable {
+    provenance: String,
+    atoms: Vec<AtomAngularData>,
+}
+
+impl AngularTable {
+    /// Provenance string.
+    pub fn provenance(&self) -> &str {
+        &self.provenance
+    }
+
+    /// All atoms, increasing `Z`.
+    pub fn atoms(&self) -> &[AtomAngularData] {
+        &self.atoms
+    }
+
+    /// Parse the TOML form.
+    pub fn from_toml_str(text: &str) -> Result<Self, PhotonDataError> {
+        let t: Self = toml::from_str(text).map_err(|e| PhotonDataError::Parse(e.to_string()))?;
+        if t.provenance.trim().is_empty() {
+            return Err(invalid("provenance must not be blank"));
+        }
+        check_z_sequence(t.atoms.iter().map(|a| a.z))?;
+        Ok(t)
+    }
+
+    /// Serialize to the TOML form.
+    pub fn to_toml_string(&self) -> Result<String, PhotonDataError> {
+        toml::to_string(self).map_err(|e| PhotonDataError::Parse(e.to_string()))
+    }
+
+    /// Read the form factor and scattering function of every element
+    /// `Z = 1..=92` from an `EPDL2017.ALL` file's text (ENDF-6; see the module
+    /// docs) and thin them. `provenance` names the file, edition and retrieval.
     pub fn from_epdl_endf6_str(text: &str, provenance: &str) -> Result<Self, PhotonDataError> {
         let sections = read_sections(text)?;
         let mut atoms = Vec::new();
         for z in 1..=Z_MAX {
-            let get = |mf: u32, mt: u32, lo: f64, hi: f64| -> Result<Curve, PhotonDataError> {
-                let pts = sections.get(&(z, mf, mt)).ok_or_else(|| {
-                    invalid(format!("Z = {z}: no section MF={mf} MT={mt} in the file"))
+            let get = |mt: u32| -> Result<Curve, PhotonDataError> {
+                let pts = sections.get(&(z, 27, mt)).ok_or_else(|| {
+                    invalid(format!("Z = {z}: no section MF=27 MT={mt} in the file"))
                 })?;
-                windowed_thinned(pts, lo, hi)
-                    .map_err(|e| invalid(format!("Z = {z}, MF={mf} MT={mt}: {e}")))
+                windowed_thinned(pts, X_MIN, X_MAX)
+                    .map_err(|e| invalid(format!("Z = {z}, MF=27 MT={mt}: {e}")))
             };
-            atoms.push(AtomPhotonData {
+            atoms.push(AtomAngularData {
                 z,
-                photoelectric: get(23, 522, ENERGY_MIN_EV, ENERGY_MAX_EV)?,
-                incoherent: get(23, 504, ENERGY_MIN_EV, ENERGY_MAX_EV)?,
-                coherent: get(23, 502, ENERGY_MIN_EV, ENERGY_MAX_EV)?,
-                form_factor: get(27, 502, X_MIN, X_MAX)?,
-                scattering_function: get(27, 504, X_MIN, X_MAX)?,
+                form_factor: get(502)?,
+                scattering_function: get(504)?,
             });
         }
-        Self::new(provenance, atoms)
+        let t = Self {
+            provenance: provenance.to_string(),
+            atoms,
+        };
+        if t.provenance.trim().is_empty() {
+            return Err(invalid("provenance must not be blank"));
+        }
+        Ok(t)
     }
 
-    /// [`PhotonTable::from_epdl_endf6_str`] on a file.
+    /// [`AngularTable::from_epdl_endf6_str`] on a file.
     pub fn from_epdl_endf6_file(
         path: impl AsRef<Path>,
         provenance: &str,
@@ -314,6 +521,49 @@ impl PhotonTable {
         })?;
         Self::from_epdl_endf6_str(&text, provenance)
     }
+}
+
+/// The numeric rows of an XCOM page: `[E_MeV, coherent, incoherent,
+/// photoelectric]` in cm²/g, in page order. A row is a `<tr>` with nine cells
+/// whose last eight parse as numbers (the first is the edge label or empty).
+fn parse_xcom_rows(page: &str, z: u8) -> Result<Vec<[f64; 4]>, PhotonDataError> {
+    let check = format!("Atomic Number : {z}");
+    if !page.contains(&check) {
+        return Err(invalid(format!("page is not XCOM's page for Z = {z}")));
+    }
+    let mut rows: Vec<[f64; 4]> = Vec::new();
+    for tr in page.split("<tr").skip(1) {
+        let tr = tr.split("</tr>").next().unwrap_or("");
+        let cells: Vec<&str> = tr
+            .split("<td")
+            .skip(1)
+            .map(|c| {
+                let c = c.split_once('>').map_or("", |p| p.1);
+                c.split("</td>").next().unwrap_or("").trim()
+            })
+            .collect();
+        if cells.len() != 9 {
+            continue;
+        }
+        let nums: Option<Vec<f64>> = cells[1..].iter().map(|c| c.parse::<f64>().ok()).collect();
+        let Some(n) = nums else { continue };
+        let row = [n[0], n[1], n[2], n[3]];
+        // A standard-grid point (no shell label) that lands on the energy of
+        // the row before it is the edge row's own energy on the grid; the
+        // labelled edge row carries the value just above the edge, so the grid
+        // point is dropped.
+        if cells[0].is_empty() && rows.last().is_some_and(|r| r[0] == row[0]) {
+            continue;
+        }
+        rows.push(row);
+    }
+    if rows.len() < 20 {
+        return Err(invalid(format!(
+            "Z = {z}: only {} XCOM rows found",
+            rows.len()
+        )));
+    }
+    Ok(rows)
 }
 
 type SectionKey = (u8, u32, u32);
@@ -334,10 +584,10 @@ fn parse_float(raw: &str) -> Option<f64> {
     format!("{}E{}", &s[..p], &s[p..]).parse::<f64>().ok()
 }
 
-/// Every `TAB1` section of MF 23 (MT 502, 504, 522) and MF 27 (MT 502, 504),
+/// Every `TAB1` section of MF 27 (MT 502, 504),
 /// keyed by `(Z, MF, MT)`, for `Z <= 92`.
 fn read_sections(text: &str) -> Result<Sections, PhotonDataError> {
-    const WANTED: [(u32, u32); 5] = [(23, 502), (23, 504), (23, 522), (27, 502), (27, 504)];
+    const WANTED: [(u32, u32); 2] = [(27, 502), (27, 504)];
     let mut out = Sections::new();
     let mut cur: OpenSection<'_> = None;
     let mut flush = |cur: &mut OpenSection<'_>| match cur.take() {
@@ -529,7 +779,7 @@ mod tests {
 
     #[test]
     fn tab1_parser_reads_a_record() {
-        let card = |s: &str, ln: u32| format!("{s:<66} 10023502{ln:>5}\n");
+        let card = |s: &str, ln: u32| format!("{s:<66} 10027502{ln:>5}\n");
         let mut text = String::new();
         text += &card(
             " 1000.00000 .999242000          0          0          0          0",
@@ -542,12 +792,12 @@ mod tests {
         text += &card("          2          2", 3);
         text += &card(" 1.00000000 4.52522E-6 2.00000000 7.39734-5", 4);
         let s = read_sections(&text).unwrap();
-        assert_eq!(s[&(1, 23, 502)], vec![(1.0, 4.52522e-6), (2.0, 7.39734e-5)]);
+        assert_eq!(s[&(1, 27, 502)], vec![(1.0, 4.52522e-6), (2.0, 7.39734e-5)]);
     }
 
     #[test]
     fn tab1_parser_refuses_other_interpolation() {
-        let card = |s: &str, ln: u32| format!("{s:<66} 10023502{ln:>5}\n");
+        let card = |s: &str, ln: u32| format!("{s:<66} 10027502{ln:>5}\n");
         let mut text = String::new();
         text += &card(
             " 1000.00000 .999242000          0          0          0          0",

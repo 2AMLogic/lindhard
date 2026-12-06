@@ -7,7 +7,7 @@ the crates use [Semantic Versioning](https://semver.org/) (`lindhard` and
 
 ## [Unreleased]
 
-- `lindhard::photon`: photon transport through any `Geometry` (layered `Stack` or `VoxelGrid`) with photoelectric absorption, incoherent and coherent scattering, from the committed EPDL2017 table (`PhotonTable::epdl2017()`, Z=1..92, 1 keV to 1 MeV; credit and terms in `docs/data-provenance.md`), and `tally::PhotonTally` with photon-borne energy per region, escape by face and an energy-balance check. Photoelectrons are deposited locally. Library-only and opt-in: no input key, and every existing output is unchanged (#562).
+- `lindhard::photon`: photon transport through any `Geometry` (layered `Stack` or `VoxelGrid`) with photoelectric absorption, incoherent and coherent scattering, from the committed table (`PhotonTable::standard()`, Z=1..92, 1 keV to 1 MeV: cross sections generated from NIST XCOM output, the form factor and scattering function used for the scattering angle from EPDL2017; sources and terms in `docs/data-provenance.md`), and `tally::PhotonTally` with photon-borne energy per region, escape by face and an energy-balance check. Photoelectrons are deposited locally. Library-only and opt-in: no input key, and every existing output is unchanged (#562).
 
 ## [0.0.1] - 2026-11-19
 

@@ -1,6 +1,6 @@
 //! Photon transport: photons through a [`Geometry`](crate::geometry::Geometry)
 //! with photoelectric absorption, incoherent (Compton) and coherent (Rayleigh)
-//! scattering, from EPDL2017 cross sections.
+//! scattering, from NIST XCOM cross sections and EPDL2017 angular data.
 //!
 //! This is a stand-alone channel: a photon source is configured explicitly
 //! ([`PhotonSource`]) and nothing in the electron or ion engines changes when
@@ -9,8 +9,9 @@
 //! # Physics
 //!
 //! * Cross sections per atom: photoelectric (total photoionization),
-//!   incoherent and coherent, from the committed EPDL2017 table
-//!   ([`PhotonTable::epdl2017`], `Z = 1..=92`, 1 keV to 1 MeV; see
+//!   incoherent and coherent, from the committed table (NIST XCOM cross
+//!   sections joined with the EPDL2017 angular curves,
+//!   [`PhotonTable::standard`], `Z = 1..=92`, 1 keV to 1 MeV; see
 //!   [`data`] and `docs/data-provenance.md`). A material's macroscopic cross
 //!   section is the sum over its elements of number density times the atomic
 //!   value (independent atoms; no molecular or crystal effects).
@@ -57,5 +58,7 @@ pub mod data;
 mod sample;
 mod transport;
 
-pub use data::{AtomPhotonData, Curve, PhotonDataError, PhotonTable};
+pub use data::{
+    AngularTable, AtomPhotonData, CrossSectionTable, Curve, PhotonDataError, PhotonTable,
+};
 pub use transport::{PhotonSource, PhotonTransport, PhotonTransportError};
