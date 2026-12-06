@@ -157,11 +157,11 @@ jobs:
       - run: python3 .github/scripts/test_clippy_canary.py
       - name: wasm-bindgen CLI pin matches lindhard-wasm/Cargo.toml
         # Python standard library only. Dependabot bumps the `=` pin on
-        # wasm-bindgen in lindhard-wasm/Cargo.toml alone; the WASM_BINDGEN_VERSION
-        # env pins in wasm.yml and book.yml must follow by hand or every WASM
-        # build dies 40 s in with an opaque schema-mismatch error (issue #868).
-        # This job is not gated by `changes`, so it also catches a
-        # workflow-only edit of either file.
+        # wasm-bindgen in lindhard-wasm/Cargo.toml alone; WASM_BINDGEN_VERSION in
+        # the shared installer (.github/actions/install-wasm-bindgen) must
+        # follow by hand or every WASM build dies 40 s in with an opaque
+        # schema-mismatch error (issue #868). This job is not gated by
+        # `changes`, so it also catches an installer-only edit.
         run: python3 .github/scripts/check_wasm_bindgen_pin.py
       - name: wasm-bindgen pin gate unit tests
         # Guards the pin parser itself: an edit to PIN_RE/SEMVER_RE that made

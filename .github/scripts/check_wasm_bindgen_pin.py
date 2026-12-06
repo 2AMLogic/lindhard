@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Assert the workflows' wasm-bindgen CLI version equals the crate's `=` pin.
+"""Assert the shared installer's wasm-bindgen CLI version equals the crate's `=` pin.
 
 The wasm-bindgen command-line tool refuses a module built by a different
 version, and Dependabot bumps only the `=` pin in lindhard-wasm/Cargo.toml —
-the WASM_BINDGEN_VERSION env pins in .github/workflows/wasm.yml and
-.github/workflows/book.yml must be bumped by hand or every WASM build fails
-40 s in with an opaque "rust Wasm file schema version" error (issue #868).
-This check turns that drift into an immediate failure naming every value
-and file, in either direction.
+the WASM_BINDGEN_VERSION in .github/actions/install-wasm-bindgen/action.yml
+must be bumped by hand or every WASM build fails 40 s in with an opaque
+"rust Wasm file schema version" error (issue #868). That composite action is
+the one installer behind the Book (book.yml) and WASM (wasm.yml) jobs (issue
+#1007), so these two files are the whole pin. This check turns drift into an
+immediate failure naming every value and file, in either direction.
 
 Python standard library only; regex parse, no TOML/YAML dependency.
 Run: python3 .github/scripts/check_wasm_bindgen_pin.py
@@ -20,14 +21,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..", "..")
 
 CRATE_TOML = os.path.join(ROOT, "lindhard-wasm", "Cargo.toml")
-WORKFLOWS = ("wasm.yml", "book.yml")
+# Repository-relative: every message names the file as the checkout shows it.
+INSTALLER = ".github/actions/install-wasm-bindgen/action.yml"
 
 # A `wasm-bindgen = "=..."` dependency line. Anchored so that the key must
 # start the line: `wasm-bindgen-futures = ...` is a different crate and the
 # prose comments never carry `= "..."` right after the name.
 PIN_RE = re.compile(r'^[ \t]*wasm-bindgen[ \t]*=[ \t]*"([^"]*)"[ \t]*$', re.MULTILINE)
-# The env definition, not the `${{ env.WASM_BINDGEN_VERSION }}` /
-# `$WASM_BINDGEN_VERSION` uses in run steps (no colon after the name there).
+# The env definition in the installer's step, not the `${{ env.WASM_BINDGEN_VERSION }}` /
+# `$WASM_BINDGEN_VERSION` uses in run scripts (no colon after the name there).
 VERSION_RE = re.compile(r"^[ \t]*WASM_BINDGEN_VERSION:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 SEMVER_RE = re.compile(r"\d+\.\d+\.\d+$")
 
@@ -46,8 +48,8 @@ def parse_crate_pin(text):
     return match.group(1) if match else None
 
 
-def parse_workflow_version(text):
-    """The WASM_BINDGEN_VERSION release from workflow text, or None."""
+def parse_installer_version(text):
+    """The WASM_BINDGEN_VERSION release from the installer text, or None."""
     raws = VERSION_RE.findall(text)
     if len(set(raws)) != 1:
         return None
@@ -64,49 +66,43 @@ def parse_workflow_version(text):
     return version
 
 
-def check(crate_text, workflow_texts):
-    """Compare the pins; None on agreement, else an error naming every file."""
-    if not workflow_texts:
-        return "check_wasm_bindgen_pin: no workflow files given"
+def check(crate_text, installer_text):
+    """Compare the pins; None on agreement, else an error naming both files."""
     crate = parse_crate_pin(crate_text)
+    installer = parse_installer_version(installer_text)
+    problems = []
     if crate is None:
-        return ("lindhard-wasm/Cargo.toml: cannot parse the wasm-bindgen `=` pin"
-                "\n  expected exactly one `wasm-bindgen = \"=<major>.<minor>.<patch>\"`"
-                " dependency line")
-    versions = {}
-    for name, text in workflow_texts.items():
-        version = parse_workflow_version(text)
-        if version is None:
-            return (f"{name}: cannot parse WASM_BINDGEN_VERSION"
-                    "\n  expected exactly one"
-                    " `WASM_BINDGEN_VERSION: \"<major>.<minor>.<patch>\"` env value")
-        versions[name] = version
-    if all(version == crate for version in versions.values()):
+        problems.append("lindhard-wasm/Cargo.toml: cannot parse the wasm-bindgen `=` pin"
+                        "\n  expected exactly one `wasm-bindgen = \"=<major>.<minor>.<patch>\"`"
+                        " dependency line")
+    if installer is None:
+        problems.append(f"{INSTALLER}: cannot parse WASM_BINDGEN_VERSION"
+                        "\n  expected exactly one"
+                        " `WASM_BINDGEN_VERSION: \"<major>.<minor>.<patch>\"` env value")
+    if problems:
+        return "\n".join(problems)
+    if installer == crate:
         return None
-    lines = ["wasm-bindgen pin mismatch: the workflows' CLI version must"
-             " equal the crate pin"]
-    for name in sorted(versions):
-        lines.append(f"  {name}: {versions[name]}")
-    lines.append(f"  lindhard-wasm/Cargo.toml: ={crate}")
-    return "\n".join(lines)
+    return "\n".join([
+        "wasm-bindgen pin mismatch: the installer's CLI version must equal the crate pin",
+        f"  {INSTALLER}: {installer}",
+        f"  lindhard-wasm/Cargo.toml: ={crate}",
+    ])
 
 
 def collect(root=ROOT):
-    """Read the pinned files from a checkout; (crate text, {name: text})."""
+    """Read the pinned files from a checkout; (crate text, installer text)."""
     with open(os.path.join(root, "lindhard-wasm", "Cargo.toml")) as f:
         crate_text = f.read()
-    workflows = {}
-    for name in WORKFLOWS:
-        with open(os.path.join(root, ".github", "workflows", name)) as f:
-            workflows[name] = f.read()
-    return crate_text, workflows
+    with open(os.path.join(root, INSTALLER)) as f:
+        return crate_text, f.read()
 
 
 def main():
-    crate_text, workflows = collect()
-    error = check(crate_text, workflows)
+    crate_text, installer_text = collect()
+    error = check(crate_text, installer_text)
     if error is None:
-        print("wasm-bindgen pin consistent across wasm.yml, book.yml and"
+        print(f"wasm-bindgen pin consistent across {INSTALLER} and"
               f" lindhard-wasm/Cargo.toml: {parse_crate_pin(crate_text)}")
         return 0
     print("::error::" + error.splitlines()[0], file=sys.stderr)
