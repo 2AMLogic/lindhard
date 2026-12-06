@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-06T10:54:35Z (snapshot; compare against live labels)_
+_Generated: 2026-12-06T13:48:32Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -177,6 +177,8 @@ _None._
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
+- **#177**: [Epic #11] Benchmarks follow-up: quiet-machine thread scaling and Nebula CPU timings (remainder of #152)
+- **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
 - **#642**: [Epic #630] TRIM.IN importer
 
 ## Issues with Open PRs (Not Dispatchable)
@@ -189,9 +191,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#177**: [Epic #11] Benchmarks follow-up: quiet-machine thread scaling and Nebula CPU timings (remainder of #152)
-- **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
-- **#643**: [Epic #630] SRIM-format output writers
+_None._
 
 ## PRs Awaiting Review
 
@@ -229,7 +229,7 @@ Issues carrying `loom:curated`.
 - **#634**: [Epic #630] Compound stopping: cores-and-bonds and phase corrections and a compound dictionary from the book *(curated)* *(held)*
 - **#638**: [Epic #630] Energy-loss straggling beyond Bohr (verify transport use, add Chu-type model) *(curated)* *(held)*
 - **#642**: [Epic #630] TRIM.IN importer *(curated)*
-- **#643**: [Epic #630] SRIM-format output writers *(curated)*
+- **#643**: [Epic #630] SRIM-format output writers *(curated)* *(held)*
 - **#658**: Check the low-energy form of the SRIM-data-sourced stopping against the book before entering coefficients *(curated)* *(held)*
 
 ## Proposed (Architect / Hermit)
@@ -251,8 +251,8 @@ _None._
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
 | Important | 6 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 1 |
-| In Progress (`loom:building`) | 3 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 3 |
+| In Progress (`loom:building`) | 0 |
 | Held, no other bucket | 14 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
