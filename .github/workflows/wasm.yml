@@ -11,6 +11,10 @@ name: wasm
 # browser module. The browser page itself is built and published with
 # the book (book.yml).
 #
+# The Node tests are found by filename, never listed: the test step runs every
+# lindhard-wasm/tests/node/*.test.mjs with LINDHARD_WASM_PKG set, so a new test
+# file under that directory runs in CI without an edit to this file.
+#
 # Runs on every pull request that touches the library or the new crate.
 
 on:
@@ -60,12 +64,10 @@ jobs:
           echo /tmp/wasm-bindgen-bin >> "$GITHUB_PATH"
       - name: build the Node package
         run: lindhard-wasm/build.sh nodejs "$RUNNER_TEMP/lindhard-wasm-node"
-      - name: native-versus-WASM parity and smoke tests
-        run: node --test lindhard-wasm/tests/node/parity.test.mjs lindhard-wasm/tests/node/session.test.mjs lindhard-wasm/tests/node/worker_real.test.mjs
+      - name: Node tests, every lindhard-wasm/tests/node/*.test.mjs
+        run: node --test lindhard-wasm/tests/node/*.test.mjs
         env:
           LINDHARD_WASM_PKG: ${{ runner.temp }}/lindhard-wasm-node
-      - name: simulator form model and worker protocol
-        run: node --test lindhard-wasm/tests/node/toml_model.test.mjs lindhard-wasm/tests/node/worker.test.mjs lindhard-wasm/tests/node/run_view.test.mjs lindhard-wasm/tests/node/plots.test.mjs lindhard-wasm/tests/node/sw.test.mjs
       - name: build the browser package
         run: lindhard-wasm/build.sh web "$RUNNER_TEMP/lindhard-wasm-web"
       - name: report the size of the browser module
