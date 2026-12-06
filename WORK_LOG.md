@@ -10,6 +10,10 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-06
 
+- **Issue #177** (closed): [Epic #11] Benchmarks follow-up: quiet-machine thread scaling and Nebula CPU timings (remainder of #152)
+- **Issue #1003** (closed): Discover simulator Node tests by filename in WASM CI
+- **Issue #643** (closed): [Epic #630] SRIM-format output writers
+- **Issue #642** (closed): [Epic #630] TRIM.IN importer
 - **PR #1005**: feat(cli): convert TRIM batch inputs to lindhard TOML
 - **PR #1006**: docs(benchmarks): publish electron scaling and Nebula CPU timings
 - **PR #1004**: ci: discover the WASM job's Node tests by filename
