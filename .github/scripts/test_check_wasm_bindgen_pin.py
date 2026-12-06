@@ -94,6 +94,20 @@ class CheckWasmBindgenPinTests(unittest.TestCase):
         text = "        WASM_BINDGEN_VERSION: 0.2.129\n"
         self.assertIsNone(C.check(crate("=0.2.129"), text))
 
+    def test_installer_rejects_trailing_characters(self):
+        for value in ("0.2.130#pin", '"0.2.130"oops', "'0.2.130'#pin"):
+            with self.subTest(value=value):
+                text = f"WASM_BINDGEN_VERSION: {value}\n"
+                error = C.check(crate("=0.2.130"), text)
+                self.assertIsNotNone(error)
+                self.assertIn(INSTALLER, error)
+
+    def test_installer_accepts_whitespace_separated_comments(self):
+        for value in ("0.2.130 # pin", '"0.2.130"  # pin', "'0.2.130'\t# pin"):
+            with self.subTest(value=value):
+                text = f"WASM_BINDGEN_VERSION: {value}\n"
+                self.assertIsNone(C.check(crate("=0.2.130"), text))
+
     def test_wasm_bindgen_futures_is_not_the_pin(self):
         text = ('[dependencies]\nwasm-bindgen-futures = "0.2.129"\n'
                 'wasm-bindgen = "=0.2.129"\n')

@@ -31,7 +31,10 @@ PIN_RE = re.compile(r'^[ \t]*wasm-bindgen[ \t]*=[ \t]*"([^"]*)"[ \t]*$', re.MULT
 # The env definition in the installer's step, not the `${{ env.WASM_BINDGEN_VERSION }}` /
 # `$WASM_BINDGEN_VERSION` uses in run scripts (no colon after the name there).
 VERSION_RE = re.compile(r"^[ \t]*WASM_BINDGEN_VERSION:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
-SEMVER_RE = re.compile(r"\d+\.\d+\.\d+$")
+# A YAML comment after a scalar must be separated from it by whitespace.
+INSTALLER_PIN_RE = re.compile(
+    r"""(?P<quote>["']?)(?P<version>[0-9]+\.[0-9]+\.[0-9]+)(?P=quote)(?:[ \t]+#.*)?"""
+)
 
 
 def parse_crate_pin(text):
@@ -53,17 +56,8 @@ def parse_installer_version(text):
     raws = VERSION_RE.findall(text)
     if len(set(raws)) != 1:
         return None
-    raw = raws[0].strip()
-    if raw and raw[0] in "\"'":
-        end = raw.find(raw[0], 1)
-        if end == -1:
-            return None
-        version = raw[1:end]
-    else:
-        version = raw.split("#", 1)[0].strip()
-    if not SEMVER_RE.fullmatch(version):
-        return None
-    return version
+    match = INSTALLER_PIN_RE.fullmatch(raws[0])
+    return match.group("version") if match else None
 
 
 def check(crate_text, installer_text):
