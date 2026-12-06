@@ -149,12 +149,12 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-06T20:09:00Z (snapshot; compare against live labels)_
+_Generated: 2026-12-06T22:45:58Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-_None._
+- **#1009**: ci: share one wasm-bindgen CLI installer between the Book and WASM jobs *(held: champion critical-file hold)*
 
 ## Very Important
 
@@ -189,18 +189,19 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#1007**: Share the wasm-bindgen CLI installer between the Book and WASM jobs
+- **#1011**: Share the workspace version check between the CLI and wheel releases
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#1009**: ci: share one wasm-bindgen CLI installer between the Book and WASM jobs
+_None._
 
 ## Approved (Awaiting Merge)
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-_None._
+- **#1009**: ci: share one wasm-bindgen CLI installer between the Book and WASM jobs — closes #1007 *(held: champion critical-file hold)*
 
 ## Proposed
 
@@ -242,14 +243,14 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 0 |
+| Operator merge-risk holds | 1 |
 | Very important | 1 |
 | Important | 5 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 1 |
-| In Progress (`loom:building`) | 1 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 14 |
-| PRs awaiting review | 1 |
-| Approved PRs awaiting merge | 0 |
+| PRs awaiting review | 0 |
+| Approved PRs awaiting merge | 1 |
 | Curated | 19 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 5 |
