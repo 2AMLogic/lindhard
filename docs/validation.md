@@ -2622,6 +2622,41 @@ see [`data-provenance.md`](data-provenance.md)). Nothing here validates the
 fluence-dependent engine or its implant profiles, and the parent epic (#22) is
 not complete.
 
+**Epic #22 success criteria, restated (#998, 2026-12-06).** Both criteria of
+the parent epic stay unchecked. Each is restated here against the comparisons
+released in v0.0.1. No tolerance was tuned or relaxed, and no agreement is
+claimed.
+
+- *Criterion (a), steady-state sputter yield and surface composition reproduced
+  for at least one binary target:* **unmet.** Measured observables: Ho's
+  equilibrium surface Cu fraction (m = 0.268) and the total yield (Ho, and Betz
+  at 22 compositions). Preset tolerances: 20 % relative on the surface
+  fraction, 30 % relative on the yield. Released results: surface Cu fraction
+  about 0.34, +25 to +35 %; Betz yield 0 of 88 comparisons within 30 % (the
+  engine 31–66 % low); Ho yield 26–27 % low (a pass) or 31 % low (a fail) with
+  argon re-emitted, by a flux-area convention that is not resolved. #465, #511
+  and #544 traced the yield shortfall to the pure elements (engine Ar → Cu
+  yield 0.67 of the measured median; the seven stored Ar → Ni sets have no
+  point within 25 % of 2 keV) and the weak Cu depletion to the engine's
+  preference of 1.24 against the 1.70 the AES ratio implies. Nothing was tuned
+  or adopted, and the verdict is unchanged.
+- *Criterion (b), high-fluence profile shape (surface-peaked or saturated)
+  reproduced for one published case:* **unmet.** Measured observables: the
+  peak depth (about 15 nm as printed) and the shape of the normalized Titze
+  et al. SIMS profile of Sb in Si. Preset tolerance: 25 %. Released results:
+  peak at 25.5 nm (`fixed-number-density`) and 29.5 nm (`ideal-mixing`), +70 %
+  and +97 % against the printed peak; shape RMS 0.436 and 0.467 of the
+  maximum. Both conventions fail both observables.
+
+*Missing evidence:* a second, independent, openly readable
+concentration-versus-depth measurement at high fluence. The Titze profile is
+normalized to its own maximum, so it tests peak depth and shape only, and one
+profile cannot separate the sputtering, the mixing and the
+displacement-energy convention that all move the peak. A measured retained
+dose or sputter depth would help distinguish sputtering from mixing and
+displacement-energy effects. Agreement with the output of the same code would
+be consistency, not validation.
+
 **What was compared.** Two separate experiments, never merged (Ho is at about
 20° from the normal, Betz at normal incidence):
 
