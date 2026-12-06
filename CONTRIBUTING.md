@@ -171,18 +171,21 @@ Releases are cut by the operator; the workflow in
    into `--version` and the run report, and `git describe` ignores
    lightweight tags.
 4. The workflow's preflight fails, before any build, if the tag differs from
-   the workspace version or the changelog section is missing. Otherwise it
-   builds `lindhard-<version>-<target>` archives (`.tar.gz`, `.zip` on
-   Windows) for x86_64 and aarch64 Linux (static musl), x86_64 and aarch64
-   macOS, and x86_64 Windows, then creates the GitHub Release with the
-   archives and `SHA256SUMS`.
+   the workspace version or the changelog section is missing. The tag rule
+   lives in [`.github/scripts/workspace_version.py`](.github/scripts/workspace_version.py),
+   which the wheel workflow's preflight shares. Otherwise it builds
+   `lindhard-<version>-<target>` archives (`.tar.gz`, `.zip` on Windows) for
+   x86_64 and aarch64 Linux (static musl), x86_64 and aarch64 macOS, and
+   x86_64 Windows, then creates the GitHub Release with the archives and
+   `SHA256SUMS`.
 5. The `publish` job waits for approval of the protected `release`
    environment, then publishes `lindhard` and `lindhard-cli` to crates.io.
    Approve it only after checking the release assets.
 
-Any pull request that changes `.github/workflows/release.yml` runs the
-workflow as a dry run in PR CI: all five builds, `SHA256SUMS`, and the
-archive-contents check, with the archives uploaded as workflow artifacts.
+Any pull request that changes `.github/workflows/release.yml` or
+`.github/scripts/workspace_version.py` runs the workflow as a dry run in PR
+CI: all five builds, `SHA256SUMS`, and the archive-contents check, with the
+archives uploaded as workflow artifacts.
 The workflow can also be run by hand from the Actions tab
 (`workflow_dispatch`), which is likewise a dry run. Only a pushed `v*` tag
 creates a release or publishes anything; on every other event the `release`
