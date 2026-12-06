@@ -142,24 +142,19 @@ fn writes_what_the_run_holds_and_names_the_rest() {
     let err = text(&o);
     assert!(
         err.contains(&format!(
-            "{}: wrote RANGE.TXT, BACKSCAT.txt, TRANSMIT.txt\n",
+            "{}: wrote RANGE.TXT, LATERAL.txt, BACKSCAT.txt, TRANSMIT.txt\n",
             dir.display()
         )),
         "{err}"
     );
     let note = err.split_once("note: left out").expect("one note").1;
-    for file in [
-        "LATERAL.txt",
-        "VACANCY.txt",
-        "IONIZ.txt",
-        "PHONON.txt",
-        "SPUTTER.txt",
-    ] {
+    for file in ["VACANCY.txt", "IONIZ.txt", "PHONON.txt", "SPUTTER.txt"] {
         assert!(note.contains(&format!("{file}: not written")), "{note}");
         assert!(!dir.join(file).exists(), "{file} must not exist");
     }
     assert!(note.contains("recoil-atom columns"), "{note}");
-    assert!(note.contains("Ion Lateral Range"), "{note}");
+    assert!(dir.join("LATERAL.txt").is_file());
+    assert!(!note.contains("Ion Lateral Range"), "{note}");
     assert!(
         note.contains("stopped primaries lie beyond the depth grid"),
         "{note}"
@@ -269,7 +264,7 @@ fn export_is_a_function_of_the_run_directory() {
     assert!(run(&one, &film(true), 1).status.success());
     assert!(run(&four, &film(true), 4).status.success());
     assert!(export(&one).status.success());
-    let files = ["RANGE.TXT", "BACKSCAT.txt", "TRANSMIT.txt"];
+    let files = ["RANGE.TXT", "LATERAL.txt", "BACKSCAT.txt", "TRANSMIT.txt"];
     let bytes = |dir: &Path| -> Vec<Vec<u8>> {
         files
             .iter()
@@ -309,6 +304,9 @@ fn a_run_without_per_ion_leaves_out_the_kinetics_files_and_removes_stale_ones() 
         "{err}"
     );
     assert!(err.contains("`tally.per_ion = false`"), "{err}");
+    assert!(err.contains("LATERAL.txt") && err.contains("Ion Lateral Range"));
+    let range = std::fs::read_to_string(dir.join("RANGE.TXT")).unwrap();
+    assert!(range.contains(" Ion Lateral Range =           A   Straggling =           A"));
 }
 
 #[test]
@@ -360,6 +358,23 @@ fn a_layered_run_without_escapes_writes_empty_kinetics_files() {
     // 150 depth bins: 149 finite rows, and the last, which also collects
     // everything deeper, is not a row even when it is empty.
     assert_eq!(range_rows(&dir).len(), 149);
+    assert!(range.contains(" Ion Lateral Range =     95.68 A   Straggling =     96.47 A"));
+
+    // Losing only empty tail bins preserves the stopped total. Refuse the
+    // truncation before replacing any output that the previous export wrote.
+    let depth = std::fs::read_to_string(dir.join("depth_profile.csv")).unwrap();
+    let mut lines: Vec<_> = depth.lines().collect();
+    let tail = lines.split_off(lines.len() - 3);
+    assert!(tail.iter().all(|line| line.split(',').nth(2) == Some("0")));
+    std::fs::write(dir.join("depth_profile.csv"), lines.join("\n")).unwrap();
+    std::fs::write(dir.join("RANGE.TXT"), "keep existing export").unwrap();
+    let o = export(&dir);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("depth_profile.csv"), "{}", text(&o));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("RANGE.TXT")).unwrap(),
+        "keep existing export"
+    );
 }
 
 #[test]
@@ -474,4 +489,23 @@ fn refuses_a_directory_whose_files_are_not_one_run() {
         text(&o)
     );
     assert!(srim_files(&dir).is_empty(), "nothing is written");
+}
+
+#[test]
+fn overlapping_solids_use_the_scene_depth_in_both_kinetics_headers() {
+    let dir = scratch("export-masked");
+    let input =
+        include_str!("../../examples/b_5keV_si_masked.toml").replace("ions = 2000", "ions = 100");
+    let o = run(&dir, &input, 2);
+    assert!(o.status.success(), "{}", text(&o));
+    let o = export(&dir);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("layer stack"));
+    for file in ["BACKSCAT.txt", "TRANSMIT.txt"] {
+        let contents = std::fs::read_to_string(dir.join(file)).unwrap();
+        assert!(contents.contains("solid target( .50000E+04 A )"), "{file}");
+    }
+    let range = std::fs::read_to_string(dir.join("RANGE.TXT")).unwrap();
+    assert!(range.contains("B into solid target"));
+    assert!(!range.contains("Layer Width="));
 }

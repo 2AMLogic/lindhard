@@ -1648,10 +1648,10 @@ behind each line, is in [SRIM-style export format](srim-export-format.md).
 
 | File | The book | Written | From the run |
 |---|---|---|---|
-| `RANGE.TXT` | Tables 9-3 and 9-4 | always, with the ion column only | `summary.json`, `depth_profile.csv` |
+| `RANGE.TXT` | Tables 9-3 and 9-4 | always, with the ion column only | `summary.json`, `depth_profile.csv`, and stopped coordinates from `ions.csv` when available |
 | `BACKSCAT.txt` | Table 9-9 | with `tally.per_ion = true` | `ions.csv`, rows with fate `backscattered` |
 | `TRANSMIT.txt` | Table 9-10 | with `tally.per_ion = true` | `ions.csv`, rows with fate `transmitted` |
-| `LATERAL.txt` | Table 9-7 | not today | no lateral moments by depth in a run |
+| `LATERAL.txt` | Table 9-7 | with `tally.per_ion = true` | final positions of stopped primaries in `ions.csv`, grouped by depth |
 | `VACANCY.txt` | Table 9-16 | not today | vacancies are summed over the elements and knock-ons are not counted by depth |
 | `IONIZ.txt`, `PHONON.txt` | Tables 9-14 and 9-15 | not today | `energy_profile.csv` does not split ions from recoils |
 | `SPUTTER.txt` | Tables 9-11 and 9-12 | not today | sputtered atoms are tallied as spectra, not one line per atom |
@@ -1659,15 +1659,15 @@ behind each line, is in [SRIM-style export format](srim-export-format.md).
 **A file is written only when the run holds its quantity.** Whatever the run
 does not hold is left out and named in one note on stderr, never zero-filled.
 `RANGE.TXT` always carries its header and the ion column. Its recoil-atom
-columns are left out, and so are the `Ion Lateral Range` values (no run
-tallies the book's mean of `|y|`) and the straggling of the ion radial range
-(its definition is not on the pages read): both header lines keep their
-place with the values blank. `BACKSCAT.txt` and `TRANSMIT.txt` need
+columns are left out. With per-ion output, the lateral range and straggling
+come from the coordinates of stopped primaries. Without those coordinates,
+both fields are blank and the note names them. `BACKSCAT.txt` and `TRANSMIT.txt` need
 `ions.csv`, which a run with `tally.per_ion = false` does not have; they hold
 beam particles only, and the note counts the target atoms that left through
 the back face, which are not recorded one by one. Stopped primaries beyond
-the depth grid (the overflow row of `depth_profile.csv`) are in no row of
-`RANGE.TXT`, and the note says how many there are.
+the depth grid contribute to the overall moments. Both depth tables omit the
+overflow row, and the note reports its stopped count. `LATERAL.txt` also
+omits empty bins, where the means and spreads are undefined.
 
 Each column and its unit conversions (lindhard writes nm and per-ion-per-nm;
 the book's files are in Å):
@@ -1677,7 +1677,9 @@ the book's files are in Å):
 | `RANGE.TXT` | `DEPTH (Ang.)` | `depth_profile.csv` `depth_lo_nm` | Å = nm × 10; the lower edge of the bin |
 | `RANGE.TXT` | ion column (`Ions`) | `depth_profile.csv` `fraction_per_nm` | per Å = per nm ÷ 10 |
 | `RANGE.TXT` | `Ion Average Range`, `Straggling` | `results.range.depth.mean_nm`, `.std_dev_nm` | × 10 |
-| `RANGE.TXT` | `Ion Radial  Range` | `results.range.radial.mean_nm` | × 10 |
+| `RANGE.TXT`, `LATERAL.txt` | overall lateral range and straggling | stopped `ions.csv` rows, `y_nm` and `z_nm` | mean of `abs(y)` and RMS of `(abs(y) + abs(z))/2`, × 10 |
+| `RANGE.TXT`, `LATERAL.txt` | overall radial range and straggling | `results.range.radial.mean_nm`, `.std_dev_nm`, or the recorded radii | × 10 |
+| `LATERAL.txt` | depth, projected range, projected straggling, radial range, radial straggling | `depth_lo_nm` and stopped `ions.csv` rows in that bin | lower edge, mean of `abs(y)`, RMS of `(abs(y) + abs(z))/2`, mean and population standard deviation of `hypot(y,z)`, all × 10 |
 | `RANGE.TXT` | `Range Skewness`, `Range Kurtosis` | `results.range.depth.skewness`, `.kurtosis` | none |
 | `RANGE.TXT` | `Total Ions calculated` | `results.histories` | none |
 | `RANGE.TXT` | `Transmitted Ions`, `Backscattered Ions` | `results.primaries.transmitted`, `.backscattered` | none |
@@ -1690,6 +1692,10 @@ the book's files are in Å):
 | | #5–7 `X(A)`, `Y(A)`, `Z(A)` | `x_nm`, `y_nm`, `z_nm` | × 10 |
 | | #8–10 `Cos(X)`, `Cos(Y)`, `Cos(Z)` | `dir_x`, `dir_y`, `dir_z` | none |
 
+For `[[target.solids]]`, the kinetics headers give the x span of the region
+bounds. The range header refers to the solid description in `summary.json`.
+Layer widths and compositions appear for layered targets.
+
 Data values are rounded to five significant digits in the book's `.dddddE±ee`
 notation, cosines to four decimals; the run's own files keep full precision.
 
@@ -1699,7 +1705,8 @@ problem and writes nothing: a directory without `summary.json` (one holding
 is named as that kind of run), a summary of another format name or version, a
 file the summary lists but that is missing or malformed, and files that do
 not agree with the summary, such as a depth profile or a per-ion table from
-another run.
+another run. The depth grid must match the configured bin count and width and end
+with its overflow row, including when that row is empty.
 
 **Directory reuse.** The eight names above belong to the export. It removes
 all eight first and then writes the ones the run holds, so a stale file never

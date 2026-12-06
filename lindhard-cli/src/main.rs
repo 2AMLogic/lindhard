@@ -65,7 +65,7 @@ enum Command {
     /// Electronic and nuclear stopping and the CSDA range of ions in targets
     /// over an energy grid (stopping_table.csv, stopping_table.json).
     StoppingTable(stopping_table::StoppingTableArgs),
-    /// Write the SRIM-style text files (RANGE.TXT, BACKSCAT.txt, TRANSMIT.txt)
+    /// Write the SRIM-style text files (RANGE.TXT, LATERAL.txt, BACKSCAT.txt, TRANSMIT.txt)
     /// that a completed ion run holds, back from its output directory; a
     /// quantity the run does not hold is left out with a note (docs/cli.md,
     /// "SRIM-style export").

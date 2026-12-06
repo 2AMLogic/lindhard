@@ -42,7 +42,7 @@ come from lindhard runs. The quoted data are listed in the
 | `RANGE.TXT` | Tables 9-3 and 9-4, pp. 9-11 and 9-12 | always, with the ion column only | The final depth distribution of the ions and of the recoiling target atoms, with the range statistics |
 | `BACKSCAT.txt` | Table 9-9, p. 9-19 | with `tally.per_ion = true` | The kinetics of the ions that left through the front face |
 | `TRANSMIT.txt` | Table 9-10, p. 9-20 | with `tally.per_ion = true` | The kinetics of the ions that left through the back face |
-| `LATERAL.txt` | Table 9-7, p. 9-17 | not today | The lateral and radial range and their straggling by depth |
+| `LATERAL.txt` | Table 9-7, p. 9-17 | with `tally.per_ion = true` | The lateral and radial range and their straggling by depth |
 | `VACANCY.txt` | Table 9-16, p. 9-30 | not today | Vacancies by depth, one column per target element, and the primary knock-ons caused by the ion |
 | `IONIZ.txt` | Table 9-14, p. 9-26 | not today | Energy lost to the target electrons, by depth, by ions and by recoils |
 | `PHONON.txt` | Table 9-15, p. 9-27 | not today | Energy lost to phonons, by depth, by ions and by recoils |
@@ -61,7 +61,7 @@ From `lindhard run examples/as_50keV_si_sio2.toml` (abridged):
 
 ```text
 ====== As into SiO2/Si =======
-lindhard 0.0.1 (v0.0.1-134-g11fd0d45)
+...
 ==================================================
       ION Distributions
 See file :  summary.json   for details of calculation
@@ -77,8 +77,8 @@ Layer Width=substrate  Layer #2- Density=4.994E22 atoms/cm3 = 2.329 g/cm3
 ====================================================================
  Total Ions calculated = 2000
  Ion Average Range =    382.73 A   Straggling =    132.34 A
- Ion Lateral Range =           A   Straggling =           A
- Ion Radial  Range =    130.13 A   Straggling =           A
+ Ion Lateral Range =     88.39 A   Straggling =     95.79 A
+ Ion Radial  Range =    130.13 A   Straggling =     75.05 A
 ====================================================================
  Transmitted Ions = 0;  Backscattered Ions = 0
  (These are not included in Skewness and Kurtosis below.)
@@ -113,8 +113,8 @@ the key of `summary.json` a value comes from.
 | 68 `=` | verbatim | |
 | ` Total Ions calculated =13073.00` | an integer. TRIM counts the ion it was stopped on as a fraction (p. 9-26); lindhard has no partial ion | `results.histories` |
 | ` Ion Average Range =      2.E+03 A   Straggling =      1.E+03 A` | the mean depth and its standard deviation in Å, two decimals. The chapter's own skewness formula below these lines makes `Straggle` the standard deviation with `N` in the denominator, which is lindhard's convention | `results.range.depth.mean_nm`, `.std_dev_nm` |
-| ` Ion Lateral Range =      1.E+03 A   Straggling =      1.E+03 A` | both values blank. The chapter defines them (eqs. 9-1 and 9-2, p. 9-15): the lateral range is `Σ|y|/N` and its straggling `[Σ(((|y|+|z|)/2)^2)/N]^(1/2)`. lindhard's lateral moments are of the signed coordinates, which is not that quantity | |
-| ` Ion Radial  Range =      2.E+03 A   Straggling =      7.E+02 A` | the range is the mean radial distance in Å (eq. 9-3, p. 9-15: `Rr = Σ(y^2 + z^2)^(1/2)/N`, which is what lindhard's radial mean is). The straggling is blank: the chapter prints it but gives its definition only in its chapter 8, which was not read | `results.range.radial.mean_nm` |
+| ` Ion Lateral Range =      1.E+03 A   Straggling =      1.E+03 A` | mean of `abs(y)` and root mean square of `(abs(y) + abs(z))/2` in Å (eqs. 9-1 and 9-2, p. 9-15). Both are blank when no stopped-ion coordinates are available | `ions.csv` stopped primaries |
+| ` Ion Radial  Range =      2.E+03 A   Straggling =      7.E+02 A` | mean and population standard deviation of the radial distance in Å (eq. 9-3, p. 9-15 and chapter 8, p. 8-25) | `results.range.radial.mean_nm` and `.std_dev_nm`, or stopped-ion coordinates when the summary omits the moments |
 | 68 `=` | verbatim | |
 | ` Transmitted Ions =;  Backscattered Ions =770` | both counts. (In the chapter the first value is blank.) | `results.primaries.transmitted`, `.backscattered` |
 | ` (These are not included in Skewness and Kurtosis below.)` | verbatim, and true of lindhard's moments too: they are of the primaries that stopped | |
@@ -126,8 +126,13 @@ the key of `summary.json` a value comes from.
 | `-----------  ----------  ---------- …` | one 10-dash group, for the ion column | |
 | ` 700100.E-04  1.6391E-05  2.0148E-01 …` | one row per finite depth bin of the run: the lower edge in Å, then the stopped primaries per ion per Å | `depth_profile.csv` |
 
-With fewer than two stopped primaries the summary has no moments; their
-places are then blank as well.
+Where the summary omits moments, stopped-ion coordinates still determine the
+lateral and radial fields, even for a single stop. Overall fields with no
+samples are blank.
+
+For a solid target, the title identifies a solid target and the material
+block points to `input.target.solids` in the summary. The numbered layers
+and widths shown above apply to planar stacks.
 
 Three things in the chapter's table are not in lindhard's:
 
@@ -143,6 +148,24 @@ Three things in the chapter's table are not in lindhard's:
   grid as `700100.E-04`; lindhard prints the lower edge of the bin in the
   notation below. That it is the lower edge is the chapter's rule for all its
   tables (p. 9-26: "the depth of the bottom of each bin").
+
+## `LATERAL.txt`
+
+Table 9-7 (p. 9-17) gives the title, the three overall range lines also used
+in `RANGE.TXT`, and five data columns in Å. The export groups the stopped
+primaries in `ions.csv` by their final `x_nm` on the run’s depth grid. Only
+populated finite bins have rows. Stops in the overflow bin contribute to
+the overall moments. A per-ion run with no stops has headers only.
+
+| Column | Value within the bin, in nm before multiplication by 10 |
+|---|---|
+| Target depth | Lower edge from `depth_profile.csv` |
+| Lateral projected range | Mean of `abs(y_nm)` |
+| Projected straggling | Root mean square of `(abs(y_nm) + abs(z_nm))/2` |
+| Lateral radial range | Mean of `r = hypot(y_nm, z_nm)` |
+| Radial straggling | Population standard deviation of `r` |
+
+The radial straggling definition appears in [chapter 8, p. 8-25](https://srim.org/SRIM/SRIM%2008.pdf#page=25).
 
 ## `BACKSCAT.txt` and `TRANSMIT.txt`
 
@@ -175,7 +198,7 @@ line and the letter of their rows.
 | `= SRIM Outputs\BACKSCATSRIM Outputs\ : File of Backscattered Ions        =` | `= BACKSCAT.txt : File of Backscattered Ions … =`. The chapter prints this line as shown, which looks like a typesetting fault; lindhard writes the file name without the SRIM Outputs directory, as Table 9-10's title line does (`================  TRANSMIT.txt : File of Transmitted Ions  =============`) |
 | the five column-description lines | verbatim |
 | `= *** This data file is in the same format as TRIM.DAT (see manual)      =` | not written: a statement about SRIM's own files |
-| `= TRIM Calc.=  B(200 keV) ==> Tungsten+SiO@2+Silicon( 7000 A)            =` | `= lindhard Calc.=  <ion>(<keV> keV) ==> <layers joined by +>( <finite depth in Å> A ) =`, with `+ substrate` after the depth for a semi-infinite layer |
+| `= TRIM Calc.=  B(200 keV) ==> Tungsten+SiO@2+Silicon( 7000 A)            =` | `= lindhard Calc.=  <ion>(<keV> keV) ==> <layers joined by +>( <finite depth in Å> A ) =`, with `+ substrate` after the depth for a semi-infinite layer. For solids, the calculation line gives `solid target` and the x span from the smallest front bound to the largest back bound |
 | the two column-title lines | the same words. Their positions are lindhard's: the chapter's are not on a fixed grid |
 | `B   18   5  .15625E+05 -44030E-07   .3389E+03  .1930E+04   -.7723  -.2483  .5846` | one row per particle, ten columns |
 
@@ -228,9 +251,7 @@ whenever it is left out.
 
 | File | What is missing |
 |---|---|
-| `LATERAL.txt` | The lateral and radial range and straggling by depth. A run has the overall moments (`results.range`) and overall histograms (`lateral_profile.csv`) |
 | `VACANCY.txt` | Vacancies by depth and by target element, and the primary knock-ons caused by the ion by depth. `damage_profile.csv` sums the elements; `nrt_profile.csv` holds displacement estimates at the primary knock-on's depth, not their count |
 | `IONIZ.txt`, `PHONON.txt` | The electronic loss and the lattice energy by depth, split into the ion's part and the recoils' part. `energy_profile.csv` holds one column for all particles. Whether lindhard's lattice-energy channel is the same bookkeeping as the chapter's phonons (p. 9-26: the recoil energy of an atom that stays at its site) has not been established either |
 | `SPUTTER.txt` | One line per sputtered atom. A run has the energy and angle spectra (`escape_spectra.csv`) and the yield by element (`results.sputtering`) |
 | the `Tgt.Atoms` columns of `RANGE.TXT` | A depth profile of the target atoms at rest |
-| the `Ion Lateral Range` line of `RANGE.TXT` | The mean of `|y|` and the straggling of eq. 9-2 |

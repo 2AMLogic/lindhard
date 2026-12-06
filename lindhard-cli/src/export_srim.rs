@@ -99,7 +99,7 @@ impl Export {
             )
         })?;
         let depth_text = read_listed(dir, depth_name)?;
-        let depth = parse_depth(&depth_text, &shown(dir, depth_name))?;
+        let depth = parse_depth(&depth_text, &shown(dir, depth_name), &summary.input.tally)?;
         let ions = match summary.files.ions.as_deref() {
             Some(name) => {
                 let text = read_listed(dir, name)?;
@@ -109,8 +109,18 @@ impl Export {
         };
         check_run(dir, &summary, &depth, ions.as_deref())?;
 
-        let range = range_txt(&summary, &depth)?;
+        let lateral = ions
+            .as_deref()
+            .map(|rows| LateralProfile::from_ions(rows, &depth));
+        let moments = range_moments(&summary, lateral.as_ref().map(|profile| &profile.all));
+        let range = range_txt(&summary, &depth, &moments)?;
         let mut texts = vec![(RANGE_FILE, range)];
+        if let Some(profile) = &lateral {
+            texts.push((
+                LATERAL_FILE,
+                lateral_txt(&summary, &depth, profile, &moments),
+            ));
+        }
         if let Some(ions) = &ions {
             let beam_z = beam_z(&summary)?;
             let of = |fate| {
@@ -190,6 +200,20 @@ struct SummarySoftware {
 #[derive(Deserialize)]
 struct SummaryInput {
     beam: SummaryBeam,
+    target: SummaryTarget,
+    tally: DepthGrid,
+}
+
+#[derive(Deserialize)]
+struct DepthGrid {
+    depth_bins: usize,
+    depth_bin_nm: f64,
+}
+
+#[derive(Deserialize)]
+struct SummaryTarget {
+    #[serde(default)]
+    solids: Vec<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -367,12 +391,21 @@ struct DepthBin {
     per_nm: Option<f64>,
 }
 
-fn parse_depth(text: &str, what: &str) -> Result<Vec<DepthBin>> {
+fn parse_depth(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<DepthBin>> {
     const HEADER: &str = "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm";
     let mut lines = text.lines();
     if lines.next() != Some(HEADER) {
         bail!("{what}: not a depth profile: expected the header `{HEADER}`");
     }
+    if grid.depth_bins == 0 || !grid.depth_bin_nm.is_finite() || grid.depth_bin_nm <= 0.0 {
+        bail!("{what}: invalid depth grid in summary.json");
+    }
+    // The writer converts the configured width to metres and back to nm.
+    // Allow rounding in that conversion and the JSON round trip.
+    let matches_edge = |actual: f64, index: usize| {
+        let expected = index as f64 * grid.depth_bin_nm;
+        expected.is_finite() && (actual - expected).abs() <= 4.0 * f64::EPSILON * expected
+    };
     let mut bins = Vec::new();
     let mut overflow = false;
     for (i, line) in lines.enumerate() {
@@ -398,14 +431,24 @@ fn parse_depth(text: &str, what: &str) -> Result<Vec<DepthBin>> {
             (true, false) => bail!("{at}: an empty density in a row with a finite upper edge"),
             (false, true) => bail!("{at}: a density in the overflow row"),
         };
+        if !matches_edge(lo, i) || (!overflow && !matches_edge(hi, i + 1)) {
+            bail!("{at}: depth edges disagree with the grid in summary.json");
+        }
         bins.push(DepthBin {
             lo_nm: lo,
             stopped,
             per_nm,
         });
     }
-    if bins.is_empty() {
-        bail!("{what}: no depth rows");
+    if !overflow {
+        bail!("{what}: missing terminal overflow row");
+    }
+    if bins.len() != grid.depth_bins {
+        bail!(
+            "{what}: found {} depth rows, expected {} from summary.json",
+            bins.len(),
+            grid.depth_bins
+        );
     }
     Ok(bins)
 }
@@ -537,9 +580,10 @@ fn e_format(x: f64) -> String {
 /// A direction cosine as the chapter's rows print it: four decimals and no
 /// leading zero, `-.7723` or `.5846`.
 fn cosine(x: f64) -> String {
-    let x = if x == 0.0 { 0.0 } else { x };
     let s = format!("{x:.4}");
-    if let Some(rest) = s.strip_prefix("0.") {
+    if s == "-0.0000" {
+        ".0000".to_string()
+    } else if let Some(rest) = s.strip_prefix("0.") {
         format!(".{rest}")
     } else if let Some(rest) = s.strip_prefix("-0.") {
         format!("-.{rest}")
@@ -551,15 +595,10 @@ fn cosine(x: f64) -> String {
 /// A percentage as the chapter's target block prints it: three significant
 /// digits with trailing zeros dropped (`100`, `33.3`, `46.7`).
 fn percent(x: f64) -> String {
-    let a = x.abs();
-    if a >= 99.95 {
-        format!("{x:.0}")
-    } else if a >= 9.95 {
-        format!("{x:.1}")
-    } else {
-        let s = format!("{x:.2}");
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
+    // Round once at three significant digits, then use the shortest decimal
+    // spelling of that value to drop trailing zeros.
+    let rounded: f64 = format!("{x:.2e}").parse().expect("formatted percentage");
+    rounded.to_string()
 }
 
 /// The beam energy in keV, or `spectrum` for a beam without a single energy.
@@ -595,7 +634,7 @@ fn pad_to(line: &mut String, column: usize) {
 /// Appends `word` centred in the column of `width` characters that starts at
 /// `start`, as the chapter centres its column titles.
 fn centred(line: &mut String, word: &str, start: usize, width: usize) {
-    pad_to(line, start + (width - word.len()).div_ceil(2));
+    pad_to(line, start + width.saturating_sub(word.len()).div_ceil(2));
     line.push_str(word);
 }
 
@@ -709,25 +748,144 @@ fn target_material(out: &mut String, n: usize, layer: &SummaryLayer) -> Result<(
     Ok(())
 }
 
+/// Equations 9-1 to 9-3 and the radial population variance (p. 8-25).
+#[derive(Clone, Default)]
+struct Spread {
+    count: usize,
+    abs_y_sum: f64,
+    projected_square_sum: f64,
+    radial_mean: f64,
+    radial_m2: f64,
+}
+
+impl Spread {
+    fn add(&mut self, y: f64, z: f64) {
+        self.count += 1;
+        self.abs_y_sum += y.abs();
+        self.projected_square_sum += ((y.abs() + z.abs()) / 2.0).powi(2);
+        let radius = y.hypot(z);
+        let delta = radius - self.radial_mean;
+        self.radial_mean += delta / self.count as f64;
+        self.radial_m2 += delta * (radius - self.radial_mean);
+    }
+
+    /// Projected range, projected straggling, radial range and radial straggling in nm.
+    fn values(&self) -> Option<[f64; 4]> {
+        let n = self.count as f64;
+        (self.count > 0).then(|| {
+            [
+                self.abs_y_sum / n,
+                (self.projected_square_sum / n).sqrt(),
+                self.radial_mean,
+                (self.radial_m2 / n).sqrt(),
+            ]
+        })
+    }
+}
+
+struct LateralProfile {
+    all: Spread,
+    by_depth: Vec<Spread>,
+}
+
+impl LateralProfile {
+    fn from_ions(ions: &[Ion], depth: &[DepthBin]) -> Self {
+        let mut profile = Self {
+            all: Spread::default(),
+            by_depth: vec![Spread::default(); depth.len()],
+        };
+        for ion in ions.iter().filter(|ion| ion.fate == Fate::Stopped) {
+            let [x, y, z] = ion.pos_nm;
+            // The tally includes negative depths in the first bin and the
+            // upper tail in the last. An ion on a lower edge belongs to that bin.
+            let index = depth
+                .partition_point(|bin| bin.lo_nm <= x)
+                .saturating_sub(1);
+            profile.by_depth[index].add(y, z);
+            profile.all.add(y, z);
+        }
+        profile
+    }
+}
+
+/// The same three overall range lines appear in Tables 9-3 and 9-7.
+fn range_moments(summary: &Summary, spread: Option<&Spread>) -> String {
+    let d = summary.results.range.depth.as_ref();
+    let r = summary.results.range.radial.as_ref();
+    let [lateral, lateral_sd, radial, radial_sd] = spread
+        .and_then(Spread::values)
+        .map_or([None; 4], |values| values.map(Some));
+    let mut out = String::new();
+    for line in [
+        moment_line(
+            "Ion Average Range",
+            d.map(|m| m.mean_nm),
+            d.map(|m| m.std_dev_nm),
+        ),
+        moment_line("Ion Lateral Range", lateral, lateral_sd),
+        moment_line(
+            "Ion Radial  Range",
+            r.map(|m| m.mean_nm).or(radial),
+            r.map(|m| m.std_dev_nm).or(radial_sd),
+        ),
+    ] {
+        writeln!(out, "{line}").unwrap();
+    }
+    out
+}
+
+/// Run identification shared by the range and lateral tables.
+fn distribution_title(summary: &Summary) -> String {
+    let target = if summary.input.target.solids.is_empty() {
+        layer_names(&summary.physics.target, "/")
+    } else {
+        "solid target".to_string()
+    };
+    let sw = &summary.software;
+    format!(
+        "====== {} into {target} =======\n{} {} ({})\n",
+        summary.input.beam.ion, sw.name, sw.version, sw.git_describe
+    )
+}
+
+/// Table 9-7 (p. 9-17), restricted to finite bins with stopped ions.
+fn lateral_txt(
+    summary: &Summary,
+    depth: &[DepthBin],
+    profile: &LateralProfile,
+    moments: &str,
+) -> String {
+    let mut out = distribution_title(summary);
+    out.push_str("=====================================\n       LATERAL SPREAD OF IONS\n");
+    out.push_str("====================================================================\n");
+    out.push_str(moments);
+    out.push_str("====================================================================\n");
+    out.push_str("                LATERAL     Projected      LATERAL        Radial\n");
+    out.push_str("  TARGET       PROJ.RANGE   Straggling      RADIAL      Straggling\n");
+    out.push_str("  DEPTH (A)   (Angstroms)   (Angstroms)   (Angstroms)   (Angstroms)\n");
+    out.push_str("------------ ------------- ------------- ------------- -------------\n");
+    for (bin, spread) in depth
+        .iter()
+        .zip(&profile.by_depth)
+        .take_while(|(bin, _)| bin.per_nm.is_some())
+    {
+        if let Some(values) = spread.values() {
+            write!(out, "{:>12}", e_format(bin.lo_nm * ANGSTROM_PER_NM)).unwrap();
+            for value in values {
+                write!(out, " {:>13}", e_format(value * ANGSTROM_PER_NM)).unwrap();
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// `RANGE.TXT`: the header of Table 9-3 and the table of Table 9-4 with the
 /// ion column only (pp. 9-11 and 9-12).
-fn range_txt(summary: &Summary, depth: &[DepthBin]) -> Result<String> {
+fn range_txt(summary: &Summary, depth: &[DepthBin], moments: &str) -> Result<String> {
     let beam = &summary.input.beam;
     let r = &summary.results;
-    let mut out = String::new();
-    writeln!(
-        out,
-        "====== {} into {} =======",
-        beam.ion,
-        layer_names(&summary.physics.target, "/")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "{} {} ({})",
-        summary.software.name, summary.software.version, summary.software.git_describe
-    )
-    .unwrap();
+    let mut out = distribution_title(summary);
     out.push_str("==================================================\n");
     out.push_str("      ION Distributions\n");
     writeln!(
@@ -744,33 +902,17 @@ fn range_txt(summary: &Summary, depth: &[DepthBin]) -> Result<String> {
     )
     .unwrap();
     out.push_str("============= TARGET MATERIAL ======================================\n");
-    for (i, layer) in summary.physics.target.iter().enumerate() {
-        target_material(&mut out, i + 1, layer)?;
+    if summary.input.target.solids.is_empty() {
+        for (i, layer) in summary.physics.target.iter().enumerate() {
+            target_material(&mut out, i + 1, layer)?;
+        }
+    } else {
+        out.push_str("Solid regions: see input.target.solids in summary.json\n");
     }
     out.push_str("====================================================================\n");
     writeln!(out, " Total Ions calculated = {}", r.histories).unwrap();
     let d = r.range.depth.as_ref();
-    writeln!(
-        out,
-        "{}",
-        moment_line(
-            "Ion Average Range",
-            d.map(|m| m.mean_nm),
-            d.map(|m| m.std_dev_nm)
-        )
-    )
-    .unwrap();
-    writeln!(out, "{}", moment_line("Ion Lateral Range", None, None)).unwrap();
-    writeln!(
-        out,
-        "{}",
-        moment_line(
-            "Ion Radial  Range",
-            r.range.radial.as_ref().map(|m| m.mean_nm),
-            None
-        )
-    )
-    .unwrap();
+    out.push_str(moments);
     out.push_str("====================================================================\n");
     writeln!(
         out,
@@ -818,7 +960,22 @@ fn range_txt(summary: &Summary, depth: &[DepthBin]) -> Result<String> {
 /// The target of the chapter's calculation line (Table 9-9, p. 9-19): the
 /// layers joined by `+` and the total depth in Å, with `+ substrate` when the
 /// last layer is semi-infinite (the chapter's targets are always finite).
-fn calc_target(layers: &[SummaryLayer]) -> String {
+fn calc_target(summary: &Summary) -> String {
+    let layers = &summary.physics.target;
+    if !summary.input.target.solids.is_empty() {
+        let front = layers.iter().map(|layer| layer.front_nm).reduce(f64::min);
+        let back = layers
+            .iter()
+            .filter_map(|layer| layer.back_nm)
+            .reduce(f64::max);
+        return match (front, back) {
+            (Some(front), Some(back)) => format!(
+                "solid target( {} A )",
+                e_format((back - front) * ANGSTROM_PER_NM)
+            ),
+            _ => "solid target".to_string(),
+        };
+    }
     let finite_nm: f64 = layers
         .iter()
         .filter_map(|l| l.back_nm.map(|back| back - l.front_nm))
@@ -861,7 +1018,7 @@ fn kinetics_txt(
             "lindhard Calc.=  {}({} keV) ==> {}",
             beam.ion,
             kev(beam),
-            calc_target(&summary.physics.target)
+            calc_target(summary)
         )
     )
     .unwrap();
@@ -891,7 +1048,7 @@ fn kinetics_txt(
         let [cx, cy, cz] = ion.dir;
         writeln!(
             out,
-            "{letter}{:>6}{:>4}{:>12}{:>12}{:>13}{:>13}{:>8}{:>8}{:>8}",
+            "{letter} {:>5} {:>3} {:>11} {:>11} {:>12} {:>12} {:>7} {:>7} {:>7}",
             ion.index + 1,
             beam_z,
             e_format(ion.energy_ev),
@@ -911,10 +1068,6 @@ fn kinetics_txt(
 fn note(summary: &Summary, depth: &[DepthBin], ions: Option<&[Ion]>) -> Vec<String> {
     let r = &summary.results;
     let mut note = vec![
-        format!(
-            "{LATERAL_FILE}: not written; the run has no lateral range or straggling by depth, \
-             only overall histograms (`lateral_profile.csv`)"
-        ),
         format!(
             "{VACANCY_FILE}: not written; `damage_profile.csv` holds vacancies by depth summed \
              over the target elements, not one column per element, and primary knock-ons are \
@@ -936,16 +1089,28 @@ fn note(summary: &Summary, depth: &[DepthBin], ions: Option<&[Ion]>) -> Vec<Stri
             "{RANGE_FILE}: the recoil-atom columns are left out; the run has no depth profile \
              of target atoms at rest"
         ),
-        format!(
-            "{RANGE_FILE}: `Ion Lateral Range` and its `Straggling` are left blank; not tallied \
-             (`results.range.lateral_y` and `lateral_z` are moments of the signed coordinates, \
-             not the chapter's mean of |y| and its straggling)"
-        ),
-        format!(
-            "{RANGE_FILE}: the `Straggling` of `Ion Radial Range` is left blank; the chapter \
-             prints it but defines it only in its chapter 8, which this export did not read"
-        ),
     ];
+    if !summary.input.target.solids.is_empty() {
+        note.push(format!("{RANGE_FILE}: layer stack details are omitted for a solid target; region bounds are in summary.json"));
+    }
+    if ions.is_none() {
+        if r.range.radial.is_none() {
+            note.push(format!("{RANGE_FILE}: radial range and straggling are blank because the run has neither radial moments nor per-ion coordinates"));
+        }
+        note.push(format!("{LATERAL_FILE}: not written; {RANGE_FILE}: `Ion Lateral Range` and its straggling are blank because the run has no per-ion coordinates"));
+    } else {
+        if depth
+            .iter()
+            .any(|bin| bin.per_nm.is_some() && bin.stopped == 0)
+        {
+            note.push(format!("{LATERAL_FILE}: finite bins without a stopped primary have no defined spread and are omitted"));
+        }
+        if r.range.stopped == 0 {
+            note.push(format!(
+                "{RANGE_FILE}, {LATERAL_FILE}: overall ranges are blank because no primary stopped"
+            ));
+        }
+    }
     let beyond: u64 = depth
         .iter()
         .filter(|b| b.per_nm.is_none())
@@ -953,8 +1118,13 @@ fn note(summary: &Summary, depth: &[DepthBin], ions: Option<&[Ion]>) -> Vec<Stri
         .sum();
     if beyond > 0 {
         note.push(format!(
-            "{RANGE_FILE}: {beyond} stopped primaries lie beyond the depth grid (the overflow \
-             row of `depth_profile.csv`) and are in no row"
+            "{}: {beyond} stopped primaries lie beyond the depth grid (the overflow \
+             row of `depth_profile.csv`) and are in no row",
+            if ions.is_some() {
+                "RANGE.TXT, LATERAL.txt"
+            } else {
+                RANGE_FILE
+            }
         ));
     }
     match ions {
@@ -993,7 +1163,8 @@ mod tests {
     const SUMMARY: &str = r#"{
   "format": {"name": "lindhard-summary", "version": 1},
   "software": {"name": "lindhard", "version": "0.0.1", "git_describe": "v0.0.1-134-g11fd0d45"},
-  "input": {"beam": {"ion": "B", "energy_ev": 5000.0, "tilt_deg": 7.0, "azimuth_deg": 0.0}},
+  "input": {"beam": {"ion": "B", "energy_ev": 5000.0, "tilt_deg": 7.0, "azimuth_deg": 0.0},
+            "target": {"layers": []}, "tally": {"depth_bin_nm": 10.0, "depth_bins": 3}},
   "physics": {"models": [], "target": [
     {"index": 0, "source": "SiO2", "front_nm": 0.0, "back_nm": 10.0,
      "atom_density_per_cm3": 6.615203804071035e22,
@@ -1033,7 +1204,7 @@ mod tests {
         "2,transmitted,10.0,-0.15807329254629848,-2.01664375823409,2836.08559302985,0.8556849661808028,0.49036987912545116,-0.16534999334335865,0\n",
         "3,backscattered,-1.0e-7,0.25,0.0,1562.5,0.0,-1.0,0.0,0\n",
         "4,lateral,1.0,2.0,3.0,10.0,0.0,1.0,0.0,0\n",
-        "5,stopped,1.0,-2.0,0.5,4.0,0.0,0.0,1.0,1\n",
+        "5,stopped,15.0,-2.0,0.5,4.0,0.0,0.0,1.0,1\n",
     );
 
     /// `RANGE.TXT` of the fixture run: the header of Table 9-3 and the table
@@ -1056,8 +1227,8 @@ mod tests {
         "====================================================================\n",
         " Total Ions calculated = 6\n",
         " Ion Average Range =    382.73 A   Straggling =    132.34 A\n",
-        " Ion Lateral Range =           A   Straggling =           A\n",
-        " Ion Radial  Range =    130.13 A   Straggling =           A\n",
+        " Ion Lateral Range =     15.00 A   Straggling =     13.81 A\n",
+        " Ion Radial  Range =    130.13 A   Straggling =     75.05 A\n",
         "====================================================================\n",
         " Transmitted Ions = 1;  Backscattered Ions = 2\n",
         " (These are not included in Skewness and Kurtosis below.)\n",
@@ -1103,7 +1274,7 @@ mod tests {
     }
 
     fn depth() -> Vec<DepthBin> {
-        parse_depth(DEPTH, "depth_profile.csv").expect("the fixture parses")
+        parse_depth(DEPTH, "depth_profile.csv", &summary().input.tally).expect("the fixture parses")
     }
 
     fn ions() -> Vec<Ion> {
@@ -1116,7 +1287,60 @@ mod tests {
 
     #[test]
     fn range_txt_matches_the_hand_written_fixture() {
-        assert_eq!(range_txt(&summary(), &depth()).unwrap(), RANGE);
+        assert_eq!(
+            range_txt(
+                &summary(),
+                &depth(),
+                &range_moments(
+                    &summary(),
+                    Some(&LateralProfile::from_ions(&ions(), &depth()).all)
+                )
+            )
+            .unwrap(),
+            RANGE
+        );
+    }
+
+    #[test]
+    fn lateral_txt_matches_the_hand_written_fixture() {
+        // Two stops in the first bin, one on a lower edge, an empty bin
+        // and an overflow stop. Escaping ions contribute to neither mean.
+        let csv = concat!(
+            "index,fate,x_nm,y_nm,z_nm,energy_ev,dir_x,dir_y,dir_z,layer\n",
+            "0,stopped,1,-3,4,0,0,0,1,0\n",
+            "1,stopped,2,0,0,0,0,0,1,0\n",
+            "2,stopped,10,0,-2,0,0,0,1,0\n",
+            "3,stopped,35,5,0,0,0,0,1,0\n",
+            "4,backscattered,0,100,100,1,-1,0,0,0\n",
+        );
+        let d = parse_depth(
+            "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm\n0,10,2,0.04\n10,20,1,0.02\n20,30,0,0\n30,inf,1,\n",
+            "depth", &DepthGrid { depth_bins: 4, depth_bin_nm: 10.0 },
+        ).unwrap();
+        let profile = LateralProfile::from_ions(&parse_ions(csv, "ions").unwrap(), &d);
+        let mut s = summary();
+        s.results.range.radial = None; // recover the radial moments from the coordinates
+        let moments = range_moments(&s, Some(&profile.all));
+        assert_eq!(
+            lateral_txt(&s, &d, &profile, &moments),
+            concat!(
+                "====== B into SiO2/Si =======\n",
+                "lindhard 0.0.1 (v0.0.1-134-g11fd0d45)\n",
+                "=====================================\n",
+                "       LATERAL SPREAD OF IONS\n",
+                "====================================================================\n",
+                " Ion Average Range =    382.73 A   Straggling =    132.34 A\n",
+                " Ion Lateral Range =     20.00 A   Straggling =     22.08 A\n",
+                " Ion Radial  Range =     30.00 A   Straggling =     21.21 A\n",
+                "====================================================================\n",
+                "                LATERAL     Projected      LATERAL        Radial\n",
+                "  TARGET       PROJ.RANGE   Straggling      RADIAL      Straggling\n",
+                "  DEPTH (A)   (Angstroms)   (Angstroms)   (Angstroms)   (Angstroms)\n",
+                "------------ ------------- ------------- ------------- -------------\n",
+                "  .00000E+00    .15000E+02    .24749E+02    .25000E+02    .25000E+02\n",
+                "  .10000E+03    .00000E+00    .10000E+02    .20000E+02    .00000E+00\n",
+            )
+        );
     }
 
     #[test]
@@ -1171,13 +1395,28 @@ mod tests {
     }
 
     #[test]
+    fn kinetics_rows_keep_the_ion_number_separate_at_six_digits() {
+        let mut ions = ions();
+        for (letter, fate) in [('B', Fate::Backscattered), ('T', Fate::Transmitted)] {
+            for number in [99_999, 100_000] {
+                ions[0].index = number - 1;
+                ions[0].fate = fate;
+                let text = kinetics_txt(&summary(), 5, letter, "test", "ions", &[&ions[0]]);
+                let fields: Vec<_> = text.lines().last().unwrap().split_whitespace().collect();
+                assert_eq!(fields.len(), 10);
+                assert_eq!(fields[0], letter.to_string());
+                assert_eq!(fields[1], number.to_string());
+            }
+        }
+    }
+
+    #[test]
     fn note_names_every_file_and_value_left_out() {
         let s = summary();
         let d = depth();
         let with = note(&s, &d, Some(&ions()));
         let named = |file: &str| with.iter().any(|item| item.contains(file));
         for file in [
-            LATERAL_FILE,
             VACANCY_FILE,
             IONIZ_FILE,
             PHONON_FILE,
@@ -1191,7 +1430,7 @@ mod tests {
             with.iter()
                 .any(|item| item.contains(file) && item.contains("not written"))
         };
-        assert!(omitted(LATERAL_FILE) && omitted(VACANCY_FILE) && omitted(IONIZ_FILE));
+        assert!(!omitted(LATERAL_FILE) && omitted(VACANCY_FILE) && omitted(IONIZ_FILE));
         assert!(omitted(PHONON_FILE) && omitted(SPUTTER_FILE));
         assert!(
             !omitted(BACKSCAT_FILE),
@@ -1208,7 +1447,9 @@ mod tests {
         assert!(without
             .iter()
             .any(|item| item.contains(BACKSCAT_FILE) && item.contains(TRANSMIT_FILE)));
-        assert_eq!(without.len(), with.len() - 1);
+        assert!(without
+            .iter()
+            .any(|item| item.contains("LATERAL.txt: not written")));
     }
 
     #[test]
@@ -1228,7 +1469,7 @@ mod tests {
         json["results"]["range"]["radial"] = serde_json::Value::Null;
         let without: Summary = serde_json::from_value(json).unwrap();
         assert!(without.results.range.depth.is_none());
-        let text = range_txt(&without, &depth()).unwrap();
+        let text = range_txt(&without, &depth(), &range_moments(&without, None)).unwrap();
         assert!(text.contains(" Ion Average Range =           A   Straggling =           A\n"));
         assert!(text.contains(" Ion Radial  Range =           A   Straggling =           A\n"));
         assert!(text.contains(" Range Skewness =           = ["));
@@ -1256,6 +1497,7 @@ mod tests {
             (0.35489422902950557, ".3549"),
             (0.0, ".0000"),
             (-0.0, ".0000"),
+            (-1.0e-6, ".0000"),
             (-1.0, "-1.0000"),
         ] {
             assert_eq!(cosine(x), text, "{x}");
@@ -1266,10 +1508,20 @@ mod tests {
             (46.743671254764244, "46.7"),
             (1.25, "1.25"),
             (2.0, "2"),
+            (9.96, "9.96"),
+            (0.01234, "0.0123"),
+            (9.999, "10"),
             (0.5, "0.5"),
         ] {
             assert_eq!(percent(x), text, "{x}");
         }
+    }
+
+    #[test]
+    fn long_column_title_starts_at_the_column_margin() {
+        let mut title = String::new();
+        centred(&mut title, "overlong", 2, 3);
+        assert_eq!(title, "  overlong");
     }
 
     #[test]
@@ -1305,9 +1557,29 @@ mod tests {
     }
 
     #[test]
+    fn depth_grid_requires_the_configured_bins_and_the_overflow() {
+        let grid = summary().input.tally;
+        for (bad, complaint) in [
+            (
+                DEPTH.replace("20.0,inf,0,\n", ""),
+                "missing terminal overflow",
+            ),
+            (
+                DEPTH.replace("10.0,20.0,1,0.00125\n20.0,inf", "10.0,inf"),
+                "expected 3",
+            ),
+            (DEPTH.replace("10.0,20.0", "11.0,20.0"), "depth edges"),
+            (DEPTH.replace("0.0,10.0", "0.0,11.0"), "depth edges"),
+        ] {
+            let e = parse_depth(&bad, "depth", &grid).unwrap_err().to_string();
+            assert!(e.contains(complaint), "{e}");
+        }
+    }
+
+    #[test]
     fn parsers_name_the_row_they_refuse() {
         let bad = "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm\n0.0,1.0,x,0.5\n";
-        let e = parse_depth(bad, "d/depth_profile.csv")
+        let e = parse_depth(bad, "d/depth_profile.csv", &summary().input.tally)
             .unwrap_err()
             .to_string();
         assert!(e.contains("d/depth_profile.csv: line 2"), "{e}");
@@ -1321,8 +1593,8 @@ mod tests {
         .to_string();
         assert!(e.contains("unknown fate `lost`"), "{e}");
         let e = parse_depth(
-            "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm\n0.0,1.0,0,0.5\n2.0,inf,1,\n3.0,4.0,0,0.5\n",
-            "d",
+            "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm\n0.0,10.0,0,0.5\n10.0,inf,1,\n20.0,30.0,0,0.5\n",
+            "d", &summary().input.tally,
         )
         .unwrap_err()
         .to_string();

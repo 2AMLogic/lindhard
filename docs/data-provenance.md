@@ -645,12 +645,16 @@ Tables 9-1 to 9-17) are that chapter's own; the pagination of the 2015
 printing, which this file cites elsewhere, was not checked.
 
 The chapter supplies the file names, column titles, units and definitions
-(equations 9-1 to 9-3). The format guide quotes illustrative lines from
+(equations 9-1 to 9-3), including the column layout of Table 9-7
+(p. 9-17). The population standard deviation of radial distance is defined in
+[chapter 8, “TRIM – Setup and Input”, p. 8-25](https://srim.org/SRIM/SRIM%2008.pdf#page=25).
+
+The format guide quotes illustrative lines from
 Tables 9-3 and 9-4 (pp. 9-11 and 9-12) and Table 9-9 (p. 9-19). These
 are published table data (origin 5, #629). Two formatting tests in
 `lindhard-cli/src/export_srim.rs` use Table 9-9's energy field
-(`.15625E+05`) and version banner (`SRIM-2006.02`). The run fixtures
-(`SUMMARY`, `DEPTH`, `IONS`) are synthetic. The export reads its results
+(`.15625E+05`) and version banner (`SRIM-2006.02`). The hand-written run fixtures and expected lateral
+table are synthetic. The export reads its results
 from the completed lindhard run. No SRIM program was run or read.
 
 ## Tuning factor sets (opt-in, #80)
