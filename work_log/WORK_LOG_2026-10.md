@@ -2,6 +2,22 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-06
+
+- **PR #77**: feat: measured Ar -> Si, Ag, Au sputter yields with per-target comparison and generated interpretation
+- **PR #75**: feat(electron): validated electron::data types for ELF, subshell binding energies and cross-section caches
+- **PR #73**: docs: oracle ions/s comparison and profile (#9)
+- **PR #72**: data: verify constants and atomic weights against CODATA 2022 and CIAAW; record E_s, density, E_d gaps
+- **PR #71**: Level 3: measured Ar -> Cu sputter yields with independent double-check (#69)
+- **PR #68**: docs: reflect #64 (opt-in weak collisions) in README and WORK_PLAN
+- **PR #67**: bca: optional TRIDYN weak collisions beyond p_max, with an LNST partition check (#64)
+- **PR #66**: docs: refresh README status and WORK_PLAN (post #62, #61)
+- **Issue #70** (closed): Validation level 3: measured Ar sputtering yields for Si, Ag and Au (follow-up to #69)
+- **Issue #69** (closed): Validation level 3: measured Ar sputtering yields (Cu, Si, Ag, Au) from open compilations
+- **Issue #64** (closed): BCA: nuclear loss truncated at p_max while electronic loss is not, which over-damps low-energy recoils
+- **Issue #16** (closed): [Epic #11] Electron interaction data model + optical ELF provenance
+- **Issue #9** (closed): Benchmarks: hot-path criterion benches + ions/s vs oracles
+
 ### 2026-10-05
 
 - **PR #63**: docs: repo hygiene pass (README status, stale refs, WORK_PLAN, directory READMEs)
