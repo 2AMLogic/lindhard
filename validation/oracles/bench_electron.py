@@ -205,6 +205,23 @@ def run_scaling(binary: Path, inp: Path, histories: int, threads: list[int], rep
 # ---------------------------------------------------------------------------
 # Nebula side (timing only; the physics comparison is run_electron.py's)
 
+TIMING_LINE = re.compile(r"\s*([A-Za-z ]+):\s*(\d+(?:\.\d*)?|\.\d+)\s*")
+
+
+def nebula_timings(text: str) -> dict[str, float]:
+    """The `label: seconds` lines of Nebula's "Timing (seconds):" block, by
+    label. With that block only it is read, since the rest of the log has
+    `label: value` lines that are not timings (the material file's
+    `cstool version: 1.0.7`). Without it, every line of that shape with one
+    decimal number in it is taken."""
+    _, found, block = text.rpartition("Timing (seconds):")
+    timings = {}
+    for line in (block if found else text).splitlines():
+        m = TIMING_LINE.fullmatch(line)
+        if m:
+            timings[m.group(1).strip()] = float(m.group(2))
+    return timings
+
 
 def run_nebula(problem: dict, spec: dict, binary: Path, histories: int) -> dict:
     """Nebula's CPU build on the primaries and geometry of run_electron.py,
@@ -234,8 +251,7 @@ def run_nebula(problem: dict, spec: dict, binary: Path, histories: int) -> dict:
     if proc.returncode != 0:
         lindhard_cli.die(f"Nebula failed on {problem['id']} (exit {proc.returncode}); see {log}")
     text = log.read_text()
-    timings = {m.group(1).strip(): float(m.group(2))
-               for m in re.finditer(r"^\s*([A-Za-z ]+):\s*([0-9.]+)\s*$", text, re.M)}
+    timings = nebula_timings(text)
     threads = re.search(r"Creating (\d+) CPU drivers", text)
     version = next((ln for ln in text.splitlines() if ln.startswith("This is Nebula version")), "")
     sim = timings.get("Simulation")
