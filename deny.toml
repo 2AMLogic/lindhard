@@ -25,10 +25,11 @@
 #
 #     cargo deny check licenses sources
 #
-# The PR job runs only `licenses sources`. Advisories are checked by the weekly
-# `advisories` workflow (.github/workflows/advisories.yml), never on a PR: the
-# RustSec database changes without any commit here, so a PR-time check would
-# fail unrelated PRs on a newly published advisory. To run that check locally:
+# The PR job runs only `licenses sources`. The advisory check is not run on a
+# PR: the RustSec database changes without any commit here, so a PR-time check
+# would fail unrelated PRs on a newly published advisory. No workflow in this
+# repository runs it either; fleet-wide scanning is tracked in
+# 2AMLogic/2am#9189. To run it by hand:
 #
 #     cargo deny check advisories
 #
@@ -39,12 +40,13 @@
 # and in CI, which is reason enough to know where it came from.
 
 [advisories]
-# Known vulnerabilities, yanked crates and unmaintained crates in the graph. The
-# weekly advisories workflow runs `cargo deny check advisories` and reports a
-# failure through one marker-identified tracking issue; see CONTRIBUTING.md,
-# "Dependency advisories". Every key below parses under both cargo-deny 0.18.2
-# (the PR job's pin) and 0.20.2 (the weekly workflow's pin; see advisories.yml
-# for why they differ).
+# Known vulnerabilities, yanked crates and unmaintained crates in the graph.
+# No workflow in this repository runs the advisory check this table
+# configures: the weekly advisories workflow was removed on the operator's
+# ruling of 2026-12-03 (#965) in favour of fleet-wide scanning
+# (2AMLogic/2am#9189). The table stays as the statement of policy for that
+# check; see CONTRIBUTING.md, "Dependency advisories". Every key below parses
+# under both cargo-deny 0.18.2 (the PR job's pin) and 0.20.2.
 
 # The RustSec advisory database, written out rather than inherited. This is
 # cargo-deny's default value.

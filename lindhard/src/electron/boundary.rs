@@ -401,13 +401,15 @@ pub struct BandFill {
     pub affinity_ev: Option<f64>,
 }
 
-/// J. Robertson and R. M. Wallace, read in the authors' manuscript.
+/// J. Robertson and R. M. Wallace, read in the authors' manuscript (2026-10-08)
+/// and verified against the published journal PDF (2026-12-03, #975).
 macro_rules! robertson_wallace {
     () => {
         "J. Robertson and R. M. Wallace, \"High-K materials and metal gates for CMOS \
          applications\", Mater. Sci. Eng. R 88, 1-41 (2015), doi:10.1016/j.mser.2014.11.001, \
          read in the authors' manuscript in the University of Cambridge repository \
-         (hdl:1810/246441; page numbers are the manuscript's), opened 2026-10-08"
+         (hdl:1810/246441; manuscript page numbers first, published journal pages in \
+         brackets, verified 2026-12-03), opened 2026-10-08"
     };
 }
 
@@ -450,29 +452,32 @@ pub const BAND_DEFAULTS: &[BandDefaults] = &[
         fermi_ev: None,
         work_function_ev: None,
         valence_band_width_ev: None,
-        // Robertson and Wallace, Table 1, manuscript p. 43: "experimental
-        // band gap", Si 1.1 eV.
+        // Robertson and Wallace, Table 1, manuscript p. 43 [published p. 5]:
+        // "experimental band gap", Si 1.1 eV.
         band_gap_ev: Some(CitedValue {
             value_ev: 1.1,
             source: concat!(
                 robertson_wallace!(),
-                ", Table 1, p. 43 (experimental band gap of Si, 1.1 eV; Table 3, p. 45, also \
-                 prints 1.1 eV); cross-check: S. Tanuma, C. J. Powell and D. R. Penn, Surf. \
-                 Interface Anal. 43, 689 (2011), doi:10.1002/sia.3522, Table 1 (authors' \
-                 manuscript at NIMS MDR, p. 32), Eg = 1.1 eV, opened 2026-10-08"
+                ", Table 1, p. 43 [published p. 5] (experimental band gap of Si, 1.1 eV; Table 3, \
+                 p. 45 [published Table 3(b), p. 16], also prints 1.1 eV); cross-check: S. \
+                 Tanuma, C. J. Powell and D. R. Penn, Surf. Interface Anal. 43, 689 (2011), \
+                 doi:10.1002/sia.3522, Table 1 (authors' manuscript at NIMS MDR, p. 32), Eg = \
+                 1.1 eV, opened 2026-10-08"
             ),
         }),
-        // Robertson and Wallace, Fig. 42, manuscript p. 63: chi = 4.05 eV
-        // drawn from the vacuum level to the Si conduction band; Section 6.1,
-        // p. 20: n+ and p+ poly-Si gates have work functions of 4.05 and
-        // 5.15 eV (the two band edges), a difference of the 1.1 eV gap.
+        // Robertson and Wallace, Fig. 42, manuscript p. 63 [published p. 22]:
+        // chi = 4.05 eV drawn from the vacuum level to the Si conduction band;
+        // Section 6.1, p. 20 [published p. 22]: n+ and p+ poly-Si gates have
+        // work functions of 4.05 and 5.15 eV (the two band edges), a
+        // difference of the 1.1 eV gap.
         affinity_ev: Some(CitedValue {
             value_ev: 4.05,
             source: concat!(
                 robertson_wallace!(),
-                ", Fig. 42, p. 63 (electron affinity of Si, chi = 4.05 eV, vacuum level to \
-                 conduction band edge; the valence band edge is at 5.15 eV), and Section 6.1, \
-                 p. 20 (n+ and p+ poly-Si gate work functions 4.05 and 5.15 eV)"
+                ", Fig. 42, p. 63 [published p. 22] (electron affinity of Si, chi = 4.05 eV, \
+                 vacuum level to conduction band edge; the valence band edge is at 5.15 eV), and \
+                 Section 6.1, p. 20 [published p. 22] (n+ and p+ poly-Si gate work functions \
+                 4.05 and 5.15 eV)"
             ),
         }),
         gap: "valence band width: no source that was opened gives the bottom of the Si valence \
@@ -486,22 +491,25 @@ pub const BAND_DEFAULTS: &[BandDefaults] = &[
         fermi_ev: None,
         work_function_ev: None,
         valence_band_width_ev: None,
-        // Robertson and Wallace, Table 1, manuscript p. 43: SiO2 gap 9 eV.
+        // Robertson and Wallace, Table 1, manuscript p. 43 [published p. 5]:
+        // SiO2 gap 9 eV.
         band_gap_ev: Some(CitedValue {
             value_ev: 9.0,
             source: concat!(
                 robertson_wallace!(),
-                ", Table 1, p. 43 (experimental band gap of SiO2, 9 eV; Table 4, p. 45, prints \
-                 9.0 eV); cross-check: S. Tanuma, C. J. Powell and D. R. Penn, Surf. Interface \
-                 Anal. 17, 927 (1991), doi:10.1002/sia.740171305, Table 5 (authors' manuscript \
-                 at NIMS MDR, p. 21), Eg = 9.1 eV, opened 2026-10-08"
+                ", Table 1, p. 43 [published p. 5] (experimental band gap of SiO2, 9 eV; Table \
+                 4, p. 45 [published p. 33], prints 9.0 eV); cross-check: S. Tanuma, C. J. \
+                 Powell and D. R. Penn, Surf. Interface Anal. 17, 927 (1991), \
+                 doi:10.1002/sia.740171305, Table 5 (authors' manuscript at NIMS MDR, p. 21), \
+                 Eg = 9.1 eV, opened 2026-10-08"
             ),
         }),
         affinity_ev: None,
         gap: "electron affinity and valence band width: no source that was opened states them. \
-              Robertson and Wallace (2015), Table 1, give only the Si/SiO2 conduction band offset \
-              (3.2 eV), which equals the affinity difference only without an interface dipole \
-              (their Section 4.4), so no affinity is derived from it; see docs/data-provenance.md",
+              Robertson and Wallace (2015), Table 1 [published p. 5], give only the Si/SiO2 \
+              conduction band offset (3.2 eV), which equals the affinity difference only without \
+              an interface dipole (their Section 4.4 [published pp. 14-15]), so no affinity is \
+              derived from it; see docs/data-provenance.md",
     },
 ];
 
@@ -672,6 +680,20 @@ pub fn free_electron_density_per_m3(fermi_ev: f64) -> f64 {
         * (ELECTRON_MASS * e / (HBAR * HBAR)).powf(1.5)
 }
 
+/// The step factor `s = sqrt(1 + ΔU / E_n)` and the transmission probability
+/// `T` computed from it, for a normal energy that can clear the step
+/// (`normal_energy_ev > 0`, `normal_energy_ev + delta_u_ev > 0`; Verduin
+/// Eq. 3.145, p. 102). This helper is the one place the formula is computed:
+/// [`step_transmission`] (whose doc comment states it in full) and
+/// [`cross_step`] both take it from here, so the two cannot drift apart.
+/// [`cross_step`] needs `s` itself for the Eq. 3.139 refraction, and sharing
+/// it saves a second `sqrt` per crossing.
+fn step_factor_and_transmission(normal_energy_ev: f64, delta_u_ev: f64) -> (f64, f64) {
+    let s = (1.0 + delta_u_ev / normal_energy_ev).sqrt();
+    let t = 4.0 * s / ((1.0 + s) * (1.0 + s));
+    (s, t)
+}
+
 /// Transmission probability through a potential step `delta_u_ev` for an
 /// electron of normal energy `normal_energy_ev = E cos²θ` (Verduin Eq. 3.145,
 /// p. 102): zero when `E_n + ΔU <= 0` (the electron cannot get over), else
@@ -682,8 +704,7 @@ pub fn step_transmission(normal_energy_ev: f64, delta_u_ev: f64) -> f64 {
     {
         return 0.0;
     }
-    let s = (1.0 + delta_u_ev / normal_energy_ev).sqrt();
-    4.0 * s / ((1.0 + s) * (1.0 + s))
+    step_factor_and_transmission(normal_energy_ev, delta_u_ev).1
 }
 
 /// The outcome of [`cross_step`].
@@ -725,12 +746,8 @@ pub fn cross_step(
     let mu = dir[0];
     let normal = energy_ev * mu * mu;
     if normal + delta_u_ev > 0.0 {
-        let s = (1.0 + delta_u_ev / normal).sqrt();
-        let t = if quantum_transmission {
-            4.0 * s / ((1.0 + s) * (1.0 + s))
-        } else {
-            1.0
-        };
+        let (s, quantum_t) = step_factor_and_transmission(normal, delta_u_ev);
+        let t = if quantum_transmission { quantum_t } else { 1.0 };
         if u < t {
             // Verduin Eq. 3.139 in Nebula's vector form: the normal component
             // is scaled by `s`, the parallel ones are kept.
@@ -765,6 +782,67 @@ mod tests {
             let up = step_transmission(en, du);
             let down = step_transmission(en + du, -du);
             assert!((up - down).abs() < 1e-14, "{up} vs {down}");
+            // The same up/down pair through the transport path: a mid draw
+            // must give the same verdict on both legs, since `cross_step`
+            // consults the probability `step_transmission` states (asserted
+            // pointwise in
+            // `cross_step_transmits_exactly_when_u_is_below_step_transmission`).
+            let d = [1.0, 0.0, 0.0];
+            let up_got = matches!(
+                cross_step(d, en, du, true, true, 0.5),
+                StepOutcome::Transmitted { .. }
+            );
+            let down_got = matches!(
+                cross_step(d, en + du, -du, true, true, 0.5),
+                StepOutcome::Transmitted { .. }
+            );
+            assert_eq!(up_got, down_got, "{en}, {du}: {up_got} vs {down_got}");
+        }
+    }
+
+    #[test]
+    fn cross_step_transmits_exactly_when_u_is_below_step_transmission() {
+        // The transport path must consult exactly the probability
+        // `step_transmission` states for the same normal energy and step:
+        // transmitted iff `u < T`, pointwise in the draw. This pins the
+        // inputs where only `step_transmission` carries the NaN and
+        // non-positive normal-energy guards, too — there the outcomes must
+        // still coincide: a NaN normal energy fails `cross_step`'s
+        // `normal + ΔU > 0` gate, and a non-positive normal energy with a
+        // positive step makes `s` infinite or NaN, so `t` is NaN and no draw
+        // is ever below it — the same outcome `T = 0` gives.
+        let dirs = [[0.6, 0.8, 0.0], [-1.0, 0.0, 0.0], [-0.5, 0.0, -0.866_025_4]];
+        // Over and under the barrier, no step, a step down, and the
+        // degenerate energies exercising the guard asymmetry.
+        let cases = [
+            (10.0, 4.0),
+            (10.0, -4.0),
+            (3.0, 0.0),
+            (2.0, 5.0),
+            (5.0, -3.0),
+            (f64::NAN, 4.0),
+            (0.0, 4.0),
+            (-10.0, 15.0),
+        ];
+        for dir in dirs {
+            for (e, du) in cases {
+                let normal = e * dir[0] * dir[0];
+                let t = step_transmission(normal, du);
+                // Draws probing both sides of the exact decision boundary,
+                // plus `u = t` itself (the comparison is strict).
+                let draws = [0.0, 0.5, t * 0.5, t, t + (1.0 - t) * 0.5, 1.0 - 1e-9];
+                for u in draws {
+                    let got = matches!(
+                        cross_step(dir, e, du, true, true, u),
+                        StepOutcome::Transmitted { .. }
+                    );
+                    assert_eq!(
+                        got,
+                        u < t,
+                        "dir {dir:?} e {e} du {du} u {u}: got {got}, T {t}"
+                    );
+                }
+            }
         }
     }
 
@@ -874,14 +952,19 @@ mod tests {
         assert_eq!(gap.value_ev, 1.1);
         for s in [
             "Robertson and R. M. Wallace",
-            "Table 1, p. 43",
+            "Table 1, p. 43 [published p. 5]",
+            "published Table 3(b), p. 16",
             "2026-10-08",
         ] {
             assert!(gap.source.contains(s), "{s:?} missing from {}", gap.source);
         }
         let chi = si.affinity_ev.expect("Si electron affinity");
         assert_eq!(chi.value_ev, 4.05);
-        for s in ["Fig. 42, p. 63", "Section 6.1", "2026-10-08"] {
+        for s in [
+            "Fig. 42, p. 63 [published p. 22]",
+            "Section 6.1, p. 20 [published p. 22]",
+            "2026-10-08",
+        ] {
             assert!(chi.source.contains(s), "{s:?} missing from {}", chi.source);
         }
         assert!(si.valence_band_width_ev.is_none(), "no cited W_v");
@@ -894,7 +977,12 @@ mod tests {
         assert_eq!(d.kind, BandKind::Insulator);
         let gap = d.band_gap_ev.expect("SiO2 band gap");
         assert_eq!(gap.value_ev, 9.0);
-        for s in ["Table 1, p. 43", "Table 5", "2026-10-08"] {
+        for s in [
+            "Table 1, p. 43 [published p. 5]",
+            "published p. 33",
+            "Table 5",
+            "2026-10-08",
+        ] {
             assert!(gap.source.contains(s), "{s:?} missing from {}", gap.source);
         }
         assert!(d.affinity_ev.is_none() && d.valence_band_width_ev.is_none());

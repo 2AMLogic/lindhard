@@ -86,14 +86,17 @@
 //! [`VoxelReport::read_vtk`] reads back what `write_vtk` writes.
 
 use std::collections::BTreeMap;
-use std::io::{self, Write};
 
 use serde::{Deserialize, Serialize};
 
 use super::ion::ReplacementTracker;
-use crate::elements::{element, element_by_symbol};
-use crate::geometry::VoxelGrid;
+use crate::geometry::{Geometry, VoxelGrid};
 use crate::ion::bca::{BcaTally, ElectronicChannel, Face, LatticeDeposit, Particle};
+
+mod csv;
+mod vtk;
+
+pub use csv::{ExportProvenance, EXPORT_BANNER, EXPORT_FORMAT_VERSION, EXPORT_PRODUCER};
 
 /// Errors from building a [`VoxelTallyGrid`] or reading an exported file.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -128,6 +131,12 @@ pub enum VoxelTallyError {
         /// Requested dimensions.
         dims: [usize; 3],
     },
+    /// The target geometry cannot give the volume of each material in a box
+    /// (a mesh or CSG target), so no per-voxel mass is available.
+    #[error(
+        "per-voxel mass is not available for this geometry (mesh and CSG targets are unsupported)"
+    )]
+    MassUnsupported,
     /// An exported file could not be read. `line` is 1-based.
     #[error("voxel tally parse error (line {line}): {message}")]
     Parse {
@@ -138,7 +147,7 @@ pub enum VoxelTallyError {
     },
 }
 
-fn parse_err(line: usize, message: impl Into<String>) -> VoxelTallyError {
+pub(super) fn parse_err(line: usize, message: impl Into<String>) -> VoxelTallyError {
     VoxelTallyError::Parse {
         line,
         message: message.into(),
@@ -483,6 +492,7 @@ impl VoxelTally {
                 .map(|(&flat, &cell)| VoxelRecord {
                     index: self.grid.unflatten(flat),
                     cell,
+                    mass_kg: None,
                     defects: match self.defects.get(&flat) {
                         Some(acc) => report_defects(acc),
                         None => vec![SpeciesDefects::default(); n],
@@ -600,6 +610,12 @@ pub struct VoxelRecord {
     /// empty when the tally had no species).
     #[serde(default)]
     pub defects: Vec<SpeciesDefects>,
+    /// Target mass inside the voxel, kg, once set by
+    /// [`VoxelReport::attach_masses`]; `None` until then. Written to and read
+    /// from the damage-export file (`mass_kg` column, empty when `None`);
+    /// not part of the standalone CSV and VTK exports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_kg: Option<f64>,
 }
 
 /// A [`VoxelTally`] as plain data. Voxels are in increasing flat-index order
@@ -623,182 +639,49 @@ pub struct VoxelReport {
     pub outside_defects: Vec<SpeciesDefects>,
 }
 
-const CSV_COLUMNS: [&str; 12] = [
-    "i",
-    "j",
-    "k",
-    "x_m",
-    "y_m",
-    "z_m",
-    "implanted",
-    "displacements",
-    "electronic_ev",
-    "lattice_ev",
-    "rest_ev",
-    "deposited_ev",
-];
-
-const VTK_SCALARS: [(&str, &str); 6] = [
-    ("implanted", "unsigned_long"),
-    ("displacements", "unsigned_long"),
-    ("electronic_ev", "double"),
-    ("lattice_ev", "double"),
-    ("rest_ev", "double"),
-    ("deposited_ev", "double"),
-];
-
-/// Corner offsets of a `VTK_VOXEL` cell, in VTK point order (x fastest).
-const VOXEL_CORNERS: [[usize; 3]; 8] = [
-    [0, 0, 0],
-    [1, 0, 0],
-    [0, 1, 0],
-    [1, 1, 0],
-    [0, 0, 1],
-    [1, 0, 1],
-    [0, 1, 1],
-    [1, 1, 1],
-];
-
-const VTK_VOXEL: u8 = 11;
-
-fn join3(v: [f64; 3]) -> String {
-    format!("{:e},{:e},{:e}", v[0], v[1], v[2])
-}
-
-fn parse3<T: std::str::FromStr>(s: &str, line: usize) -> Result<[T; 3], VoxelTallyError> {
-    let v: Vec<T> = s
-        .split(',')
-        .map(|t| t.trim().parse::<T>())
-        .collect::<Result<_, _>>()
-        .map_err(|_| parse_err(line, format!("cannot parse the triple {s:?}")))?;
-    v.try_into()
-        .map_err(|_| parse_err(line, format!("expected three values in {s:?}")))
-}
-
-fn num<T: std::str::FromStr>(s: &str, line: usize) -> Result<T, VoxelTallyError> {
-    s.trim()
-        .parse::<T>()
-        .map_err(|_| parse_err(line, format!("cannot parse the number {s:?}")))
-}
-
-/// Whitespace-separated tokens of a VTK file with their 1-based lines.
-struct Tokens<'a> {
-    iter: Box<dyn Iterator<Item = (usize, &'a str)> + 'a>,
-    last_line: usize,
-}
-
-impl<'a> Tokens<'a> {
-    fn next(&mut self, what: &str) -> Result<(usize, &'a str), VoxelTallyError> {
-        self.iter
-            .next()
-            .ok_or_else(|| parse_err(self.last_line, format!("expected {what}")))
-    }
-
-    fn expect(&mut self, word: &str) -> Result<(), VoxelTallyError> {
-        let (n, t) = self.next(word)?;
-        if t == word {
-            Ok(())
-        } else {
-            Err(parse_err(n, format!("expected `{word}`, found `{t}`")))
-        }
-    }
-}
-
-fn symbol(z: u8) -> &'static str {
-    element(z).map_or("?", |e| e.symbol)
-}
-
-/// `0:Ar,1:Si`: the species of a v2 file, named by element symbol.
-fn species_list(species_z: &[u8]) -> String {
-    let v: Vec<String> = species_z
-        .iter()
-        .enumerate()
-        .map(|(i, &z)| format!("{i}:{}", symbol(z)))
-        .collect();
-    v.join(",")
-}
-
-fn parse_species(s: &str, line: usize) -> Result<Vec<u8>, VoxelTallyError> {
-    let mut out = Vec::new();
-    for (i, item) in s.split(',').enumerate() {
-        let item = item.trim();
-        let z = item
-            .split_once(':')
-            .filter(|(idx, _)| idx.parse::<usize>() == Ok(i))
-            .and_then(|(_, sym)| element_by_symbol(sym))
-            .ok_or_else(|| parse_err(line, format!("cannot parse the species {item:?}")))?
-            .z;
-        out.push(z);
-    }
-    Ok(out)
-}
-
-/// Names of the defect columns: per species `vacancies_<i>_<symbol>`,
-/// `interstitials_<i>_<symbol>`, `replacements_<i>_<symbol>`.
-fn defect_columns(species_z: &[u8]) -> Vec<String> {
-    let mut out = Vec::new();
-    for (i, &z) in species_z.iter().enumerate() {
-        for kind in ["vacancies", "interstitials", "replacements"] {
-            out.push(format!("{kind}_{i}_{}", symbol(z)));
-        }
-    }
-    out
-}
-
-fn defect_values(d: &[SpeciesDefects]) -> impl Iterator<Item = u64> + '_ {
-    d.iter()
-        .flat_map(|s| [s.vacancies, s.interstitials, s.replacements])
-}
-
-fn defects_from_values(v: &[u64]) -> Vec<SpeciesDefects> {
-    v.chunks(3)
-        .map(|c| SpeciesDefects {
-            vacancies: c[0],
-            interstitials: c[1],
-            replacements: c[2],
-        })
-        .collect()
-}
-
-/// The banner line of a damage-export file (see `docs/damage-export-format.md`).
-pub const EXPORT_BANNER: &str = "# lindhard damage export v1";
-
-/// Version of the damage-export format, the `format_version` header key.
-pub const EXPORT_FORMAT_VERSION: u32 = 1;
-
-/// Units statement written into every damage-export header.
-const EXPORT_UNITS: &str = "length=m; energy=eV; counts=1";
-
-/// Where a damage-export file came from: the header keys beyond the grid and
-/// the tallies. The CSV is an exchange format; these fields let a reader tie
-/// a file to the run that made it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExportProvenance {
-    /// The engine that produced the map: `"ion"` or `"electron"`.
-    pub engine: String,
-    /// `lindhard` version that wrote the file ([`crate::VERSION`]).
-    pub lindhard_version: String,
-    /// Root seed of the run.
-    pub seed: u64,
-    /// SHA-256 (lower-case hex) of the resolved input echo, or of whatever
-    /// canonical input the caller defines; it must not be empty.
-    pub input_sha256: String,
-}
-
-impl ExportProvenance {
-    /// Provenance for a run of `engine` with the given seed and input hash,
-    /// stamped with this library's version.
-    pub fn new(engine: &str, seed: u64, input_sha256: &str) -> Self {
-        Self {
-            engine: engine.to_string(),
-            lindhard_version: crate::VERSION.to_string(),
-            seed,
-            input_sha256: input_sha256.to_string(),
-        }
-    }
-}
-
 impl VoxelReport {
+    /// Mass, kg, of the target inside each occupied voxel (same order as
+    /// [`Self::voxels`]): the volume of each material in the voxel times its
+    /// [`crate::material::Material::mass_density`], summed over materials, so
+    /// a voxel straddling two materials gets the volume-weighted mass. Only
+    /// the part of the voxel inside the target counts, so a voxel partly
+    /// outside has a smaller mass and one wholly outside has zero.
+    ///
+    /// # Errors
+    /// [`VoxelTallyError::MassUnsupported`] if the geometry cannot supply
+    /// material volumes in a box (a mesh or CSG target).
+    pub fn voxel_masses_kg(&self, geometry: &dyn Geometry) -> Result<Vec<f64>, VoxelTallyError> {
+        self.voxels
+            .iter()
+            .map(|v| {
+                let lo = self.grid.corner_m(v.index);
+                let h = self.grid.spacing_m();
+                let hi = std::array::from_fn(|a| lo[a] + h[a]);
+                let vols = geometry
+                    .material_volumes_in_box(lo, hi)
+                    .ok_or(VoxelTallyError::MassUnsupported)?;
+                Ok(vols
+                    .iter()
+                    .enumerate()
+                    .map(|(m, vol)| vol * geometry.material(m).mass_density())
+                    .sum())
+            })
+            .collect()
+    }
+
+    /// Compute [`Self::voxel_masses_kg`] and store each in its record's
+    /// [`VoxelRecord::mass_kg`]. Nothing is changed on error.
+    ///
+    /// # Errors
+    /// As [`Self::voxel_masses_kg`].
+    pub fn attach_masses(&mut self, geometry: &dyn Geometry) -> Result<(), VoxelTallyError> {
+        let masses = self.voxel_masses_kg(geometry)?;
+        for (v, m) in self.voxels.iter_mut().zip(masses) {
+            v.mass_kg = Some(m);
+        }
+        Ok(())
+    }
+
     /// Per-species defects summed over the occupied voxels (not including
     /// [`Self::outside_defects`]); empty without species.
     pub fn defect_totals(&self) -> Vec<SpeciesDefects> {
@@ -846,518 +729,5 @@ impl VoxelReport {
             out[v.index[axis]].add(&v.cell);
         }
         out
-    }
-
-    /// Write the CSV export: a `# key = value` header, a column row, then one
-    /// row per occupied voxel (indices, centre in m, tallies; energies in
-    /// eV). See the [module docs](self).
-    pub fn write_csv<W: Write>(&self, w: W) -> io::Result<()> {
-        self.write_csv_inner(w, None)
-    }
-
-    /// Write the damage-export file: the [`Self::write_csv`] layout under the
-    /// [`EXPORT_BANNER`], with the provenance and units keys in the header
-    /// (`docs/damage-export-format.md`). Floats are the shortest text that
-    /// reads back to the same bits, so [`Self::read_export_csv`] returns the
-    /// report unchanged.
-    pub fn write_export_csv<W: Write>(&self, w: W, p: &ExportProvenance) -> io::Result<()> {
-        self.write_csv_inner(w, Some(p))
-    }
-
-    /// The damage-export file as a string.
-    pub fn to_export_csv(&self, p: &ExportProvenance) -> String {
-        let mut buf = Vec::new();
-        self.write_export_csv(&mut buf, p)
-            .expect("writing to a Vec");
-        String::from_utf8(buf).expect("the CSV is ASCII")
-    }
-
-    fn write_csv_inner<W: Write>(
-        &self,
-        mut w: W,
-        export: Option<&ExportProvenance>,
-    ) -> io::Result<()> {
-        let g = &self.grid;
-        let o = &self.outside;
-        let v2 = !self.species_z.is_empty();
-        if let Some(p) = export {
-            writeln!(w, "{EXPORT_BANNER}")?;
-            writeln!(w, "# format_version = {EXPORT_FORMAT_VERSION}")?;
-            writeln!(w, "# engine = {}", p.engine)?;
-            writeln!(w, "# lindhard_version = {}", p.lindhard_version)?;
-            writeln!(w, "# seed = {}", p.seed)?;
-            writeln!(w, "# input_sha256 = {}", p.input_sha256)?;
-            writeln!(w, "# units = {EXPORT_UNITS}")?;
-        } else {
-            writeln!(w, "# lindhard voxel tally v{}", if v2 { 2 } else { 1 })?;
-        }
-        writeln!(w, "# origin_m = {}", join3(g.origin_m))?;
-        writeln!(w, "# spacing_m = {}", join3(g.spacing_m))?;
-        writeln!(w, "# dims = {},{},{}", g.dims[0], g.dims[1], g.dims[2])?;
-        writeln!(w, "# histories = {}", self.histories)?;
-        writeln!(
-            w,
-            "# outside = {},{},{:e},{:e},{:e}",
-            o.implanted, o.displacements, o.electronic_ev, o.lattice_ev, o.rest_ev
-        )?;
-        let mut columns: Vec<String> = CSV_COLUMNS.iter().map(|c| (*c).to_string()).collect();
-        if v2 {
-            writeln!(w, "# species = {}", species_list(&self.species_z))?;
-            let od: Vec<String> = defect_values(&self.outside_defects)
-                .map(|n| n.to_string())
-                .collect();
-            writeln!(w, "# outside_defects = {}", od.join(","))?;
-            columns.extend(defect_columns(&self.species_z));
-        }
-        writeln!(w, "{}", columns.join(","))?;
-        for v in &self.voxels {
-            let c = g.center_m(v.index);
-            let t = &v.cell;
-            write!(
-                w,
-                "{},{},{},{:e},{:e},{:e},{},{},{:e},{:e},{:e},{:e}",
-                v.index[0],
-                v.index[1],
-                v.index[2],
-                c[0],
-                c[1],
-                c[2],
-                t.implanted,
-                t.displacements,
-                t.electronic_ev,
-                t.lattice_ev,
-                t.rest_ev,
-                t.deposited_ev()
-            )?;
-            for n in defect_values(&v.defects) {
-                write!(w, ",{n}")?;
-            }
-            writeln!(w)?;
-        }
-        Ok(())
-    }
-
-    /// The CSV export as a string.
-    pub fn to_csv(&self) -> String {
-        let mut buf = Vec::new();
-        self.write_csv(&mut buf).expect("writing to a Vec");
-        String::from_utf8(buf).expect("the CSV is ASCII")
-    }
-
-    /// Read back a file written by [`Self::write_csv`].
-    pub fn read_csv(text: &str) -> Result<Self, VoxelTallyError> {
-        Self::parse_csv(text).map(|(r, _)| r)
-    }
-
-    /// Read back a file written by [`Self::write_export_csv`], with its
-    /// provenance. Errors if the banner, the format version or any
-    /// provenance key is missing.
-    pub fn read_export_csv(text: &str) -> Result<(Self, ExportProvenance), VoxelTallyError> {
-        let first = text.lines().map(str::trim).find(|l| !l.is_empty());
-        if first != Some(EXPORT_BANNER) {
-            return Err(parse_err(1, "not a damage-export file (banner missing)"));
-        }
-        let (report, keys) = Self::parse_csv(text)?;
-        let get = |k: &str| {
-            keys.get(k)
-                .cloned()
-                .ok_or_else(|| parse_err(1, format!("header is missing `{k}`")))
-        };
-        if get("format_version")? != EXPORT_FORMAT_VERSION.to_string() {
-            return Err(parse_err(1, "unsupported damage-export format_version"));
-        }
-        let seed = get("seed")?;
-        let prov = ExportProvenance {
-            engine: get("engine")?,
-            lindhard_version: get("lindhard_version")?,
-            seed: seed
-                .parse()
-                .map_err(|_| parse_err(1, format!("cannot parse the seed {seed:?}")))?,
-            input_sha256: get("input_sha256")?,
-        };
-        get("units")?;
-        Ok((report, prov))
-    }
-
-    fn parse_csv(
-        text: &str,
-    ) -> Result<(Self, std::collections::BTreeMap<String, String>), VoxelTallyError> {
-        let mut extra = std::collections::BTreeMap::new();
-        let mut origin = None;
-        let mut spacing = None;
-        let mut dims = None;
-        let mut histories = None;
-        let mut outside = None;
-        let mut species_z: Vec<u8> = Vec::new();
-        let mut outside_defects: Option<Vec<u64>> = None;
-        let mut lines = text.lines().enumerate().map(|(i, l)| (i + 1, l.trim()));
-        let mut header_row = None;
-        for (n, line) in lines.by_ref() {
-            if line.is_empty() {
-                continue;
-            }
-            let Some(meta) = line.strip_prefix('#') else {
-                header_row = Some((n, line));
-                break;
-            };
-            let Some((key, value)) = meta.split_once('=') else {
-                continue; // the format banner
-            };
-            match key.trim() {
-                "origin_m" => origin = Some(parse3::<f64>(value, n)?),
-                "spacing_m" => spacing = Some(parse3::<f64>(value, n)?),
-                "dims" => dims = Some(parse3::<usize>(value, n)?),
-                "histories" => histories = Some(num::<u64>(value, n)?),
-                "outside" => {
-                    let f: Vec<&str> = value.split(',').collect();
-                    if f.len() != 5 {
-                        return Err(parse_err(n, "outside needs five values"));
-                    }
-                    outside = Some(VoxelCell {
-                        implanted: num(f[0], n)?,
-                        displacements: num(f[1], n)?,
-                        electronic_ev: num(f[2], n)?,
-                        lattice_ev: num(f[3], n)?,
-                        rest_ev: num(f[4], n)?,
-                    });
-                }
-                "species" => species_z = parse_species(value, n)?,
-                "outside_defects" => {
-                    outside_defects = Some(
-                        value
-                            .split(',')
-                            .map(|t| num::<u64>(t, n))
-                            .collect::<Result<_, _>>()?,
-                    );
-                }
-                k @ ("format_version" | "engine" | "lindhard_version" | "seed" | "input_sha256"
-                | "units") => {
-                    extra.insert(k.to_string(), value.trim().to_string());
-                }
-                other => return Err(parse_err(n, format!("unknown header key {other:?}"))),
-            }
-        }
-        let missing = |what: &str| parse_err(1, format!("header is missing `{what}`"));
-        let grid = VoxelTallyGrid::new(
-            origin.ok_or_else(|| missing("origin_m"))?,
-            spacing.ok_or_else(|| missing("spacing_m"))?,
-            dims.ok_or_else(|| missing("dims"))?,
-        )?;
-        let (hn, header_row) = header_row.ok_or_else(|| parse_err(1, "no column row"))?;
-        let mut expected: Vec<String> = CSV_COLUMNS.iter().map(|c| (*c).to_string()).collect();
-        expected.extend(defect_columns(&species_z));
-        if header_row != expected.join(",") {
-            return Err(parse_err(hn, "unexpected column row"));
-        }
-        let outside_defects = match outside_defects {
-            Some(v) if v.len() == 3 * species_z.len() => defects_from_values(&v),
-            Some(_) => {
-                return Err(parse_err(
-                    1,
-                    "outside_defects needs three values per species",
-                ))
-            }
-            None if species_z.is_empty() => Vec::new(),
-            None => return Err(parse_err(1, "header is missing `outside_defects`")),
-        };
-        let mut voxels: Vec<VoxelRecord> = Vec::new();
-        for (n, line) in lines {
-            if line.is_empty() {
-                continue;
-            }
-            let f: Vec<&str> = line.split(',').collect();
-            if f.len() != expected.len() {
-                return Err(parse_err(n, "wrong number of columns"));
-            }
-            let index = [num(f[0], n)?, num(f[1], n)?, num(f[2], n)?];
-            if (0..3).any(|a| index[a] >= grid.dims[a]) {
-                return Err(parse_err(n, "voxel index outside the grid"));
-            }
-            let record = VoxelRecord {
-                index,
-                cell: VoxelCell {
-                    implanted: num(f[6], n)?,
-                    displacements: num(f[7], n)?,
-                    electronic_ev: num(f[8], n)?,
-                    lattice_ev: num(f[9], n)?,
-                    rest_ev: num(f[10], n)?,
-                },
-                defects: defects_from_values(
-                    &f[CSV_COLUMNS.len()..]
-                        .iter()
-                        .map(|t| num::<u64>(t, n))
-                        .collect::<Result<Vec<_>, _>>()?,
-                ),
-            };
-            if let Some(last) = voxels.last() {
-                if grid.flat_index(last.index) >= grid.flat_index(index) {
-                    return Err(parse_err(
-                        n,
-                        "voxels must be in increasing flat-index order",
-                    ));
-                }
-            }
-            voxels.push(record);
-        }
-        let report = Self {
-            grid,
-            histories: histories.ok_or_else(|| missing("histories"))?,
-            voxels,
-            outside: outside.ok_or_else(|| missing("outside"))?,
-            species_z,
-            outside_defects,
-        };
-        Ok((report, extra))
-    }
-
-    /// Write the legacy ASCII VTK export: an `UNSTRUCTURED_GRID` with one
-    /// `VTK_VOXEL` cell per occupied voxel and the tallies as cell scalars.
-    /// The grid and the history count are in the title line. See the
-    /// [module docs](self).
-    pub fn write_vtk<W: Write>(&self, mut w: W) -> io::Result<()> {
-        let g = &self.grid;
-        let v2 = !self.species_z.is_empty();
-        let mut title = format!(
-            "lindhard voxel tally v{} origin={} spacing={} dims={},{},{} histories={}",
-            if v2 { 2 } else { 1 },
-            join3(g.origin_m),
-            join3(g.spacing_m),
-            g.dims[0],
-            g.dims[1],
-            g.dims[2],
-            self.histories
-        );
-        if v2 {
-            title.push_str(&format!(" species={}", species_list(&self.species_z)));
-        }
-        if title.len() > 255 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the VTK title line would exceed 255 characters",
-            ));
-        }
-        let n = self.voxels.len();
-        writeln!(w, "# vtk DataFile Version 3.0")?;
-        writeln!(w, "{title}")?;
-        writeln!(w, "ASCII")?;
-        writeln!(w, "DATASET UNSTRUCTURED_GRID")?;
-        writeln!(w, "POINTS {} double", 8 * n)?;
-        for v in &self.voxels {
-            for c in VOXEL_CORNERS {
-                let p = g.corner_m(std::array::from_fn(|a| v.index[a] + c[a]));
-                writeln!(w, "{:e} {:e} {:e}", p[0], p[1], p[2])?;
-            }
-        }
-        writeln!(w, "CELLS {} {}", n, 9 * n)?;
-        for i in 0..n {
-            let b = 8 * i;
-            writeln!(
-                w,
-                "8 {} {} {} {} {} {} {} {}",
-                b,
-                b + 1,
-                b + 2,
-                b + 3,
-                b + 4,
-                b + 5,
-                b + 6,
-                b + 7
-            )?;
-        }
-        writeln!(w, "CELL_TYPES {n}")?;
-        for _ in 0..n {
-            writeln!(w, "{VTK_VOXEL}")?;
-        }
-        writeln!(w, "CELL_DATA {n}")?;
-        for (name, kind) in VTK_SCALARS {
-            writeln!(w, "SCALARS {name} {kind} 1")?;
-            writeln!(w, "LOOKUP_TABLE default")?;
-            for v in &self.voxels {
-                let c = &v.cell;
-                match name {
-                    "implanted" => writeln!(w, "{}", c.implanted)?,
-                    "displacements" => writeln!(w, "{}", c.displacements)?,
-                    "electronic_ev" => writeln!(w, "{:e}", c.electronic_ev)?,
-                    "lattice_ev" => writeln!(w, "{:e}", c.lattice_ev)?,
-                    "rest_ev" => writeln!(w, "{:e}", c.rest_ev)?,
-                    _ => writeln!(w, "{:e}", c.deposited_ev())?,
-                }
-            }
-        }
-        for (col, name) in defect_columns(&self.species_z).iter().enumerate() {
-            writeln!(w, "SCALARS {name} unsigned_long 1")?;
-            writeln!(w, "LOOKUP_TABLE default")?;
-            for v in &self.voxels {
-                writeln!(w, "{}", defect_values(&v.defects).nth(col).unwrap_or(0))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The VTK export as a string.
-    pub fn to_vtk(&self) -> String {
-        let mut buf = Vec::new();
-        self.write_vtk(&mut buf).expect("writing to a Vec");
-        String::from_utf8(buf).expect("the VTK file is ASCII")
-    }
-
-    /// Read back a file written by [`Self::write_vtk`]. The result has an
-    /// empty [`Self::outside`], which the VTK file does not carry.
-    pub fn read_vtk(text: &str) -> Result<Self, VoxelTallyError> {
-        let mut lines = text.lines();
-        if lines.next().map(str::trim) != Some("# vtk DataFile Version 3.0") {
-            return Err(parse_err(1, "not a legacy VTK 3.0 file"));
-        }
-        let title = lines.next().ok_or_else(|| parse_err(2, "no title line"))?;
-        let mut fields = title.split_whitespace();
-        let head = fields.by_ref().take(4).collect::<Vec<_>>();
-        if head[..head.len().min(3)] != ["lindhard", "voxel", "tally"]
-            || !matches!(head.get(3), Some(&"v1" | &"v2"))
-        {
-            return Err(parse_err(2, "not a lindhard voxel tally"));
-        }
-        let (mut origin, mut spacing, mut dims, mut histories) = (None, None, None, None);
-        let mut species_z: Vec<u8> = Vec::new();
-        for f in fields {
-            match f.split_once('=') {
-                Some(("origin", v)) => origin = Some(parse3::<f64>(v, 2)?),
-                Some(("spacing", v)) => spacing = Some(parse3::<f64>(v, 2)?),
-                Some(("dims", v)) => dims = Some(parse3::<usize>(v, 2)?),
-                Some(("histories", v)) => histories = Some(num::<u64>(v, 2)?),
-                Some(("species", v)) => species_z = parse_species(v, 2)?,
-                _ => return Err(parse_err(2, format!("unexpected title field {f:?}"))),
-            }
-        }
-        let missing = |what: &str| parse_err(2, format!("title is missing `{what}`"));
-        let grid = VoxelTallyGrid::new(
-            origin.ok_or_else(|| missing("origin"))?,
-            spacing.ok_or_else(|| missing("spacing"))?,
-            dims.ok_or_else(|| missing("dims"))?,
-        )?;
-        let histories = histories.ok_or_else(|| missing("histories"))?;
-
-        // The rest is a token stream; each token remembers its line.
-        let mut tk = Tokens {
-            iter: Box::new(
-                text.lines()
-                    .enumerate()
-                    .skip(2)
-                    .flat_map(|(i, l)| l.split_whitespace().map(move |w| (i + 1, w))),
-            ),
-            last_line: text.lines().count().max(1),
-        };
-        tk.expect("ASCII")?;
-        tk.expect("DATASET")?;
-        tk.expect("UNSTRUCTURED_GRID")?;
-        tk.expect("POINTS")?;
-        let (n, t) = tk.next("a point count")?;
-        let n_points: usize = num(t, n)?;
-        if !n_points.is_multiple_of(8) {
-            return Err(parse_err(n, "the point count must be a multiple of 8"));
-        }
-        tk.expect("double")?;
-        let n_cells = n_points / 8;
-        let mut corners = Vec::with_capacity(n_cells);
-        for _ in 0..n_cells {
-            let mut lo = [0.0f64; 3];
-            for p in 0..8 {
-                for coord in &mut lo {
-                    let (n, t) = tk.next("a coordinate")?;
-                    let v: f64 = num(t, n)?;
-                    if p == 0 {
-                        *coord = v;
-                    }
-                }
-            }
-            corners.push(lo);
-        }
-        tk.expect("CELLS")?;
-        for want in [n_cells, 9 * n_cells] {
-            let (n, t) = tk.next("a cell count")?;
-            if num::<usize>(t, n)? != want {
-                return Err(parse_err(n, "inconsistent cell counts"));
-            }
-        }
-        for _ in 0..9 * n_cells {
-            tk.next("a connectivity entry")?;
-        }
-        tk.expect("CELL_TYPES")?;
-        let (n, t) = tk.next("a cell count")?;
-        if num::<usize>(t, n)? != n_cells {
-            return Err(parse_err(n, "inconsistent cell counts"));
-        }
-        for _ in 0..n_cells {
-            let (n, t) = tk.next("a cell type")?;
-            if num::<u8>(t, n)? != VTK_VOXEL {
-                return Err(parse_err(n, "only VTK_VOXEL (11) cells are supported"));
-            }
-        }
-        tk.expect("CELL_DATA")?;
-        let (n, t) = tk.next("a cell count")?;
-        if num::<usize>(t, n)? != n_cells {
-            return Err(parse_err(n, "inconsistent cell counts"));
-        }
-        let mut cells = vec![VoxelCell::default(); n_cells];
-        for (name, kind) in VTK_SCALARS {
-            tk.expect("SCALARS")?;
-            tk.expect(name)?;
-            tk.expect(kind)?;
-            tk.expect("1")?;
-            tk.expect("LOOKUP_TABLE")?;
-            tk.expect("default")?;
-            for cell in &mut cells {
-                let (n, t) = tk.next("a scalar")?;
-                match name {
-                    "implanted" => cell.implanted = num(t, n)?,
-                    "displacements" => cell.displacements = num(t, n)?,
-                    "electronic_ev" => cell.electronic_ev = num(t, n)?,
-                    "lattice_ev" => cell.lattice_ev = num(t, n)?,
-                    "rest_ev" => cell.rest_ev = num(t, n)?,
-                    _ => {} // deposited_ev is derived
-                }
-            }
-        }
-        let mut counts = vec![vec![0u64; n_cells]; 3 * species_z.len()];
-        for (name, col) in defect_columns(&species_z).iter().zip(&mut counts) {
-            tk.expect("SCALARS")?;
-            tk.expect(name)?;
-            tk.expect("unsigned_long")?;
-            tk.expect("1")?;
-            tk.expect("LOOKUP_TABLE")?;
-            tk.expect("default")?;
-            for slot in col.iter_mut() {
-                let (n, t) = tk.next("a scalar")?;
-                *slot = num(t, n)?;
-            }
-        }
-        let voxels = corners
-            .iter()
-            .zip(cells)
-            .enumerate()
-            .map(|(vi, (lo, cell))| {
-                let mut index = [0usize; 3];
-                for a in 0..3 {
-                    let s = ((lo[a] - grid.origin_m[a]) / grid.spacing_m[a]).round();
-                    if !(s >= 0.0 && s < grid.dims[a] as f64) {
-                        return Err(parse_err(1, "a cell lies outside the grid"));
-                    }
-                    index[a] = s as usize;
-                }
-                let row: Vec<u64> = counts.iter().map(|c| c[vi]).collect();
-                Ok(VoxelRecord {
-                    index,
-                    cell,
-                    defects: defects_from_values(&row),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            grid,
-            histories,
-            voxels,
-            outside: VoxelCell::default(),
-            outside_defects: vec![SpeciesDefects::default(); species_z.len()],
-            species_z,
-        })
     }
 }

@@ -16,20 +16,18 @@ use lindhard::electron::inelastic::table::{
     build_inelastic_table, build_shell_channel_tables, mean_loss_ev, InelasticTableOptions,
 };
 use lindhard::electron::inelastic::{
-    born_ochkur_factor, Channel, DrudeLorentz, DrudeLorentzOscillator, ExchangeCorrection,
-    InnerShell, ShellResolvedChannels, SinglePolePenn,
+    born_ochkur_factor, Channel, ExchangeCorrection, InnerShell, ShellResolvedChannels,
+    SinglePolePenn,
 };
 use lindhard::material::Material;
 use rayon::prelude::*;
 
-const SYNTHETIC: &str = "synthetic test fixture, not physical data";
+mod common;
+use common::drude_plasmon_elf as fixture_elf;
+use common::rel;
+use common::with_threads;
 
-fn fixture_elf() -> OpticalElf {
-    DrudeLorentz::new(vec![DrudeLorentzOscillator::plasmon(20.0, 5.0)])
-        .unwrap()
-        .to_optical_elf("synthetic Drude plasmon", 0.05, 2e4, 240)
-        .unwrap()
-}
+const SYNTHETIC: &str = "synthetic test fixture, not physical data";
 
 fn shell(label: &str, ebi: f64, occ: f64) -> ShellBinding {
     ShellBinding::new(Subshell::from_label(label).unwrap(), ebi, occ).unwrap()
@@ -114,10 +112,6 @@ fn summed_elf() -> OpticalElf {
         })
         .collect();
     OpticalElf::new("synthetic sum", SYNTHETIC, v.energy_ev().to_vec(), sum).unwrap()
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    (a / b - 1.0).abs()
 }
 
 #[test]
@@ -415,11 +409,7 @@ fn results_are_bit_identical_across_thread_counts() {
         .map(|&e| c.inverse_imfps(e).unwrap())
         .collect();
     for threads in [1usize, 2] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
-        let par: Vec<_> = pool.install(|| {
+        let par: Vec<_> = with_threads(threads, || {
             energies
                 .par_iter()
                 .map(|&e| c.inverse_imfps(e).unwrap())
@@ -552,20 +542,70 @@ fn shell_channel_tables_match_the_channel_rates_and_loss_moments() {
 fn shell_channel_tables_are_deterministic_and_refuse_exchange() {
     let options = InelasticTableOptions::new(vec![150.0, 400.0, 2500.0]);
     let build = |threads: usize| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| {
-                let c = channels(SinglePolePenn::new(fixture_elf()));
-                build_shell_channel_tables(&c, &silicon_label(), &options, BINDING_PROVENANCE)
-                    .unwrap()
-            })
+        with_threads(threads, || {
+            let c = channels(SinglePolePenn::new(fixture_elf()));
+            build_shell_channel_tables(&c, &silicon_label(), &options, BINDING_PROVENANCE).unwrap()
+        })
     };
     let one = build(1);
     assert_eq!(one, build(3));
     let c = channels(with_exchange());
     assert!(
         build_shell_channel_tables(&c, &silicon_label(), &options, BINDING_PROVENANCE).is_err()
+    );
+}
+
+#[test]
+fn assembled_shell_tables_match_the_combined_builder() {
+    use lindhard::electron::inelastic::table::{EnergyAxis, RateRefinement};
+    use lindhard::electron::inelastic::{hydrogenic_shell_elfs, ShellElfGrid};
+    use lindhard::input::electron::{assemble, ElectronInput, ResolvedInnerShells};
+    use std::path::Path;
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/electron");
+    let input = std::fs::read_to_string(dir.join("e_10keV_si.toml")).unwrap();
+    let mut r = ElectronInput::from_toml_str(&input)
+        .unwrap()
+        .resolve_in(&dir)
+        .unwrap();
+    r.table_energy_ev = vec![10.0, 30.0, 400.0, 2500.0];
+    assert!(assemble::shell_tables(&r, &r.materials[0])
+        .unwrap()
+        .is_empty());
+
+    let subshells = [Subshell::from_label("L3").unwrap(), Subshell::K];
+    let binding = synthetic_table();
+    let m = &r.materials[0];
+    let density = m.material.number_density_of(14).unwrap();
+    let shells = hydrogenic_shell_elfs(
+        m.optical_elf.material(),
+        &binding,
+        &subshells.map(|s| (14, s, density)),
+        ShellElfGrid::default(),
+    )
+    .unwrap();
+    let fermi_ev = m.band.as_ref().unwrap().min_excitation_ev();
+    let valence = SinglePolePenn::new(m.optical_elf.clone())
+        .with_fermi_energy_ev(fermi_ev)
+        .unwrap();
+    let channels = ShellResolvedChannels::new(valence, shells).unwrap();
+    let options = InelasticTableOptions::new(r.table_energy_ev.clone())
+        .with_axis(EnergyAxis::BandBottom)
+        .with_rate_refinement(RateRefinement::default());
+    let expected =
+        build_shell_channel_tables(&channels, &m.material, &options, binding.provenance()).unwrap();
+
+    r.materials[0].inner_shells = Some(ResolvedInnerShells {
+        subshells: subshells.to_vec(),
+        binding,
+        binding_file: None,
+    });
+    assert_eq!(
+        assemble::shell_tables(&r, &r.materials[0]).unwrap(),
+        expected.shells
+    );
+    assert_eq!(
+        assemble::material_tables(&r).unwrap().shells,
+        vec![expected.shells]
     );
 }

@@ -41,12 +41,8 @@ python3 validation/experiments/run.py --check
 python3 validation/experiments/backscatter.py --check
 python3 validation/experiments/sb_si_dynamic.py --check
 python3 validation/experiments/se_yield.py --datasets
-python3 validation/experiments/test_run.py
-python3 validation/experiments/test_se_yield.py
-python3 validation/experiments/test_se_yield_candidates.py
+validation/test-fast.sh
 python3 validation/experiments/test_sb_si_dynamic.py
-python3 validation/oracles/test_run_electron.py
-python3 validation/lib/test_lindhard_cli.py
 
 level1="$(mktemp "${TMPDIR:-/tmp}/lindhard-level1.XXXXXX")"
 trap 'rm -f "$level1"' EXIT

@@ -7,6 +7,12 @@ use std::process::{Command, Output};
 
 const BIN: &str = env!("CARGO_BIN_EXE_lindhard");
 
+mod common;
+use common::scratch;
+
+#[path = "examples/table_cache.rs"]
+mod table_cache;
+
 fn examples_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples")
 }
@@ -20,15 +26,6 @@ fn examples() -> Vec<PathBuf> {
     v.sort();
     assert!(v.len() >= 3, "expected the example inputs, found {v:?}");
     v
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("lindhard-cli-tests")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 fn lindhard(args: &[&str]) -> Output {
@@ -136,7 +133,12 @@ fn check_tally_outputs(out: &Path, s: &serde_json::Value, stem: &str) {
     let r = &s["results"];
     let p = &r["primaries"];
     let n = r["histories"].as_u64().unwrap();
-    for f in ["lateral_profile", "damage_profile", "escape_spectra"] {
+    for f in [
+        "lateral_profile",
+        "damage_profile",
+        "energy_profile",
+        "escape_spectra",
+    ] {
         let name = s["files"][f].as_str().unwrap();
         assert!(out.join(name).exists(), "{stem}: {name}");
     }
@@ -208,6 +210,31 @@ fn check_tally_outputs(out: &Path, s: &serde_json::Value, stem: &str) {
     assert_eq!(col_sum(&dmg, 2), c["vacancies"].as_u64().unwrap(), "{stem}");
     assert_eq!(col_sum(&dmg, 3), c["interstitials"].as_u64().unwrap());
     assert_eq!(col_sum(&dmg, 4), c["replacements"].as_u64().unwrap());
+    // The energy profiles are listed in the summary and sum to the budget.
+    let en = csv("energy_profile");
+    let f_sum = |col: usize| -> f64 {
+        en.lines()
+            .skip(1)
+            .map(|l| l.split(',').nth(col).unwrap().parse::<f64>().unwrap())
+            .sum()
+    };
+    let b = &r["energy_budget_ev_per_ion"];
+    let per_ion = |k: &str| b[k].as_f64().unwrap() * n as f64;
+    let close = |got: f64, want: f64, what: &str| {
+        let tol = 1e-9 * per_ion("incident").abs().max(want.abs());
+        assert!((got - want).abs() <= tol, "{stem}: {what}: {got} vs {want}");
+    };
+    close(
+        f_sum(2),
+        per_ion("electronic_nonlocal") + per_ion("electronic_local"),
+        "electronic",
+    );
+    close(f_sum(3), per_ion("lattice") + per_ion("rest"), "lattice");
+    close(
+        f_sum(4),
+        r["damage"]["nrt"]["pka_energy_ev"].as_f64().unwrap(),
+        "recoil",
+    );
     let lat = csv("lateral_profile");
     for q in ["y", "z", "radial"] {
         let rows: Vec<_> = lat
@@ -245,11 +272,41 @@ fn deterministic_part(summary: &str) -> &str {
     &summary[..i]
 }
 
+/// Two runs that differ only in their thread count wrote byte-identical
+/// output: `summary` matches up to the trailing `run` (timing) block, and
+/// each listed CSV matches in full. Both directories and the file name go
+/// into every failure message, so a mismatch names the example, the two
+/// runs and the file.
+fn assert_runs_match(a: &Path, b: &Path, summary: &str, csvs: &[&str]) {
+    let read = |d: &Path, f: &str| std::fs::read_to_string(d.join(f)).unwrap();
+    assert_eq!(
+        deterministic_part(&read(a, summary)),
+        deterministic_part(&read(b, summary)),
+        "{summary}: {} vs {}",
+        a.display(),
+        b.display()
+    );
+    for f in csvs {
+        assert_eq!(
+            read(a, f),
+            read(b, f),
+            "{f}: {} vs {}",
+            a.display(),
+            b.display()
+        );
+    }
+}
+
 #[test]
 fn output_is_byte_identical_across_thread_counts() {
     // The layered example exercises an interface, cascades and sputtering;
-    // 300 ions are five chunks of 64, so threads really interleave.
-    for name in ["as_50keV_si_sio2.toml", "ar_1keV_cu.toml"] {
+    // 300 ions are five chunks of 64, so threads really interleave. The
+    // masked CSG example covers the same for a `[[target.solids]]` input.
+    for name in [
+        "as_50keV_si_sio2.toml",
+        "ar_1keV_cu.toml",
+        "b_5keV_si_masked.toml",
+    ] {
         let ex = examples_dir().join(name);
         let mut outs = Vec::new();
         for threads in ["1", "4"] {
@@ -257,23 +314,21 @@ fn output_is_byte_identical_across_thread_counts() {
             run(&ex, &out, &["--ions", "300", "--threads", threads]);
             outs.push(out);
         }
-        let read = |d: &Path, f: &str| std::fs::read_to_string(d.join(f)).unwrap();
-        let (a, b) = (
-            read(&outs[0], "summary.json"),
-            read(&outs[1], "summary.json"),
+        assert_runs_match(
+            &outs[0],
+            &outs[1],
+            "summary.json",
+            &[
+                "depth_profile.csv",
+                "ions.csv",
+                "lateral_profile.csv",
+                "damage_profile.csv",
+                "energy_profile.csv",
+                "escape_spectra.csv",
+            ],
         );
-        assert_eq!(deterministic_part(&a), deterministic_part(&b), "{name}");
         assert_eq!(json(&outs[0].join("summary.json"))["run"]["threads"], 1);
         assert_eq!(json(&outs[1].join("summary.json"))["run"]["threads"], 4);
-        for f in [
-            "depth_profile.csv",
-            "ions.csv",
-            "lateral_profile.csv",
-            "damage_profile.csv",
-            "escape_spectra.csv",
-        ] {
-            assert_eq!(read(&outs[0], f), read(&outs[1], f), "{name}: {f}");
-        }
     }
 }
 
@@ -293,19 +348,15 @@ fn fails(name: &str, text: &str) -> String {
     let dir = scratch(&format!("bad-{name}"));
     let input = dir.join("input.toml");
     std::fs::write(&input, text).unwrap();
-    for cmd in ["check", "run"] {
-        let mut args = vec![cmd, input.to_str().unwrap()];
-        if cmd == "run" {
-            args.extend(["--out", dir.to_str().unwrap()]);
-        }
-        let o = lindhard(&args);
-        assert!(!o.status.success(), "{cmd} {name} should fail");
-    }
+    let checked = lindhard(&["check", input.to_str().unwrap()]);
+    assert!(!checked.status.success(), "check {name} should fail");
+    let run = run_raw(&input, &dir, &[]);
+    assert!(!run.status.success(), "run {name} should fail");
     assert!(
         !dir.join("summary.json").exists(),
         "{name}: no output on error"
     );
-    String::from_utf8(lindhard(&["check", input.to_str().unwrap()]).stderr).unwrap()
+    String::from_utf8(checked.stderr).unwrap()
 }
 
 const GOOD: &str = r#"
@@ -432,15 +483,12 @@ fn user_stopping_table_runs_deterministically_and_is_recorded() {
         run(&input, &out, &["--ions", "300", "--threads", threads]);
         outs.push(out);
     }
-    let read = |d: &Path, f: &str| std::fs::read_to_string(d.join(f)).unwrap();
-    let (a, b) = (
-        read(&outs[0], "summary.json"),
-        read(&outs[1], "summary.json"),
+    assert_runs_match(
+        &outs[0],
+        &outs[1],
+        "summary.json",
+        &["depth_profile.csv", "ions.csv", "damage_profile.csv"],
     );
-    assert_eq!(deterministic_part(&a), deterministic_part(&b));
-    for f in ["depth_profile.csv", "ions.csv", "damage_profile.csv"] {
-        assert_eq!(read(&outs[0], f), read(&outs[1], f), "{f}");
-    }
 
     let s = json(&outs[0].join("summary.json"));
     assert_eq!(
@@ -448,6 +496,25 @@ fn user_stopping_table_runs_deterministically_and_is_recorded() {
         "echoed input carries the table path"
     );
     let rec = &s["physics"]["stopping_tables"][0];
+    // Exact key set: the record's wire format is pinned (issue #774) — no
+    // key added, renamed or dropped without a `format.version` step.
+    let mut keys: Vec<_> = rec.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "energy_max_ev",
+            "energy_min_ev",
+            "ion_mass_amu",
+            "ion_z",
+            "path",
+            "provenance",
+            "resolved_path",
+            "sha256",
+            "target_z"
+        ],
+        "stopping_tables[0] wire format moved"
+    );
     assert_eq!(rec["path"], "tables/b_in_si.toml");
     assert!(rec["resolved_path"]
         .as_str()
@@ -476,6 +543,113 @@ fn user_stopping_table_runs_deterministically_and_is_recorded() {
     let models = s["physics"]["models"].as_array().unwrap();
     assert!(models.iter().any(|m| m["name"] == "user-table"
         && m["citation"].as_str().unwrap().contains("Lindhard-Scharff")));
+}
+
+// Synthetic coefficients made up for tests, not book values: enough rows for
+// a B-into-Si run with its Si-into-Si cascade (an SRIM query for a pair with
+// no row is an error, never an extrapolation).
+const SRIM_COEFFICIENTS: &str = r#"
+format = "lindhard-srim-coefficients/1"
+
+[[row]]
+ion_z = 5
+target_z = 14
+a1 = 2.0
+a2 = 3.0
+a3 = 400.0
+a4 = 5.0
+a5 = 0.01
+e_min_kev_per_u = 1.0e-6
+e_max_kev_per_u = 1.0e4
+citation = "synthetic test data, made up for integration tests"
+
+[[row]]
+ion_z = 14
+target_z = 14
+a1 = 4.0
+a2 = 5.0
+a3 = 600.0
+a4 = 6.0
+a5 = 0.02
+e_min_kev_per_u = 1.0e-6
+e_max_kev_per_u = 1.0e4
+citation = "synthetic test data, made up for integration tests"
+"#;
+
+/// `physics.stopping = "srim"` records the coefficient file the way
+/// `[stopping]` tables are recorded: path as written, resolved path, and the
+/// SHA-256 of the bytes that produced the result (issue #752).
+#[test]
+fn srim_coefficient_file_is_recorded_in_the_summary() {
+    let dir = scratch("srim-run");
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    let coeff = dir.join("data/srim.toml");
+    std::fs::write(&coeff, SRIM_COEFFICIENTS).unwrap();
+    let input = dir.join("input.toml");
+    // The path is relative: it resolves against the input file's directory.
+    std::fs::write(
+        &input,
+        format!(
+            "{}\n[stopping]\nsrim_data = \"data/srim.toml\"\n",
+            GOOD.replace("[physics]", "[physics]\nstopping = \"srim\"")
+        ),
+    )
+    .unwrap();
+    ok(&lindhard(&["check", input.to_str().unwrap()]));
+
+    let out = dir.join("out");
+    run(&input, &out, &["--ions", "50"]);
+    let s = json(&out.join("summary.json"));
+    assert_eq!(
+        s["input"]["stopping"]["srim_data"], "data/srim.toml",
+        "echoed input carries the coefficient file path"
+    );
+    let rec = &s["physics"]["srim_data"];
+    // Exact key set: the record's wire format is pinned (issue #774).
+    let mut keys: Vec<_> = rec.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["path", "resolved_path", "sha256"],
+        "srim_data wire format moved"
+    );
+    assert_eq!(rec["path"], "data/srim.toml");
+    assert!(
+        rec["resolved_path"]
+            .as_str()
+            .unwrap()
+            .ends_with("data/srim.toml"),
+        "{rec}"
+    );
+    let sha = rec["sha256"].as_str().unwrap();
+    assert_eq!(sha.len(), 64, "{rec}");
+    assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()), "{rec}");
+    // Recompute independently where `shasum` is available.
+    if let Ok(o) = Command::new("shasum")
+        .args(["-a", "256", coeff.to_str().unwrap()])
+        .output()
+    {
+        if o.status.success() {
+            assert!(String::from_utf8_lossy(&o.stdout).starts_with(sha));
+        }
+    }
+    // The hash identifies the bytes: one more byte in the file changes it,
+    // although the coefficients, and so the result, are the same.
+    std::fs::write(&coeff, format!("{SRIM_COEFFICIENTS}\n# edited\n")).unwrap();
+    let out2 = dir.join("out-edited");
+    run(&input, &out2, &["--ions", "50"]);
+    let s2 = json(&out2.join("summary.json"));
+    assert_ne!(
+        s2["physics"]["srim_data"]["sha256"], *sha,
+        "an edited coefficient file gets a different hash"
+    );
+
+    // Without `stopping = "srim"` the key is absent (no `[stopping]` file).
+    let plain = dir.join("plain.toml");
+    std::fs::write(&plain, GOOD).unwrap();
+    let out3 = dir.join("out-plain");
+    run(&plain, &out3, &["--ions", "10"]);
+    assert!(json(&out3.join("summary.json"))["physics"]["srim_data"].is_null());
 }
 
 #[test]
@@ -592,14 +766,12 @@ fn stopping_none_runs_deterministically_with_zero_electronic_loss() {
         run(&input, &out, &["--ions", "300", "--threads", threads]);
         outs.push(out);
     }
-    let read = |d: &Path, f: &str| std::fs::read_to_string(d.join(f)).unwrap();
-    assert_eq!(
-        deterministic_part(&read(&outs[0], "summary.json")),
-        deterministic_part(&read(&outs[1], "summary.json"))
+    assert_runs_match(
+        &outs[0],
+        &outs[1],
+        "summary.json",
+        &["depth_profile.csv", "ions.csv", "damage_profile.csv"],
     );
-    for f in ["depth_profile.csv", "ions.csv", "damage_profile.csv"] {
-        assert_eq!(read(&outs[0], f), read(&outs[1], f), "{f}");
-    }
 
     let s = json(&outs[0].join("summary.json"));
     assert_eq!(s["input"]["physics"]["stopping"], "none");
@@ -758,7 +930,6 @@ fn dynamic_retention_limit_caps_the_implanted_species_and_reports_re_emission() 
 #[test]
 fn dynamic_output_is_byte_identical_across_thread_counts() {
     let ex = dynamic_example();
-    let read = |d: &Path, f: &str| std::fs::read_to_string(d.join(f)).unwrap();
     let mut outs = Vec::new();
     for threads in ["1", "2", "8"] {
         let out = scratch(&format!("dynamic-det-{threads}"));
@@ -766,12 +937,11 @@ fn dynamic_output_is_byte_identical_across_thread_counts() {
         outs.push(out);
     }
     for o in &outs[1..] {
-        for f in ["dynamic_steps.csv", "dynamic_composition.csv"] {
-            assert_eq!(read(&outs[0], f), read(o, f), "{f}");
-        }
-        assert_eq!(
-            deterministic_part(&read(&outs[0], "dynamic_summary.json")),
-            deterministic_part(&read(o, "dynamic_summary.json"))
+        assert_runs_match(
+            &outs[0],
+            o,
+            "dynamic_summary.json",
+            &["dynamic_steps.csv", "dynamic_composition.csv"],
         );
     }
 }
@@ -1085,12 +1255,16 @@ fn electron_output_is_byte_identical_across_thread_counts() {
         run(&ex, &out, &["--histories", "80", "--threads", threads]);
         outs.push(out);
     }
-    let read = |d: &Path, f: &str| std::fs::read_to_string(d.join(f)).unwrap();
-    let (a, b) = (
-        read(&outs[0], "electron_summary.json"),
-        read(&outs[1], "electron_summary.json"),
+    assert_runs_match(
+        &outs[0],
+        &outs[1],
+        "electron_summary.json",
+        &[
+            "electron_escape_spectra.csv",
+            "electron_deposition_cylindrical.csv",
+            "electron_tables.csv",
+        ],
     );
-    assert_eq!(deterministic_part(&a), deterministic_part(&b));
     assert_eq!(
         json(&outs[0].join("electron_summary.json"))["run"]["threads"],
         1
@@ -1099,13 +1273,6 @@ fn electron_output_is_byte_identical_across_thread_counts() {
         json(&outs[1].join("electron_summary.json"))["run"]["threads"],
         4
     );
-    for f in [
-        "electron_escape_spectra.csv",
-        "electron_deposition_cylindrical.csv",
-        "electron_tables.csv",
-    ] {
-        assert_eq!(read(&outs[0], f), read(&outs[1], f), "{f}");
-    }
 }
 
 #[test]
@@ -1170,15 +1337,14 @@ fn inner_shell_input(name: &str, extra: &str) -> (PathBuf, PathBuf) {
 
 /// `check` and `run` both refuse `input`; the `check` message.
 fn refused(dir: &Path, input: &Path) -> String {
-    for cmd in ["check", "run"] {
-        let mut args = vec![cmd, input.to_str().unwrap()];
-        if cmd == "run" {
-            args.extend(["--out", dir.to_str().unwrap()]);
-        }
-        assert!(!lindhard(&args).status.success(), "{cmd} must refuse");
-    }
+    let checked = lindhard(&["check", input.to_str().unwrap()]);
+    assert!(!checked.status.success(), "check must refuse");
+    assert!(
+        !run_raw(input, dir, &[]).status.success(),
+        "run must refuse"
+    );
     assert!(!dir.join("electron_summary.json").exists());
-    String::from_utf8_lossy(&lindhard(&["check", input.to_str().unwrap()]).stderr).into_owned()
+    String::from_utf8_lossy(&checked.stderr).into_owned()
 }
 
 const SI_K_L: &str =
@@ -1406,15 +1572,13 @@ fn shipped_tuning_set_is_deterministic_and_equals_an_explicit_override() {
         run(&input, &dir, &["--ions", "300", "--threads", threads]);
         outs.push(dir);
     }
-    let read = |d: &Path, f: &str| std::fs::read_to_string(d.join(f)).unwrap();
     for o in &outs[1..] {
-        assert_eq!(
-            deterministic_part(&read(&outs[0], "summary.json")),
-            deterministic_part(&read(o, "summary.json"))
+        assert_runs_match(
+            &outs[0],
+            o,
+            "summary.json",
+            &["depth_profile.csv", "ions.csv", "escape_spectra.csv"],
         );
-        for f in ["depth_profile.csv", "ions.csv", "escape_spectra.csv"] {
-            assert_eq!(read(&outs[0], f), read(o, f), "{f}");
-        }
     }
     let s = json(&outs[0].join("summary.json"));
     let t = &s["physics"]["tuning"];
@@ -1437,6 +1601,8 @@ fn shipped_tuning_set_is_deterministic_and_equals_an_explicit_override() {
     assert_eq!(s["input"]["physics"]["tuning"], set.name);
 
     // The same run untuned, with E_s = the effective value set explicitly.
+    // Its summary is allowed to differ (it echoes the explicit E_s, not a
+    // tuning block); only its physical CSVs must match.
     let explicit = format!("{text}\n[physics.energies.Cu]\ne_s_ev = {effective:?}\n");
     let dir = scratch("tuning-set-explicit");
     let input = dir.join("input.toml");
@@ -1446,7 +1612,8 @@ fn shipped_tuning_set_is_deterministic_and_equals_an_explicit_override() {
     assert!(e["physics"].get("tuning").is_none());
     assert_eq!(s["results"], e["results"]);
     for f in ["depth_profile.csv", "ions.csv", "escape_spectra.csv"] {
-        assert_eq!(read(&outs[0], f), read(&dir, f), "{f}");
+        let x = std::fs::read_to_string(dir.join(f)).unwrap();
+        assert_eq!(std::fs::read_to_string(outs[0].join(f)).unwrap(), x, "{f}");
     }
 
     // Other beams and unlisted elements are rejected.
@@ -1692,369 +1859,6 @@ fn electron_tables_csv_encodes_material_names() {
     }
 }
 
-// ---- cross-section table cache (`--table-cache`) ---------------------------
-
-const ELECTRON_FILES: [&str; 3] = [
-    "electron_escape_spectra.csv",
-    "electron_deposition_cylindrical.csv",
-    "electron_tables.csv",
-];
-
-/// The summary without the parts a table cache is allowed to change: the
-/// `run` block (timings, threads) and each table's `source` and `cache`.
-fn summary_without_cache_echo(dir: &Path) -> serde_json::Value {
-    let mut s = json(&dir.join("electron_summary.json"));
-    s.as_object_mut().unwrap().remove("run");
-    for m in s["physics"]["materials"].as_array_mut().unwrap() {
-        for t in ["elastic_table", "inelastic_table"] {
-            let o = m[t].as_object_mut().unwrap();
-            assert!(o.remove("source").is_some(), "{t}.source echoed");
-            assert!(o.remove("cache").is_some(), "{t}.cache echoed");
-        }
-    }
-    s
-}
-
-fn table_sources(dir: &Path) -> (String, String) {
-    let s = json(&dir.join("electron_summary.json"));
-    let m = &s["physics"]["materials"][0];
-    (
-        m["elastic_table"]["source"].as_str().unwrap().to_string(),
-        m["inelastic_table"]["source"].as_str().unwrap().to_string(),
-    )
-}
-
-fn cache_files(cache: &Path) -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(cache)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
-    v.sort();
-    v
-}
-
-/// A run that reads its tables from the cache gives the same results, bit
-/// for bit, as one that builds them, at any thread count.
-#[test]
-fn electron_table_cache_reuse_is_bit_identical() {
-    let ex = electron_example();
-    let dir = scratch("electron-cache-reuse");
-    let cache = dir.join("cache");
-    let c = cache.to_str().unwrap();
-    let out = |name: &str| dir.join(name);
-
-    run(&ex, &out("plain"), &["--histories", "80", "--threads", "4"]);
-    run(
-        &ex,
-        &out("miss"),
-        &["--histories", "80", "--threads", "4", "--table-cache", c],
-    );
-    let files = cache_files(&cache);
-    assert_eq!(
-        files.len(),
-        8,
-        "two tables, two hashes, two keys and two lock files: {files:?}"
-    );
-    assert_eq!(
-        files.iter().filter(|f| f.ends_with(".lock")).count(),
-        2,
-        "{files:?}"
-    );
-    assert!(
-        !files.iter().any(|f| f.contains(".tmp.")),
-        "no temporary file is left: {files:?}"
-    );
-    assert!(files
-        .iter()
-        .any(|f| f.starts_with("elastic-") && f.ends_with(".toml")));
-    assert!(files
-        .iter()
-        .any(|f| f.starts_with("inelastic-") && f.ends_with(".key.json")));
-    assert!(files
-        .iter()
-        .any(|f| f.starts_with("elastic-") && f.ends_with(".sha256")));
-    for threads in ["1", "8"] {
-        let o = lindhard(&[
-            "run",
-            ex.to_str().unwrap(),
-            "--out",
-            out(&format!("hit-{threads}")).to_str().unwrap(),
-            "--histories",
-            "80",
-            "--threads",
-            threads,
-            "--table-cache",
-            c,
-        ]);
-        ok(&o);
-        assert!(
-            String::from_utf8_lossy(&o.stderr).contains("tables: 2 read from the cache, 0 built"),
-            "{}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-    }
-    assert_eq!(cache_files(&cache), files, "a hit writes nothing");
-
-    assert_eq!(
-        table_sources(&out("plain")),
-        ("built".into(), "built".into())
-    );
-    assert_eq!(
-        table_sources(&out("miss")),
-        ("built".into(), "built".into())
-    );
-    assert_eq!(
-        table_sources(&out("hit-1")),
-        ("cache".into(), "cache".into())
-    );
-    let plain = json(&out("plain").join("electron_summary.json"));
-    assert!(plain["physics"]["materials"][0]["inelastic_table"]["cache"].is_null());
-    // The example's material has a band, so its inelastic table holds the
-    // rows of the rate refinement (#339) as well: a refined table read back
-    // from the cache gives the same results, bit for bit (below).
-    let energies = |t: &str| {
-        plain["physics"]["materials"][0][t]["energies"]
-            .as_u64()
-            .unwrap()
-    };
-    assert!(
-        energies("inelastic_table") > energies("elastic_table"),
-        "{} vs {}",
-        energies("inelastic_table"),
-        energies("elastic_table")
-    );
-    let miss = json(&out("miss").join("electron_summary.json"));
-    let hit = json(&out("hit-1").join("electron_summary.json"));
-    for t in ["elastic_table", "inelastic_table"] {
-        let (a, b) = (
-            &miss["physics"]["materials"][0][t]["cache"],
-            &hit["physics"]["materials"][0][t]["cache"],
-        );
-        assert_eq!(a, b, "{t}: same file, same SHA-256");
-        assert_eq!(a["sha256"].as_str().unwrap().len(), 64);
-        let path = PathBuf::from(a["path"].as_str().unwrap());
-        assert!(path.starts_with(std::fs::canonicalize(&cache).unwrap()));
-        let key = a["key_sha256"].as_str().unwrap();
-        assert!(path.file_name().unwrap().to_str().unwrap().contains(key));
-    }
-
-    let want = summary_without_cache_echo(&out("plain"));
-    for name in ["miss", "hit-1", "hit-8"] {
-        assert_eq!(summary_without_cache_echo(&out(name)), want, "{name}");
-        for f in ELECTRON_FILES {
-            assert_eq!(
-                std::fs::read(out("plain").join(f)).unwrap(),
-                std::fs::read(out(name).join(f)).unwrap(),
-                "{name}: {f}"
-            );
-        }
-    }
-    // Two cached runs differ only in the run block.
-    let read = |d: &str| std::fs::read_to_string(out(d).join("electron_summary.json")).unwrap();
-    assert_eq!(
-        deterministic_part(&read("hit-1")),
-        deterministic_part(&read("hit-8"))
-    );
-}
-
-/// Writes `text` as the cached table at `path` and records its SHA-256 in the
-/// entry's hash file, as a store would: an edit the hash check cannot see,
-/// to reach the checks behind it.
-fn write_table_and_hash(path: &Path, text: &str) {
-    std::fs::write(path, text).unwrap();
-    std::fs::write(
-        path.with_extension("sha256"),
-        format!(
-            "{}\n",
-            lindhard_cli::table_cache::sha256_hex(text.as_bytes())
-        ),
-    )
-    .unwrap();
-}
-
-/// A run whose physics differs is not served another run's table, and a
-/// cache file that does not match its key or its recorded SHA-256 is refused
-/// with the field or file named.
-#[test]
-fn electron_table_cache_misses_on_changed_physics_and_refuses_bad_files() {
-    let dir = scratch("electron-cache-keys");
-    let ex_dir = electron_example().parent().unwrap().to_path_buf();
-    let src = std::fs::read_to_string(electron_example())
-        .unwrap()
-        .replace(
-            "optical_elf = \"synthetic_plasmon_elf.toml\"",
-            &format!(
-                "optical_elf = {:?}",
-                ex_dir.join("synthetic_plasmon_elf.toml").to_str().unwrap()
-            ),
-        );
-    let input = dir.join("in.toml");
-    let cache = dir.join("cache");
-    let c = cache.to_str().unwrap();
-    let go = |text: &str, name: &str| -> Output {
-        std::fs::write(&input, text).unwrap();
-        lindhard(&[
-            "run",
-            input.to_str().unwrap(),
-            "--out",
-            dir.join(name).to_str().unwrap(),
-            "--histories",
-            "16",
-            "--table-cache",
-            c,
-        ])
-    };
-    ok(&go(&src, "a"));
-    // Per entry: table, hash, key and lock file.
-    assert_eq!(cache_files(&cache).len(), 8);
-
-    // The inelastic table of the example's band material holds the rows of
-    // its rate refinement (#339) besides the run's grid. One whose grid no
-    // longer contains the run's grid (an energy of the grid edited, the
-    // hash with it) is refused; restored, it is read.
-    let ikey = cache_files(&cache)
-        .into_iter()
-        .find(|f| f.starts_with("inelastic-") && f.ends_with(".key.json"))
-        .unwrap();
-    let itable_path = cache.join(ikey.replace(".key.json", ".toml"));
-    let itable = std::fs::read_to_string(&itable_path).unwrap();
-    let first = itable.find("energy_ev = [").unwrap() + "energy_ev = [".len();
-    let end = first + itable[first..].find(',').unwrap();
-    write_table_and_hash(
-        &itable_path,
-        &format!("{}10.5{}", &itable[..first], &itable[end..]),
-    );
-    let o = go(&src, "i");
-    assert!(!o.status.success());
-    let e = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        e.contains("field `energy_ev` does not contain this run's grid"),
-        "{e}"
-    );
-    write_table_and_hash(&itable_path, &itable);
-    ok(&go(&src, "j"));
-    assert_eq!(
-        table_sources(&dir.join("j")),
-        ("cache".into(), "cache".into())
-    );
-
-    // Another band with the same inner potential (so the same table grid):
-    // the inelastic table, built on the band-bottom axis with the band's
-    // minimum excitation energy (#241), is built and stored beside the
-    // first; the elastic table is reused.
-    let fermi = src.replace(
-        "valence_band_width_ev = 10.0, band_gap_ev = 2.0, affinity_ev = 3.0",
-        "valence_band_width_ev = 10.5, band_gap_ev = 2.0, affinity_ev = 2.5",
-    );
-    assert_ne!(fermi, src);
-    ok(&go(&fermi, "b"));
-    assert_eq!(
-        table_sources(&dir.join("b")),
-        ("cache".into(), "built".into())
-    );
-    assert_eq!(cache_files(&cache).len(), 12);
-
-    // A key file edited under its hash name is refused, naming the field.
-    let key = cache_files(&cache)
-        .into_iter()
-        .find(|f| f.starts_with("elastic-") && f.ends_with(".key.json"))
-        .unwrap();
-    let key_path = cache.join(&key);
-    let good = std::fs::read_to_string(&key_path).unwrap();
-    let bad = good.replace("\"kind\":\"elastic\"", "\"kind\":\"inelastic\"");
-    assert_ne!(bad, good);
-    std::fs::write(&key_path, bad).unwrap();
-    let o = go(&src, "c");
-    assert!(!o.status.success());
-    let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("field `kind` differs"), "{e}");
-    std::fs::write(&key_path, &good).unwrap();
-
-    let table_path = cache.join(key.replace(".key.json", ".toml"));
-    let hash_path = cache.join(key.replace(".key.json", ".sha256"));
-    let table = std::fs::read_to_string(&table_path).unwrap();
-    let hash = std::fs::read_to_string(&hash_path).unwrap();
-
-    // One cross-section value edited so the table still parses and
-    // validates: refused by its SHA-256, naming the file.
-    let first = table.find("inverse_mfp_per_m = [").unwrap() + "inverse_mfp_per_m = [".len();
-    let end = first + table[first..].find(',').unwrap();
-    let value: f64 = table[first..end].trim().parse().unwrap();
-    assert!(value > 0.0);
-    let edited = format!("{}{:?}{}", &table[..first], value * 1.5, &table[end..]);
-    lindhard::electron::data::CrossSectionTable::from_toml_str(&edited)
-        .expect("the edited table is still a valid table");
-    std::fs::write(&table_path, &edited).unwrap();
-    let o = go(&src, "g");
-    assert!(!o.status.success());
-    let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("SHA-256"), "{e}");
-    assert!(
-        e.contains(table_path.file_name().unwrap().to_str().unwrap()),
-        "{e}"
-    );
-    std::fs::write(&table_path, &table).unwrap();
-
-    // A missing hash file is an error naming it, not a silent reuse.
-    std::fs::remove_file(&hash_path).unwrap();
-    let o = go(&src, "h");
-    assert!(!o.status.success());
-    let e = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        e.contains(hash_path.file_name().unwrap().to_str().unwrap()),
-        "{e}"
-    );
-    assert!(e.contains("missing"), "{e}");
-    std::fs::write(&hash_path, &hash).unwrap();
-
-    // A table of another cache format version under the key is an error,
-    // not a silent rebuild (its hash rewritten to reach the loader).
-    let line = format!(
-        "format_version = {}",
-        lindhard::electron::data::CACHE_FORMAT_VERSION
-    );
-    assert!(table.contains(&line));
-    write_table_and_hash(&table_path, &table.replace(&line, "format_version = 0"));
-    let o = go(&src, "d");
-    assert!(!o.status.success());
-    let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("version"), "{e}");
-
-    // A table whose grid was edited (and its hash with it) is refused.
-    let first = table.find("energy_ev = [").unwrap() + "energy_ev = [".len();
-    let end = first + table[first..].find(',').unwrap();
-    let edited = format!("{}10.5{}", &table[..first], &table[end..]);
-    write_table_and_hash(&table_path, &edited);
-    let o = go(&src, "e");
-    assert!(!o.status.success());
-    let e = String::from_utf8_lossy(&o.stderr);
-    assert!(e.contains("field `energy_ev`"), "{e}");
-
-    // Restored, it is read again.
-    write_table_and_hash(&table_path, &table);
-    assert_eq!(std::fs::read_to_string(&hash_path).unwrap(), hash);
-    ok(&go(&src, "f"));
-    assert_eq!(
-        table_sources(&dir.join("f")),
-        ("cache".into(), "cache".into())
-    );
-}
-
-#[test]
-fn table_cache_is_refused_for_ion_runs() {
-    let dir = scratch("ion-table-cache");
-    let o = lindhard(&[
-        "run",
-        examples_dir().join("ar_1keV_cu.toml").to_str().unwrap(),
-        "--out",
-        dir.to_str().unwrap(),
-        "--table-cache",
-        dir.join("cache").to_str().unwrap(),
-    ]);
-    assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("electron runs only"));
-}
-
 /// The electron example with a `[electron.tally.psf]` table appended and its
 /// data files copied beside the input.
 fn electron_psf_input(name: &str, psf: &str) -> (PathBuf, PathBuf) {
@@ -2127,15 +1931,12 @@ fn electron_psf_output_is_byte_identical_across_thread_counts() {
         run(&input, &out, &["--histories", "80", "--threads", threads]);
         outs.push(out);
     }
-    let read = |d: &Path, f: &str| std::fs::read_to_string(d.join(f)).unwrap();
-    for f in ["electron_psf_profile.csv", "electron_psf_parameters.csv"] {
-        assert_eq!(read(&outs[0], f), read(&outs[1], f), "{f}");
-    }
-    let (a, b) = (
-        read(&outs[0], "electron_summary.json"),
-        read(&outs[1], "electron_summary.json"),
+    assert_runs_match(
+        &outs[0],
+        &outs[1],
+        "electron_summary.json",
+        &["electron_psf_profile.csv", "electron_psf_parameters.csv"],
     );
-    assert_eq!(deterministic_part(&a), deterministic_part(&b));
 }
 
 #[test]

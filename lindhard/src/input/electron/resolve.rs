@@ -4,27 +4,29 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
+use crate::electron::beam::{BeamProfile, BeamSpread};
 use crate::electron::boundary::{BandModel, BandStructure};
 use crate::electron::data::{OpticalElf, Subshell, SubshellBindingTable};
 use crate::electron::elastic::corrections::{CorrelationPolarization, PolarizationCutoff};
 use crate::electron::elastic::table::DEFAULT_MAX_ENERGY_EV;
 use crate::electron::inelastic::{FitWeighting, MerminFitOptions, PennAlgorithm, MAX_OSCILLATORS};
 use crate::electron::phonon::{FrohlichPhonon, InsulatorChannels, PolaronTrapping, Sio2LoMode};
-use crate::electron::secondary::SecondaryModel;
+use crate::electron::secondary::{KieftBoschOptions, SecondaryModel};
 use crate::electron::transport::{
-    BeamProfile, BeamSpread, BoundaryModel, CutoffReference, EscapeRule, Primary, TransportConfig,
+    BoundaryModel, CutoffReference, EscapeRule, Primary, TransportConfig,
 };
 use crate::elements::element_by_symbol;
 use crate::geometry::Stack;
-use crate::input::{divergence_from_spec, invalid, resolve_material, InputError, ResolvedLayer};
+use crate::input::{
+    divergence_from_spec, invalid, planar_stack, read_data_file, InputError, PlanarLayers,
+    ResolvedLayer,
+};
 use crate::ion::crystal::Divergence;
 use crate::material::Material;
 use crate::tally::{
-    BeamProfile as ExposureBeamProfile, Binning, CartesianGrid, CylindricalGrid, DepthDoseConfig,
-    DoseConfig, ElectronTallyConfig, ExposureConfig, ExposureVolume, InterfaceRefine,
-    LogRadialBinning, PsfConfig, PsfModel, PsfNormalization, VolumeShape, VoxelTallyGrid,
+    Binning, CartesianGrid, CylindricalGrid, DepthDoseConfig, DoseConfig, ElectronTallyConfig,
+    ExposureConfig, ExposureVolume, InterfaceRefine, LogRadialBinning, PsfConfig, PsfModel,
+    PsfNormalization, VolumeShape, VoxelTallyGrid,
 };
 
 use super::resolved::*;
@@ -39,37 +41,49 @@ fn finite_pos(v: f64) -> bool {
     v.is_finite() && v > 0.0
 }
 
+/// `spec` as a [`BeamProfile`] in metres. Each size goes through
+/// `size(field, value_nm)`, so every caller keeps its own error key and its
+/// own strength of check: `[electron.beam.profile]` demands finite and
+/// positive sizes, while `[electron.tally.exposure]` demands only finite
+/// ones and leaves positivity to `crate::tally::exposure`'s own check.
+fn beam_profile_from_spec(
+    spec: BeamProfileSpec,
+    size: impl Fn(&str, f64) -> Result<f64, InputError>,
+) -> Result<BeamProfile, InputError> {
+    Ok(match spec {
+        BeamProfileSpec::Point => BeamProfile::Point,
+        BeamProfileSpec::Gaussian { sigma_nm } => BeamProfile::Gaussian {
+            sigma_m: size("sigma_nm", sigma_nm)?,
+        },
+        BeamProfileSpec::Disc { radius_nm } => BeamProfile::Disc {
+            radius_m: size("radius_nm", radius_nm)?,
+        },
+        BeamProfileSpec::Rectangle {
+            width_y_nm,
+            width_z_nm,
+        } => BeamProfile::Rectangle {
+            width_y_m: size("width_y_nm", width_y_nm)?,
+            width_z_m: size("width_z_nm", width_z_nm)?,
+        },
+    })
+}
+
 /// Validate the landing point, profile and divergence of `[electron.beam]`.
 fn resolve_beam_spread(b: &ElectronBeamSpec) -> Result<BeamSpread, InputError> {
     if !b.landing_nm.iter().all(|v| v.is_finite()) {
         return Err(invalid("electron.beam.landing_nm", "must be finite"));
     }
-    let size = |field: &str, v: f64| {
-        if finite_pos(v) {
-            Ok(v * NM)
-        } else {
-            Err(invalid(
-                format!("electron.beam.profile.{field}"),
-                "must be finite and positive",
-            ))
-        }
-    };
-    let profile = match b.profile {
-        None | Some(BeamProfileSpec::Point) => BeamProfile::Point,
-        Some(BeamProfileSpec::Gaussian { sigma_nm }) => BeamProfile::Gaussian {
-            sigma_m: size("sigma_nm", sigma_nm)?,
-        },
-        Some(BeamProfileSpec::Disc { radius_nm }) => BeamProfile::Disc {
-            radius_m: size("radius_nm", radius_nm)?,
-        },
-        Some(BeamProfileSpec::Rectangle {
-            width_y_nm,
-            width_z_nm,
-        }) => BeamProfile::Rectangle {
-            width_y_m: size("width_y_nm", width_y_nm)?,
-            width_z_m: size("width_z_nm", width_z_nm)?,
-        },
-    };
+    let profile =
+        beam_profile_from_spec(b.profile.unwrap_or(BeamProfileSpec::Point), |field, v| {
+            if finite_pos(v) {
+                Ok(v * NM)
+            } else {
+                Err(invalid(
+                    format!("electron.beam.profile.{field}"),
+                    "must be finite and positive",
+                ))
+            }
+        })?;
     let divergence = match &b.divergence {
         None => Divergence::None,
         Some(d) => divergence_from_spec(d, "electron.beam.divergence")?,
@@ -90,34 +104,6 @@ fn with_valence_binding(
         None => Ok(band),
         Some(b) => band.with_valence_binding_ev(b),
     }
-}
-
-fn read_data_file(
-    base_dir: &Path,
-    field: &str,
-    path: &str,
-) -> Result<(String, DataFile), InputError> {
-    let joined = base_dir.join(path);
-    let bytes = std::fs::read(&joined)
-        .map_err(|e| invalid(field, format!("cannot read {}: {e}", joined.display())))?;
-    let text = String::from_utf8(bytes.clone()).map_err(|_| {
-        invalid(
-            field,
-            format!("{} is not valid UTF-8 text", joined.display()),
-        )
-    })?;
-    let sha256 = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Ok((
-        text,
-        DataFile {
-            path: path.to_string(),
-            resolved_path: std::fs::canonicalize(&joined).unwrap_or(joined),
-            sha256,
-        },
-    ))
 }
 
 fn binning_nm(field: &str, b: &BinsNm) -> Result<Binning, InputError> {
@@ -234,10 +220,10 @@ fn resolve_transport(
             let mc = t.momentum_conservation.unwrap_or(true);
             echo.electron.transport.instantaneous_momentum = Some(im);
             echo.electron.transport.momentum_conservation = Some(mc);
-            SecondaryModel::KieftBosch {
+            SecondaryModel::KieftBosch(KieftBoschOptions {
                 instantaneous_momentum: im,
                 momentum_conservation: mc,
-            }
+            })
         }
     };
     let boundary = match t.boundary {
@@ -636,41 +622,9 @@ impl ElectronInput {
                 "needs at least one [[target.layers]] entry or a substrate",
             ));
         }
-        let mut layers = Vec::new();
-        let mut fields = Vec::new();
-        let mut thick = Vec::new();
-        for (i, l) in tg.layers.iter().enumerate() {
-            let field = format!("target.layers[{i}]");
-            if !finite_pos(l.thickness_nm) {
-                return Err(invalid(
-                    format!("{field}.thickness_nm"),
-                    format!("{} nm must be finite and positive", l.thickness_nm),
-                ));
-            }
-            let f = format!("{field}.material");
-            layers.push(resolve_material(&self.materials, &f, &l.material)?);
-            fields.push(f);
-            thick.push(l.thickness_nm * NM);
-        }
-        if let Some(sub) = &tg.substrate {
-            layers.push(resolve_material(&self.materials, "target.substrate", sub)?);
-            fields.push("target.substrate".to_string());
-        }
-        let substrate = tg.substrate.as_ref().map(|_| {
-            layers
-                .last()
-                .expect("substrate pushed last")
-                .material
-                .clone()
-        });
-        let finite: Vec<(Material, f64)> = layers
-            .iter()
-            .zip(&thick)
-            .map(|(l, &t)| (l.material.clone(), t))
-            .collect();
-        let stack =
-            Stack::new(finite, substrate).map_err(|err| invalid("target", err.to_string()))?;
-        Ok((stack, layers, fields))
+        let planar = PlanarLayers::resolve(&self.materials, tg)?;
+        let stack = planar_stack(&planar.layers, &planar.thick)?;
+        Ok((stack, planar.layers, planar.fields))
     }
 
     /// Electron data, one entry per material name the target uses. Returns
@@ -934,15 +888,7 @@ impl ElectronInput {
                 Err(invalid(format!("{k}.{key}"), "must be finite"))
             }
         };
-        let beam = match x.beam {
-            ExposureBeamSpec::Point => ExposureBeamProfile::Point,
-            ExposureBeamSpec::Gaussian { sigma_nm } => ExposureBeamProfile::Gaussian {
-                sigma_m: nm("beam.sigma_nm", sigma_nm)?,
-            },
-            ExposureBeamSpec::UniformDisc { radius_nm } => ExposureBeamProfile::UniformDisc {
-                radius_m: nm("beam.radius_nm", radius_nm)?,
-            },
-        };
+        let beam = beam_profile_from_spec(x.beam, |field, v| nm(&format!("beam.{field}"), v))?;
         let mut volumes = Vec::new();
         for (i, v) in x.volumes.iter().enumerate() {
             let key = format!("volumes[{i}]");
@@ -1218,7 +1164,7 @@ fn resolve_inner_shells(
             continue;
         }
         let z = c.z();
-        let sym = crate::elements::element(z).map_or("?", |e| e.symbol);
+        let sym = crate::elements::symbol(z);
         if binding.atom(z).is_none() {
             return Err(invalid(
                 format!("{field}.binding"),

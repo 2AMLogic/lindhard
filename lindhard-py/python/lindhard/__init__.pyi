@@ -1,29 +1,4 @@
-from ._lindhard import (
-    FATE_NAMES as FATE_NAMES,
-    Beam as Beam,
-    DynamicRunResult as DynamicRunResult,
-    Element as Element,
-    ElectronRun as ElectronRun,
-    ElectronRunResult as ElectronRunResult,
-    Histogram as Histogram,
-    InputError as InputError,
-    Layer as Layer,
-    LindhardError as LindhardError,
-    Material as Material,
-    Physics as Physics,
-    Run as Run,
-    RunError as RunError,
-    RunResult as RunResult,
-    Tally as Tally,
-    Target as Target,
-    __version__ as __version__,
-    area_dose as area_dose,
-    exposure_dose as exposure_dose,
-    exposure_direct as exposure_direct,
-    exposure_dose_grid as exposure_dose_grid,
-    iso_contours as iso_contours,
-    read_damage_export as read_damage_export,
-)
+from ._lindhard import *
 
 __all__ = [
     "FATE_NAMES",
@@ -32,6 +7,7 @@ __all__ = [
     "ElectronRun",
     "ElectronRunResult",
     "Element",
+    "EnergyHistogram",
     "Histogram",
     "InputError",
     "Layer",

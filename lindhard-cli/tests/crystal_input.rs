@@ -3,20 +3,12 @@
 //! leaves amorphous inputs and amorphous layers untouched, and is diagnosed
 //! by `check` before transport.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-use lindhard::input::Input;
-use lindhard::ion::bca::{Bca, CrystalTarget, Thermal};
+use lindhard::ion::bca::Thermal;
 use lindhard::ion::crystal::debye::THETA_D_SI;
-use lindhard::ion::crystal::{Lattice, Orientation};
-use lindhard::ion::potential::Potential;
-use lindhard::ion::scattering::ScatteringTable;
-use lindhard::tally::IonTally;
-use lindhard_cli::output::{self, RunInfo};
-use lindhard_cli::sim::{simulate, Simulation};
-use lindhard_cli::tally::{ion_tally_config, CliTally};
-use serde_json::Value;
+use lindhard_cli::sim::simulate;
+
+mod common;
+use common::{check, direct_simulation, resolve, si_001_target, summary};
 
 const AMORPHOUS: &str = r#"
 [beam]
@@ -57,72 +49,16 @@ fn crystal_input() -> String {
     format!("{AMORPHOUS}{CRYSTAL}")
 }
 
-fn resolve(text: &str) -> lindhard::input::Resolved {
-    Input::from_toml_str(text).unwrap().resolve().unwrap()
-}
-
-fn summary(r: &lindhard::input::Resolved, s: &Simulation) -> Value {
-    let text = output::summary_json(r, &s.table, &s.tally, &s.report, &s.crystals, s.info).unwrap();
-    let mut v: Value = serde_json::from_str(&text).unwrap();
-    v.as_object_mut().unwrap().remove("run");
-    v
-}
-
-/// The engine set up by hand: Si lattice, (001) cut, [010] reference, the
-/// beam's tilt and azimuth, 300 K with the cited Debye temperature.
-fn direct(r: &lindhard::input::Resolved, threads: usize) -> Simulation {
-    let pot = Potential::new(r.screening, f64::from(r.beam.ion.z()), 14.0)
-        .with_length(r.screening_length);
-    let table = ScatteringTable::build(&pot, &r.table_spec);
-    let lattice = Lattice::silicon();
-    let orientation = Orientation::new(
-        &lattice,
-        [0, 0, 1],
-        [0, 1, 0],
-        7f64.to_radians(),
-        22f64.to_radians(),
-        0.0,
-    )
-    .unwrap();
-    let target =
-        CrystalTarget::new(lattice, orientation).with_thermal(Thermal::new(300.0, THETA_D_SI));
-    let stopping = r.stopping_model();
-    let bca = Bca::new(r.beam, &r.stack, r.config, &*stopping, &table)
+/// The engine set up by hand: the shared Si `(001)` target at 300 K with
+/// the cited Debye temperature.
+fn direct(r: &lindhard::input::Resolved, threads: usize) -> lindhard_cli::sim::Simulation {
+    direct_simulation(r, threads, |bca| {
+        bca.with_crystal(
+            si_001_target().with_thermal(Thermal::new(300.0, THETA_D_SI)),
+            &[0],
+        )
         .unwrap()
-        .with_crystal(target, &[0])
-        .unwrap();
-    let crystals = bca.crystal_metadata();
-    let proto = IonTally::new(&r.stack, &bca.species_z(), ion_tally_config(r).unwrap()).unwrap();
-    let t = &r.input.tally;
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .unwrap();
-    let tally = pool
-        .install(|| {
-            bca.run(|| {
-                CliTally::new(
-                    t.depth_bin_nm * 1e-9,
-                    t.depth_bins,
-                    t.per_ion,
-                    proto.clone(),
-                )
-            })
-        })
-        .unwrap();
-    let report = tally.ion.report(t.dual_pearson);
-    Simulation {
-        tally,
-        table,
-        report,
-        crystals,
-        info: RunInfo {
-            threads,
-            table_build_s: 0.0,
-            transport_s: 0.0,
-            ions_per_s: 0.0,
-        },
-    }
+    })
 }
 
 #[test]
@@ -180,23 +116,8 @@ fn crystal_changes_the_physics_but_amorphous_input_does_not_gain_the_field() {
         "the crystal engine was actually used"
     );
     // The amorphous summary equals the one of the amorphous engine run by hand.
-    let pot = Potential::new(ra.screening, 5.0, 14.0).with_length(ra.screening_length);
-    let table = ScatteringTable::build(&pot, &ra.table_spec);
-    let stopping = ra.stopping_model();
-    let bca = Bca::new(ra.beam, &ra.stack, ra.config, &*stopping, &table).unwrap();
-    let proto = IonTally::new(&ra.stack, &bca.species_z(), ion_tally_config(&ra).unwrap()).unwrap();
-    let t = &ra.input.tally;
-    let tally = bca
-        .run(|| {
-            CliTally::new(
-                t.depth_bin_nm * 1e-9,
-                t.depth_bins,
-                t.per_ion,
-                proto.clone(),
-            )
-        })
-        .unwrap();
-    assert_eq!(tally.finals, a.tally.finals);
+    let amorphous = direct_simulation(&ra, 1, |bca| bca);
+    assert_eq!(amorphous.tally.finals, a.tally.finals);
 }
 
 const OVERLAYER: &str = r#"
@@ -277,33 +198,6 @@ fn unverified_electronic_constants_flag_is_preserved() {
             .get("electronic_constants_unverified")
             .is_none()
     );
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("lindhard-cli-tests")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
-
-/// `lindhard check` on `text`: (success, stderr).
-fn check(name: &str, text: &str) -> (bool, String) {
-    let p = scratch(name).join("in.toml");
-    std::fs::write(&p, text).unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_lindhard"))
-        .args(["check", p.to_str().unwrap()])
-        .output()
-        .unwrap();
-    (
-        o.status.success(),
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
-        ),
-    )
 }
 
 #[test]

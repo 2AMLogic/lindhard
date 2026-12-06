@@ -9,14 +9,15 @@ use lindhard::input::electron::ElectronInput;
 use lindhard::tally::VoxelReport;
 use lindhard_cli::electron::{damage_export_csv, simulate_electron};
 
+mod common;
+use common::scratch;
+
 const VOXEL: &str = "\n[electron.tally.voxel]\norigin_nm = [0.0, -500.0, -500.0]\n\
 spacing_nm = [300.0, 500.0, 500.0]\ndims = [5, 2, 2]\n";
 
 fn setup(name: &str) -> (PathBuf, String) {
     let ex = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/electron");
-    let dir = std::env::temp_dir().join(format!("lindhard-evoxel-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch(&format!("evoxel-{name}"));
     std::fs::copy(
         ex.join("synthetic_plasmon_elf.toml"),
         dir.join("synthetic_plasmon_elf.toml"),
@@ -44,6 +45,14 @@ fn electron_voxel_export_balances_is_deterministic_and_optional() {
 
     let (back, prov) = VoxelReport::read_export_csv(&csv1).unwrap();
     assert_eq!(prov.engine, "electron");
+    assert_eq!(prov.producer, "lindhard");
+    assert!(csv1.starts_with("# damage export v2\n"));
+    // Every occupied voxel carries a computed, non-negative mass (slab target).
+    assert!(back
+        .voxels
+        .iter()
+        .all(|v| v.mass_kg.is_some_and(|m| m >= 0.0)));
+    assert!(back.voxels.iter().any(|v| v.mass_kg.unwrap() > 0.0));
     assert_eq!(back.histories, 30);
     let total = back.grand_totals().deposited_ev();
     let budget = s1.report.budget.deposited_ev;

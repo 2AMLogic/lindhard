@@ -13,10 +13,13 @@
 //! "Boltzmann constant", "Avogadro constant", "vacuum electric permittivity",
 //! "fine-structure constant", "electron mass", "proton mass", "atomic mass
 //! constant", "Bohr radius", "Hartree energy", "electron mass energy
-//! equivalent"). Every stored value equals the listed one. [`HBAR`] and
-//! [`COULOMB_E2`] are not stored values but expressions of the stored ones;
-//! the tests check them, and four stored values, against other rows of the
-//! same listing.
+//! equivalent"), and verified on 2026-12-03 (#975) against Table XXXIII,
+//! pp. 51–55 of the paper itself (`arXiv:2409.03787v1`): `c`, `ε₀`, `h`, `ħ`,
+//! `e`, `α`, `a₀`, `E_h` on p. 51; `m_e` and `m_e c²` on p. 52; `m_p` on
+//! p. 53; `N_A`, `k`, `m_u` and `M_u` on p. 55. Every stored value equals the
+//! listed one. [`HBAR`] and [`COULOMB_E2`] are not stored values but
+//! expressions of the stored ones; the tests check them, and four stored
+//! values, against other rows of the same listing.
 
 /// Elementary charge `e`, C. CODATA 2022: 1.602 176 634e-19 (exact).
 pub const ELEMENTARY_CHARGE: f64 = 1.602_176_634e-19;

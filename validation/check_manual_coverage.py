@@ -41,8 +41,8 @@ ENUMS: list[tuple[str, str, str | None]] = [
     ("lindhard/src/ion/stopping/bethe.rs", "EffectiveCharge", None),
     ("lindhard/src/ion/stopping/straggling.rs", "StragglingModel", None),
     ("lindhard/src/input/schema.rs", "FreePathChoice", "free_path"),
-    ("lindhard/src/ion/bca/mod.rs", "MeanFreePath", None),
-    ("lindhard/src/ion/bca/mod.rs", "ElectronicLoss", None),
+    ("lindhard/src/ion/bca/types.rs", "MeanFreePath", None),
+    ("lindhard/src/ion/bca/types.rs", "ElectronicLoss", None),
     ("lindhard/src/ion/dynamic.rs", "Relaxation", None),
 ]
 

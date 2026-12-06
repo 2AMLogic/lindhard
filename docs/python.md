@@ -16,7 +16,7 @@ are in `lindhard-py/python/lindhard/`.
 | `Physics` | The `[physics]` table: models (as the TOML names), cutoffs, energy overrides |
 | `Tally` | The `[tally]` table (CLI defaults) |
 | `Run` | Beam, target, physics, tally, `ions`, `seed`, `threads`, named `materials` and `stopping_tables`; `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`, `run_dynamic()` |
-| `RunResult` | `depth`, `lateral_y`, `lateral_z`, `radial`, `vacancies`, `interstitials`, `replacements` (each a `Histogram` with `edges`, `counts`, `density`, `underflow`, `overflow`), `escapes`, `ions` (final state of each primary), `summary()` (dict), `write(dir)` |
+| `RunResult` | `depth`, `lateral_y`, `lateral_z`, `radial`, `vacancies`, `interstitials`, `replacements` (each a `Histogram` with `edges`, `counts`, `density`, `underflow`, `overflow`), `energy_profile` (`{"electronic", "lattice", "recoil"}`, each an `EnergyHistogram` with `edges`, `energy`, `density`, `underflow`, `overflow`: energy by depth as in `energy_profile.csv`), `escapes`, `ions` (final state of each primary), `summary()` (dict), `write(dir)` |
 | `ElectronRun` | An electron input (an `[electron]` table): `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`; settable `histories`, `seed`, `threads`, `base_dir` |
 | `ElectronRunResult` | Result of `ElectronRun.run()`: `escape_spectra`, `cartesian`, `cylindrical`, `damage_export()`, `summary()` (dict), `summary_json()` |
 | `DynamicRunResult` | Result of `Run.run_dynamic()`: `species`, `steps` (per-step arrays), `composition` (per-step slab profiles), `summary()` (dict), `write(dir)` |
@@ -165,10 +165,13 @@ run (`ElectronRun`) gives the same from an `[electron.tally.voxel]` table
 Keys: `origin_m`, `spacing_m` (3-vectors, m), `dims`, `histories`,
 `species_z` (list), the `(nx, ny, nz)` arrays `implanted`, `displacements`
 (integer counts) and `electronic_ev`, `lattice_ev`, `rest_ev`, `deposited_ev`
-(eV), the `(nspecies, nx, ny, nz)` integer arrays `vacancies`, `interstitials`,
+(eV), `mass_kg` (the target mass in each occupied voxel, kg; NaN where the
+mass is unavailable and in unoccupied voxels), the `(nspecies, nx, ny, nz)` integer arrays `vacancies`, `interstitials`,
 `replacements`, `outside` (the same fields summed outside the grid, plus
-`defects` of shape `(nspecies, 3)`) and `provenance` (`engine`, `seed`,
-`lindhard_version`, `input_sha256`, `format_version`). Unoccupied voxels are 0.
+`defects` of shape `(nspecies, 3)`) and `provenance` (`producer`, `engine`,
+`seed`, `lindhard_version`, `input_sha256`, `format_version`, currently 2).
+Unoccupied voxels are 0 in every array except `mass_kg`. `read_damage_export`
+raises `InputError` for a version 1 file or any version it does not know.
 Electron voxel maps use the same file format (`species_z` empty); the electron
 Python run does not yet configure a voxel grid, so only the reader applies to
 them there.

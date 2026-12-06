@@ -133,7 +133,7 @@ impl Target {
     pub fn label(&self) -> &str {
         match self {
             // `parse` only builds elements that exist.
-            Self::Element(z) => element(*z).map_or("?", |e| e.symbol),
+            Self::Element(z) => crate::elements::symbol(*z),
             Self::Compound { formula, .. } => formula,
         }
     }
@@ -758,7 +758,7 @@ pub fn compare(
                     measured_ev_1e15_cm2: meas,
                     relative,
                     absolute_ev_1e15_cm2: absolute,
-                    pull: (p.sigma_ev_1e15_cm2 > 0.0).then(|| absolute / p.sigma_ev_1e15_cm2),
+                    pull: (p.sigma_ev_1e15_cm2 > 0.0).then_some(absolute / p.sigma_ev_1e15_cm2),
                 });
                 systems[slot].1.push(relative);
             }

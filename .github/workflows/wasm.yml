@@ -1,9 +1,10 @@
 name: wasm
 
 # Builds the WebAssembly package of lindhard-wasm and tests it under Node
-# against the native build: the same 10^4-ion B into Si case and seed, checked
-# against lindhard-wasm/tests/b_5keV_si.golden.json with the tolerance stated
-# in lindhard-wasm/tests/parity.rs (the native side of the test runs in the
+# against the native build: the same 10^4-ion B into Si case
+# (lindhard-wasm/tests/b_5keV_si.toml) and seed, checked against
+# lindhard-wasm/tests/b_5keV_si.golden.json with the tolerance stated in
+# lindhard-wasm/tests/parity.rs (the native side of the test runs in the
 # `rust` job of ci.yml). The same step runs the Simulation session through the
 # WASM build against lindhard-wasm/tests/as_50keV_si_sio2.golden.json
 # (tests/session.rs is the native side), and the log reports the size of the
@@ -39,8 +40,8 @@ jobs:
       # Must equal the `=` pin on wasm-bindgen in lindhard-wasm/Cargo.toml: the
       # command-line tool refuses a module built by another version. One pin
       # for the whole job: the URL and the checksum both read it.
-      WASM_BINDGEN_VERSION: "0.2.129"
-      WASM_BINDGEN_SHA256: "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e"
+      WASM_BINDGEN_VERSION: "0.2.130"
+      WASM_BINDGEN_SHA256: "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -64,7 +65,7 @@ jobs:
         env:
           LINDHARD_WASM_PKG: ${{ runner.temp }}/lindhard-wasm-node
       - name: simulator form model and worker protocol
-        run: node --test lindhard-wasm/tests/node/toml_model.test.mjs lindhard-wasm/tests/node/worker.test.mjs lindhard-wasm/tests/node/run_view.test.mjs lindhard-wasm/tests/node/plots.test.mjs
+        run: node --test lindhard-wasm/tests/node/toml_model.test.mjs lindhard-wasm/tests/node/worker.test.mjs lindhard-wasm/tests/node/run_view.test.mjs lindhard-wasm/tests/node/plots.test.mjs lindhard-wasm/tests/node/sw.test.mjs
       - name: build the browser package
         run: lindhard-wasm/build.sh web "$RUNNER_TEMP/lindhard-wasm-web"
       - name: report the size of the browser module

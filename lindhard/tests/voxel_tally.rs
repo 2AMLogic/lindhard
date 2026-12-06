@@ -7,10 +7,9 @@ use std::path::PathBuf;
 
 use lindhard::geometry::{Boundary, Stack, VoxelGrid};
 use lindhard::ion::bca::{
-    Bca, BcaConfig, BcaTally, Beam, ElectronicChannel, EnergyBudget, Particle, SummaryTally,
+    Bca, BcaConfig, BcaTally, ElectronicChannel, EnergyBudget, Particle, SummaryTally,
 };
 use lindhard::ion::stopping::lindhard_scharff::LindhardScharff;
-use lindhard::ion::stopping::Ion;
 use lindhard::tally::Binning;
 use lindhard::tally::{
     ExportProvenance, IonTally, IonTallyConfig, SpeciesDefects, VoxelCell, VoxelRecord,
@@ -20,18 +19,10 @@ use lindhard::tally::{
 const NM: f64 = 1e-9;
 
 mod common;
+use common::boron_2kev as beam;
 use common::si_with_surface_binding as si;
+use common::with_threads;
 use common::zbl_si_table as table;
-
-fn beam(count: u64) -> Beam {
-    Beam {
-        ion: Ion::new(5).unwrap(),
-        energy_ev: 2.0e3,
-        polar_rad: 0.3,
-        azimuth_rad: 0.0,
-        count,
-    }
-}
 
 /// `nx` voxels of 1 nm along depth in front of vacuum, `2 x 2` transverse
 /// voxels of 20 nm with periodic sides: laterally uniform.
@@ -184,13 +175,7 @@ fn matches_the_ion_tally_of_the_layer_engine() {
 #[test]
 fn results_are_bit_identical_across_thread_counts() {
     let grid = column(12);
-    let run = |threads: usize| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| run_both(&grid, 400, 16).voxel.report())
-    };
+    let run = |threads: usize| with_threads(threads, || run_both(&grid, 400, 16).voxel.report());
     let r1 = run(1);
     assert!(r1.voxels.len() > 10 && r1.totals().displacements > 0);
     for n in [2, 8] {
@@ -343,6 +328,7 @@ fn fixture() -> VoxelReport {
             rest_ev: r,
         },
         defects: Vec::new(),
+        mass_kg: None,
     };
     VoxelReport {
         grid,
@@ -562,13 +548,7 @@ fn without_following_recoils_there_are_no_replacements() {
 
 #[test]
 fn per_element_defects_are_identical_across_thread_counts() {
-    let run = |threads: usize| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| run_defects(true, 300, 16).0)
-    };
+    let run = |threads: usize| with_threads(threads, || run_defects(true, 300, 16).0);
     let r1 = run(1);
     assert!(r1.grand_defect_totals().iter().any(|d| d.vacancies > 0));
     for n in [2, 8] {
@@ -618,22 +598,22 @@ fn damage_export_round_trips_with_provenance_for_species_and_plain_reports() {
     for (engine, r) in [("ion", species), ("electron", plain), ("ion", empty)] {
         let p = provenance(engine);
         let text = r.to_export_csv(&p);
-        assert!(text.starts_with("# lindhard damage export v1\n"));
+        assert!(text.starts_with("# damage export v2\n"));
+        assert!(!text.contains("units"), "v2 has no units key");
+        assert!(text.contains(",deposited_ev,mass_kg"));
         for key in [
-            "# format_version = 1",
+            "# format_version = 2",
+            "# producer = lindhard",
             "# engine = ",
             "# lindhard_version = ",
             "# seed = 3340",
             "# input_sha256 = ",
-            "# units = length=m; energy=eV; counts=1",
         ] {
             assert!(text.contains(key), "{key}");
         }
         let (back, p2) = VoxelReport::read_export_csv(&text).unwrap();
         assert_eq!(back, r);
         assert_eq!(p2, p);
-        // The plain reader accepts the same file.
-        assert_eq!(VoxelReport::read_csv(&text).unwrap(), r);
         // Deterministic.
         assert_eq!(text, r.to_export_csv(&p));
     }
@@ -647,6 +627,163 @@ fn damage_export_reader_refuses_files_without_provenance() {
     let text = r.to_export_csv(&provenance("ion"));
     let no_seed = text.replace("# seed = 3340\n", "");
     assert!(VoxelReport::read_export_csv(&no_seed).is_err());
-    let v9 = text.replace("format_version = 1", "format_version = 9");
-    assert!(VoxelReport::read_export_csv(&v9).is_err());
+    let v9 = text.replace("format_version = 2", "format_version = 9");
+    let err = VoxelReport::read_export_csv(&v9).unwrap_err().to_string();
+    assert!(err.contains("unsupported damage-export version 9"), "{err}");
+    let no_producer = text.replace("# producer = lindhard\n", "");
+    assert!(VoxelReport::read_export_csv(&no_producer).is_err());
+}
+
+#[test]
+fn damage_export_reader_refuses_v1_files_and_unknown_versions() {
+    // An authentic v1 file: v1 banner and header (with `units`), v1 columns.
+    let v1 = "# lindhard damage export v1\n# format_version = 1\n# engine = electron\n\
+        # lindhard_version = 0.0.1\n# seed = 3\n# input_sha256 = ab\n\
+        # units = length=m; energy=eV; counts=1\n# origin_m = 0e0,0e0,0e0\n\
+        # spacing_m = 1e-9,1e-9,1e-9\n# dims = 1,1,1\n# histories = 1\n\
+        # outside = 0,0,0e0,0e0,0e0\n\
+        i,j,k,x_m,y_m,z_m,implanted,displacements,electronic_ev,lattice_ev,rest_ev,deposited_ev\n\
+        0,0,0,5e-10,5e-10,5e-10,0,0,1e0,0e0,0e0,1e0\n";
+    let err = VoxelReport::read_export_csv(v1).unwrap_err().to_string();
+    assert!(err.contains("unsupported damage-export version 1"), "{err}");
+    // A future banner is refused as unsupported, not misparsed.
+    let v3 = v1.replace("# lindhard damage export v1", "# damage export v3");
+    let err = VoxelReport::read_export_csv(&v3).unwrap_err().to_string();
+    assert!(err.contains("unsupported damage-export version 3"), "{err}");
+    // A v2 banner over a v1 version key is refused before the rows are read.
+    let mixed = v1.replace("# lindhard damage export v1", "# damage export v2");
+    let err = VoxelReport::read_export_csv(&mixed)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("unsupported damage-export version 1"), "{err}");
+}
+
+#[test]
+fn damage_export_distinguishes_zero_mass_from_unavailable() {
+    let mut r = fixture();
+    assert!(r.voxels.len() >= 2);
+    r.voxels[0].mass_kg = Some(0.0);
+    r.voxels[1].mass_kg = Some(1.25e-21);
+    for v in r.voxels.iter_mut().skip(2) {
+        v.mass_kg = None;
+    }
+    let text = r.to_export_csv(&provenance("electron"));
+    let (back, _) = VoxelReport::read_export_csv(&text).unwrap();
+    assert_eq!(back.voxels[0].mass_kg, Some(0.0));
+    assert_eq!(back.voxels[1].mass_kg, Some(1.25e-21));
+    assert!(back.voxels.iter().skip(2).all(|v| v.mass_kg.is_none()));
+    assert_eq!(back, r);
+    // The standalone CSV has no mass column.
+    assert!(!r.to_csv().contains("mass_kg"));
+}
+
+// ---- per-voxel mass (#903) ----
+
+mod mass {
+    use super::*;
+    use lindhard::geometry::{Csg, CsgGeometry};
+    use lindhard::material::Material;
+
+    fn carbon() -> Material {
+        Material::from_atom_fractions(&[(6, 1.0)], None).unwrap()
+    }
+
+    /// A report whose occupied voxels are the given indices.
+    fn report_at(grid: VoxelTallyGrid, indices: &[[usize; 3]]) -> VoxelReport {
+        let mut r = fixture();
+        r.grid = grid;
+        r.voxels = indices
+            .iter()
+            .map(|&index| VoxelRecord {
+                index,
+                cell: VoxelCell::default(),
+                defects: Vec::new(),
+                mass_kg: None,
+            })
+            .collect();
+        r
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-12 * b.abs().max(f64::MIN_POSITIVE)
+    }
+
+    #[test]
+    fn single_material_slab_is_density_times_volume() {
+        let stack = Stack::semi_infinite(si());
+        let grid = VoxelTallyGrid::new([0.0; 3], [NM; 3], [4, 2, 2]).unwrap();
+        let mut r = report_at(grid, &[[1, 0, 0], [3, 1, 1]]);
+        r.attach_masses(&stack).unwrap();
+        let expect = si().mass_density() * NM * NM * NM;
+        for v in &r.voxels {
+            assert!(close(v.mass_kg.unwrap(), expect));
+        }
+    }
+
+    #[test]
+    fn straddling_voxel_is_volume_weighted() {
+        let c = carbon();
+        let stack = Stack::new(vec![(si(), 1.5 * NM)], Some(c.clone())).unwrap();
+        let grid = VoxelTallyGrid::new([0.0; 3], [NM; 3], [4, 1, 1]).unwrap();
+        let r = report_at(grid, &[[1, 0, 0]]);
+        let m = r.voxel_masses_kg(&stack).unwrap()[0];
+        let expect = (0.5 * si().mass_density() + 0.5 * c.mass_density()) * NM * NM * NM;
+        assert!(close(m, expect), "{m} vs {expect}");
+        // Same on a VoxelGrid whose own voxels are offset from the tally's.
+        let g = VoxelGrid::new(
+            vec![si(), c.clone()],
+            [3, 1, 1],
+            [2.0 * NM, NM, NM],
+            vec![0, 1, 1],
+            [Boundary::Vacuum, Boundary::Vacuum, Boundary::Vacuum],
+        )
+        .unwrap();
+        // Tally voxel x in [1, 2] nm lies wholly in grid voxel 0 (silicon).
+        let m0 = r.voxel_masses_kg(&g).unwrap()[0];
+        assert!(close(m0, si().mass_density() * NM * NM * NM));
+        // Tally voxel x in [1.5, 2.5] nm straddles silicon and carbon.
+        let grid = VoxelTallyGrid::new([0.5 * NM, 0.0, 0.0], [NM; 3], [4, 1, 1]).unwrap();
+        let r = report_at(grid, &[[1, 0, 0]]);
+        let m1 = r.voxel_masses_kg(&g).unwrap()[0];
+        assert!(close(
+            m1,
+            (0.5 * si().mass_density() + 0.5 * c.mass_density()) * NM * NM * NM
+        ));
+    }
+
+    #[test]
+    fn voxel_outside_or_partly_outside_the_target() {
+        let stack = Stack::new(vec![(si(), 1.5 * NM)], None).unwrap();
+        let grid = VoxelTallyGrid::new([-0.5 * NM, 0.0, 0.0], [NM; 3], [5, 1, 1]).unwrap();
+        // x in [-0.5, 0.5] (half inside), [1.5, 2.5] (outside), [3.5, 4.5].
+        let r = report_at(grid, &[[0, 0, 0], [2, 0, 0], [4, 0, 0]]);
+        let m = r.voxel_masses_kg(&stack).unwrap();
+        let full = si().mass_density() * NM * NM * NM;
+        assert!(close(m[0], 0.5 * full));
+        assert_eq!(m[1], 0.0);
+        assert_eq!(m[2], 0.0);
+    }
+
+    #[test]
+    fn csg_target_is_a_named_error_and_changes_nothing() {
+        let csg = CsgGeometry::new(vec![si()], vec![(Csg::cuboid([0.0; 3], [NM; 3]), 0)]).unwrap();
+        let grid = VoxelTallyGrid::new([0.0; 3], [NM; 3], [1, 1, 1]).unwrap();
+        let mut r = report_at(grid, &[[0, 0, 0]]);
+        assert_eq!(
+            r.attach_masses(&csg).unwrap_err(),
+            VoxelTallyError::MassUnsupported
+        );
+        assert_eq!(r.voxels[0].mass_kg, None);
+    }
+
+    #[test]
+    fn masses_do_not_depend_on_thread_count() {
+        let stack = Stack::new(vec![(si(), 2.3 * NM)], Some(carbon())).unwrap();
+        let grid = VoxelTallyGrid::new([0.0; 3], [0.7 * NM; 3], [8, 2, 2]).unwrap();
+        let idx: Vec<[usize; 3]> = (0..8).map(|i| [i, 1, 0]).collect();
+        let r = report_at(grid, &idx);
+        let a = with_threads(1, || r.voxel_masses_kg(&stack).unwrap());
+        let b = with_threads(4, || r.voxel_masses_kg(&stack).unwrap());
+        assert_eq!(a, b);
+    }
 }

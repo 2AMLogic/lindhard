@@ -10,11 +10,12 @@ it:
 
 - `lindhard-cli`: TOML input, JSON/CSV output (M0); an `[electron]` input runs the electron engine (M1).
 - `lindhard-py`: pyo3/maturin Python package, NumPy arrays out (bindings built; PyPI wheels in M3). It reuses the CLI's driver, tallies and writers (`lindhard-cli` is also a small library), so a Python run and a command run of the same input and seed agree bit for bit; it adds no physics and no second copy of the TOML schema.
-- `lindhard-wasm`: wasm-bindgen build of the ion engine for in-browser range calculators (M3), with a static page published with the book. It runs the library's transport on one thread and does not use `lindhard-cli` (whose driver needs `std::time::Instant`); a test compares it to the native build for the same seed. Besides the one-shot calculator it has a steppable `Simulation` session for the in-browser simulator: it resolves a full TOML run description, advances it with `Bca::run_range` one engine chunk at a time (so the report and the recorded trajectories do not depend on the step sizes), and returns the `IonReport`, the trajectories and the element table as JSON.
+- `lindhard-wasm`: wasm-bindgen build of the ion engine for in-browser range calculators (M3), with a static page published with the book. It runs the library's transport on one thread and does not use `lindhard-cli` (whose driver needs `std::time::Instant`); a test compares it to the native build for the same seed. Its steppable `Simulation` session for the in-browser simulator resolves a full TOML run description, advances it with `Bca::run_range` one engine chunk at a time (so the report and the recorded trajectories do not depend on the step sizes), and returns the `IonReport`, the trajectories and the element table as JSON.
 
 Within the library, the shared core (materials, geometry, random numbers,
-tallies, input/output) is separate from the particle engines (ion BCA,
-electron MC). The engines share the core and nothing else.
+tallies, input/output, and shared numerical primitives such as `linalg`) is
+separate from the particle engines (ion BCA, electron MC). The engines share
+the core and nothing else.
 
 ## Modules
 
@@ -23,6 +24,7 @@ electron MC). The engines share the core and nothing else.
 | `units`, `constants` | SI internally; CODATA constants with citations | M0 |
 | `material` | Elements (Z, mass, density), compounds, mixtures; per-element displacement, lattice and surface binding energies, user-set with documented defaults | M0 |
 | `rng` | Counter-based streams keyed on (seed, particle index) so results do not depend on the thread count | M0 |
+| `linalg` | Crate-private dense solver and inverse (Gaussian elimination, partial pivoting) with one scale-relative singularity criterion, shared by the PSF, Mermin and stopping-correction fits | M0+ |
 | `geometry` | `Geometry` trait (regions, per-material data, exit event along a flight) with four implementations: the 1D layered `Stack`, the 3D `VoxelGrid` (exact DDA traversal), `MeshGeometry` (closed STL/OBJ solids, BVH; `geometry::mesh`) and `CsgGeometry` (box, cylinder and half-space primitives under union, intersection and difference; `geometry::csg`). Ownership and tolerance rules: module docs | M0+ |
 | `ion::potential` | Screening functions: ZBL universal, Kr-C, Molière, Lenz-Jensen; screening lengths | M0 |
 | `ion::scattering` | Scattering integral solved by Gauss–Mehler quadrature; precomputed (ε, b) tables; magic formula kept as a cross-check | M0 |
@@ -117,3 +119,12 @@ electron MC). The engines share the core and nothing else.
   [`muffin-tin-deferral.md`](muffin-tin-deferral.md) states the gap, gives no
   number, and lists what lifts the deferral. A `MuffinTin` wrapper over
   `ScreenedPotential` is the intended shape.
+- **Result and model types expose their state symmetrically (#777,
+  2026-11-18).** A public accessor or builder setter on a result or model
+  type stays whether or not a front end calls it today: the library surface
+  is meant to be read and configured symmetrically, and "no caller outside
+  its own tests" is not by itself a reason to remove or demote an item. The
+  exception is an item that duplicates a public field on its own terms; for
+  example `BetheBloch::with_effective_charge` was removed because
+  `BetheBloch { effective_charge: …, ..BetheBloch::new() }` already does
+  the same thing.
