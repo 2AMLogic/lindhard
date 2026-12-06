@@ -124,14 +124,19 @@ fn writes_file_and_warns_for_each_unmapped_field() {
     assert!(output.status.success(), "{output:?}");
     assert!(output.stdout.is_empty());
     let input = std::fs::read_to_string(dir.join("input.toml")).unwrap();
-    assert!(Input::from_toml_str(&input).unwrap().physics.follow_recoils);
+    let parsed = Input::from_toml_str(&input).unwrap();
+    assert!(parsed.physics.follow_recoils);
+    assert_eq!(parsed.run.seed, 716_381);
+    let explicit = run(&dir, &TRIM.replace("2 749 1", "3 716381 1"), false);
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert_eq!(explicit.stdout, input.as_bytes());
     let warnings = String::from_utf8_lossy(&output.stderr);
     for (line, field) in [
         (1, "version banner"),
         (3, "beam Bragg correction"),
         (3, "autosave interval"),
         (5, "calculation type"),
-        (5, "random seed"),
+        (5, "random seed: using TRIM's default seed 716381"),
         (5, "reminders"),
         (7, "ranges disk output"),
         (7, "backscattered ions disk output"),
@@ -146,6 +151,7 @@ fn writes_file_and_warns_for_each_unmapped_field() {
         (13, "target atom 1 mass"),
         (14, "target atom 2 mass"),
         (15, "target atom 3 mass"),
+        (15, "target atom 3 recoil population: lindhard combines Si recoils with target atom 1 (line 13)"),
         (21, "layer 2 gas phase"),
         (23, "layer 1 compound correction"),
         (23, "layer 2 compound correction"),
@@ -190,12 +196,58 @@ fn supports_quick_mode_without_the_optional_reminders_field() {
 }
 
 #[test]
+fn accepts_upper_control_limits_and_warns_for_specialized_mode() {
+    let dir = scratch("control_limits");
+    let text = TRIM
+        .replace("5E1 0.2 25", "9999999 0.2 3.2E4")
+        .replace("2 749 1", "7 999999999")
+        .replace("2 10 400", "5 10 400");
+    let output = run(&dir, &text, false);
+    assert!(output.status.success(), "{output:?}");
+    let parsed = Input::from_toml_str(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    assert_eq!((parsed.run.ions, parsed.run.seed), (9_999_999, 999_999_999));
+    assert!(parsed.physics.follow_recoils);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("calculation type: 7"));
+}
+
+#[test]
+fn reads_both_fixed_width_and_hand_spaced_atom_labels() {
+    let dir = scratch("atom_labels");
+    let original = run(&dir, TRIM, false);
+    assert!(original.status.success(), "{original:?}");
+    for label in ["A=B=CUSTOMNAME ", "Atom X=123=999", "Atom 1 = S = "] {
+        let text = TRIM.replace("Atom 1 = Si =    ", label);
+        let output = run(&dir, &text, false);
+        assert!(output.status.success(), "{label:?}: {output:?}");
+        assert_eq!(output.stdout, original.stdout, "{label:?}");
+    }
+}
+
+#[test]
 fn bad_input_reports_its_line_and_leaves_output_untouched() {
     let dir = scratch("invalid");
     let file = dir.join("input.toml");
     for (text, line) in [
         (TRIM.lines().take(30).collect::<Vec<_>>().join("\n"), 31),
         (TRIM.replace("2.5E1", "negative"), 3),
+        (TRIM.replace("5E1 0.2", "10000000 0.2"), 3),
+        (TRIM.replace("0.2 25", "0.2 0.5"), 3),
+        (TRIM.replace("0.2 25", "0.2 32001"), 3),
+        (TRIM.replace("0.2 25", "0.2 0"), 3),
+        (TRIM.replace("2 749 1", "0 749 1"), 5),
+        (TRIM.replace("2 749 1", "8 749 1"), 5),
+        (TRIM.replace("2 749 1", "2 1000000000 1"), 5),
+        (TRIM.replace("1 0 1 1 2 10", "-1 0 1 1 2 10"), 7),
+        (TRIM.replace("1 0 1 1 2 10", "1 2 1 1 2 10"), 7),
+        (TRIM.replace("1 0 1 1 2 10", "1 0 1.5 1 2 10"), 7),
+        (TRIM.replace("1 0 1 1 2 10", "1 0 1 -1 2 10"), 7),
+        (TRIM.replace("1 0 1 1 2 10", "1 0 1 1 3 10"), 7),
+        (TRIM.replace("1 0 1 1 2 10", "1 0 1 1 2 -1"), 7),
+        (TRIM.replace("2 10 400", "6 10 400"), 11),
+        (
+            TRIM.replace("Stopping version\n1", "Stopping version\n2"),
+            31,
+        ),
         (TRIM.replace("14 29", "14 29 88"), 13),
         (
             TRIM.replace(

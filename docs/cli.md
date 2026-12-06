@@ -48,7 +48,7 @@ number, before writing TOML. See the book's [chapter 8][trim-ch8] and
 | --- | --- |
 | Projectile atomic number and mass | `beam.ion` and `beam.mass_amu` |
 | Energy and incidence angle | `beam.energy_ev` (keV × 1000) and `beam.tilt_deg` (degrees from the surface normal) |
-| Ion count and random seed | `run.ions` and `run.seed` |
+| Ion count and random seed | `run.ions` and `run.seed`. A seed of zero selects TRIM's default of 716381. |
 | Layer descriptions, widths, densities and stoichiometry | Named `[materials.layer_N]` tables and finite `[[target.layers]]` in input order. Widths in Å are divided by 10 for nm. Relative atom counts give `atom_fraction`. |
 | Target energies in eV | Per-material element overrides `e_d_ev`, `e_b_ev` and `e_s_ev`, paired with the target atom columns |
 | Calculation types 1 and 2 | Quick damage with `physics.follow_recoils = false`, or full cascades with `true` |
@@ -62,13 +62,20 @@ Warnings on stderr name the line and field for the version banner, target
 description, projectile Bragg correction, autosave interval, reminders
 when present, each disk output control, each plot control, target atom
 masses, each compound correction and the stopping power version. Target atom
-masses use lindhard's standard atomic weights. An atom with zero concentration
-in every layer warns for its atomic number and its three energy fields. A gas
-phase flag warns and keeps the supplied density as a solid layer because
-TRIM.IN provides no gas state. Other calculation types warn and use an ordinary
-full ion cascade.
-Seed zero warns because it selects TRIM's own default seed, and becomes
-numeric seed zero in lindhard.
+masses use lindhard's standard atomic weights. When several target atom rows
+use the same atomic number, their per-layer energies are preserved. The importer
+names the rows whose recoil populations lindhard combines into one species.
+An atom with zero concentration in every layer warns for its atomic number
+and its three energy fields. A gas phase flag warns and keeps the supplied
+density as a solid layer because
+TRIM.IN provides no gas state. Calculation types 3 through 7 warn and use an
+ordinary full ion cascade. A zero seed produces a warning with the seed used.
+
+The importer checks the ion count (1–9,999,999), autosave interval
+(1–32,000 ions), seed (0–999,999,999) and calculation type (1–7).
+The first four disk switches take 0 or 1, the collision selector takes 0–2,
+and the EXYZ energy increment is non-negative. Plot types range from 0 to 5,
+and the stopping power version takes 0 or 1.
 
 [trim-ch8]: https://web.archive.org/web/20081203034906id_/http://www.srim.org:80/SRIM/SRIM%2008.pdf
 [trim-ch9]: https://web.archive.org/web/20081203041140id_/http://www.srim.org:80/SRIM/SRIM%2009.pdf

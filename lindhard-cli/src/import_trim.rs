@@ -1,11 +1,12 @@
 //! Layout source: Ziegler, Biersack and Ziegler, SRIM (2008), chapter 8
-//! (pp. 8-3, 8-5 and 8-27–8-29, Tables 8-5 and 8-6) and chapter 9
+//! (pp. 8-3, 8-5, 8-8 and 8-27–8-29, Tables 8-5 and 8-6) and chapter 9
 //! (pp. 9-5–9-7, Table 9-1), in the chapters published on srim.org.
 //! The text headings occupy fixed lines. In the book the disk heading wraps
 //! for printing but takes one line in the file (p. 9-6).
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use anyhow::{anyhow, ensure, Context, Result};
@@ -71,10 +72,9 @@ fn convert(text: &str) -> Result<(String, Vec<String>)> {
         (0.0..90.0).contains(&tilt_deg),
         row.error("incident angle must be in [0, 90) degrees")
     );
-    let ions = row.integer(histories, "number of ions")?;
-    ensure!(ions > 0, row.error("number of ions must be positive"));
+    let ions = row.integer_in(histories, "number of ions", 1..=9_999_999)?;
     row.ignored_number(bragg, "beam Bragg correction", &mut warnings)?;
-    row.ignored_number(autosave, "autosave interval", &mut warnings)?;
+    row.ignored_control(autosave, "autosave interval", 1..=32_000, &mut warnings)?;
 
     let row = rows.labelled("calculation settings")?;
     let calculation: Vec<_> = row.text.split_whitespace().collect();
@@ -86,7 +86,7 @@ fn convert(text: &str) -> Result<(String, Vec<String>)> {
         }
         _ => return Err(row.error("expected calculation type, seed and optional reminders")),
     };
-    let mode = row.integer(mode, "calculation type")?;
+    let mode = row.integer_in(mode, "calculation type", 1..=7)?;
     if !matches!(mode, 1 | 2) {
         row.warn(
             &mut warnings,
@@ -94,27 +94,32 @@ fn convert(text: &str) -> Result<(String, Vec<String>)> {
             format_args!("{mode} has no equivalent; using a full ion cascade"),
         );
     }
-    let seed = row.integer(seed, "random seed")?;
-    if seed == 0 {
-        row.warn(
-            &mut warnings,
-            "random seed",
-            "TRIM's default seed selection has no equivalent; using lindhard seed 0",
-        );
-    }
+    let seed = match row.integer_in(seed, "random seed", 0..=999_999_999)? {
+        0 => {
+            const DEFAULT_SEED: u64 = 716_381;
+            row.warn(
+                &mut warnings,
+                "random seed",
+                format_args!("using TRIM's default seed {DEFAULT_SEED}"),
+            );
+            DEFAULT_SEED
+        }
+        seed => seed,
+    };
 
     let disk = rows.labelled("disk output controls")?;
-    let outputs = [
-        "ranges disk output",
-        "backscattered ions disk output",
-        "transmitted ions disk output",
-        "sputtered atoms disk output",
-        "collisions disk output",
-        "EXYZ disk output",
-    ];
-    for (field, token) in outputs.into_iter().zip(disk.columns::<6>()?) {
-        disk.ignored_number(token, field, &mut warnings)?;
+    let [ranges, backscattered, transmitted, sputtered, collisions, exyz] = disk.columns()?;
+    for (field, token, max) in [
+        ("ranges disk output", ranges, 1),
+        ("backscattered ions disk output", backscattered, 1),
+        ("transmitted ions disk output", transmitted, 1),
+        ("sputtered atoms disk output", sputtered, 1),
+        ("collisions disk output", collisions, 2),
+    ] {
+        disk.ignored_control(token, field, 0..=max, &mut warnings)?;
     }
+    disk.nonnegative(exyz, "EXYZ disk output")?;
+    disk.warn_unmapped(&mut warnings, "EXYZ disk output", exyz);
 
     let target = rows.labelled("target description and counts")?;
     let (before, _, counts) = target.quoted()?;
@@ -129,33 +134,15 @@ fn convert(text: &str) -> Result<(String, Vec<String>)> {
 
     let plot = rows.labelled("plot controls")?;
     let [kind, min, max] = plot.columns()?;
-    for (field, token) in [
-        ("plot type", kind),
-        ("plot minimum depth", min),
-        ("plot maximum depth", max),
-    ] {
-        plot.ignored_number(token, field, &mut warnings)?;
-    }
+    plot.ignored_control(kind, "plot type", 0..=5, &mut warnings)?;
+    plot.ignored_number(min, "plot minimum depth", &mut warnings)?;
+    plot.ignored_number(max, "plot maximum depth", &mut warnings)?;
 
     rows.next("target atom heading")?;
     let mut elements = Vec::new();
     for index in 1..=atom_count {
         let row = rows.next("target atom")?;
-        // Accept the book's labelled form with hand-written spacing, or skip
-        // the documented 14-character prefix for other ignored atom labels.
-        let text = match row.text.splitn(3, '=').nth(2) {
-            Some(data) => data,
-            None => {
-                let (start, _) = row
-                    .text
-                    .char_indices()
-                    .nth(14)
-                    .ok_or_else(|| row.error("missing target atomic number and mass"))?;
-                &row.text[start..]
-            }
-        };
-        let fields = Row { text, ..row };
-        let [z, mass] = fields.columns()?;
+        let [z, mass] = row.atom_columns()?;
         elements.push((row, row.element(z)?));
         row.positive(mass, "target atom mass")?;
         row.warn(
@@ -173,12 +160,30 @@ fn convert(text: &str) -> Result<(String, Vec<String>)> {
     let used: Vec<_> = (0..atom_count)
         .map(|i| raw_layers.iter().any(|layer| layer.fractions[i] > 0.0))
         .collect();
-    for (i, (row, atom)) in elements.iter().enumerate().filter(|(i, _)| !used[*i]) {
-        row.warn(
-            &mut warnings,
-            format_args!("target atom {} atomic number", i + 1),
-            format_args!("{} has zero concentration in all layers", atom.symbol),
-        );
+    let mut first_recoil_atom = BTreeMap::new();
+    for (i, (row, atom)) in elements.iter().enumerate() {
+        let index = i + 1;
+        if !used[i] {
+            row.warn(
+                &mut warnings,
+                format_args!("target atom {index} atomic number"),
+                format_args!("{} has zero concentration in all layers", atom.symbol),
+            );
+            continue;
+        }
+        let (first, line) = *first_recoil_atom
+            .entry(atom.z)
+            .or_insert((index, row.number));
+        if first != index {
+            row.warn(
+                &mut warnings,
+                format_args!("target atom {index} recoil population"),
+                format_args!(
+                    "lindhard combines {} recoils with target atom {first} (line {line})",
+                    atom.symbol
+                ),
+            );
+        }
     }
 
     let phase = rows.labelled("layer phases")?;
@@ -209,7 +214,7 @@ fn convert(text: &str) -> Result<(String, Vec<String>)> {
     let surface = rows.energies("surface binding energy", &used, &mut warnings)?;
     let version = rows.labelled("stopping power version")?;
     let [selector] = version.columns()?;
-    version.ignored_number(selector, "stopping power version", &mut warnings)?;
+    version.ignored_control(selector, "stopping power version", 0..=1, &mut warnings)?;
     rows.end()?;
 
     let mut materials = BTreeMap::new();
@@ -426,6 +431,33 @@ impl<'a> Row<'a> {
         ))
     }
 
+    fn atom_columns(self) -> Result<[&'a str; 2]> {
+        // In a hand-spaced "Atom N = symbol = Z mass" row the first numeric
+        // token can straddle column 15. Keep that token whole.
+        let words: Vec<_> = self.text.split_whitespace().collect();
+        if let ["Atom", _, "=", _, "=", z, mass] = words.as_slice() {
+            if z.parse::<f64>().is_ok() {
+                return Ok([z, mass]);
+            }
+        }
+        // Ignore all 14 label characters, including any embedded '=' signs.
+        let fixed = self
+            .text
+            .char_indices()
+            .nth(14)
+            .map(|(i, _)| &self.text[i..]);
+        let data = match fixed {
+            Some(text) if text.split_whitespace().count() == 2 => text,
+            _ => self
+                .text
+                .splitn(3, '=')
+                .nth(2)
+                .or(fixed)
+                .ok_or_else(|| self.error("missing target atomic number and mass"))?,
+        };
+        Self { text: data, ..self }.columns()
+    }
+
     fn number(self, token: &str, field: &str) -> Result<f64> {
         token
             .parse::<f64>()
@@ -480,6 +512,17 @@ impl<'a> Row<'a> {
             .ok_or_else(|| self.error(format_args!("{field} must be a positive count")))
     }
 
+    fn integer_in(self, token: &str, field: &str, range: RangeInclusive<u64>) -> Result<u64> {
+        let value = self.integer(token, field)?;
+        ensure!(
+            range.contains(&value),
+            self.error(format_args!(
+                "{field} must be in {range:?} (found {token:?})"
+            ))
+        );
+        Ok(value)
+    }
+
     fn element(self, token: &str) -> Result<&'static Element> {
         u8::try_from(self.integer(token, "atomic number")?)
             .ok()
@@ -504,11 +547,27 @@ impl<'a> Row<'a> {
     ) -> Result<()> {
         let field = field.to_string();
         self.number(token, &field)?;
+        self.warn_unmapped(warnings, &field, token);
+        Ok(())
+    }
+
+    fn ignored_control(
+        self,
+        token: &str,
+        field: &str,
+        range: RangeInclusive<u64>,
+        warnings: &mut Vec<String>,
+    ) -> Result<()> {
+        self.integer_in(token, field, range)?;
+        self.warn_unmapped(warnings, field, token);
+        Ok(())
+    }
+
+    fn warn_unmapped(self, warnings: &mut Vec<String>, field: &str, token: &str) {
         self.warn(
             warnings,
             field,
             format_args!("{token} has no TOML equivalent"),
         );
-        Ok(())
     }
 }
