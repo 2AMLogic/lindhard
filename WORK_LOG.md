@@ -10,6 +10,9 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-06
 
+- **PR #1005**: feat(cli): convert TRIM batch inputs to lindhard TOML
+- **PR #1006**: docs(benchmarks): publish electron scaling and Nebula CPU timings
+- **PR #1004**: ci: discover the WASM job's Node tests by filename
 - **PR #999**: feat: add export-srim, SRIM-style files from a finished run
 - **PR #1000**: docs(validation): restate unmet M3 criteria and missing evidence
 - **PR #631**: feat: add photon transport with EPDL2017 cross sections and per-region photon dose
