@@ -8,6 +8,7 @@ lindhard run input.toml --out dir/ --ions 200 --seed 7 --threads 4
 lindhard run electron.toml --out dir/ --table-cache cache/   # reuse built electron tables
 lindhard exposure --shots shots.csv ... -o dir/   # dose of a shot list (see "Exposure")
 lindhard stopping-table input.toml -o dir/ # stopping and range table (see "Stopping tables")
+lindhard import-trim TRIM.IN -o input.toml # convert a documented TRIM batch input
 lindhard export-srim dir/                 # SRIM-style text files from a completed ion run
 lindhard --version                         # crate version and git describe
 ```
@@ -27,6 +28,57 @@ writes no output. Warnings (for example a beam energy outside the stopping
 model's advisory range) go to stderr and do not stop the run.
 
 Examples: [`../examples/`](../examples/).
+
+## Import: `lindhard import-trim`
+
+```text
+lindhard import-trim TRIM.IN -o input.toml
+lindhard check input.toml
+```
+
+Omit `-o` to write TOML to stdout. The importer reads the batch layout shown
+in Tables 8-5, 8-6 and 9-1 of the 2008 SRIM textbook. The supported layout has
+separate displacement, lattice binding and surface binding energy rows after
+the layer rows. The older, abbreviated example in Table 8-7 has a different
+layout. Malformed or truncated input exits non-zero with a TRIM.IN line
+number, before writing TOML. See the book's [chapter 8][trim-ch8] and
+[chapter 9][trim-ch9].
+
+| TRIM.IN field | lindhard TOML |
+| --- | --- |
+| Projectile atomic number and mass | `beam.ion` and `beam.mass_amu` |
+| Energy and incidence angle | `beam.energy_ev` (keV × 1000) and `beam.tilt_deg` (degrees from the surface normal) |
+| Ion count and random seed | `run.ions` and `run.seed`. A seed of zero selects TRIM's default of 716381. |
+| Layer descriptions, widths, densities and stoichiometry | Named `[materials.layer_N]` tables and finite `[[target.layers]]` in input order. Widths in Å are divided by 10 for nm. Relative atom counts give `atom_fraction`. |
+| Target energies in eV | Per-material element overrides `e_d_ev`, `e_b_ev` and `e_s_ev`, paired with the target atom columns |
+| Calculation types 1 and 2 | Quick damage with `physics.follow_recoils = false`, or full cascades with `true` |
+
+TRIM.IN has no lindhard cutoff fields. The importer writes a 5 eV primary
+cutoff, reduced to half the incident energy for beams below 10 eV, and a
+2 eV recoil cutoff. The TOML uses lindhard's default potential and stopping
+model.
+
+Warnings on stderr name the line and field for the version banner, target
+description, projectile Bragg correction, autosave interval, reminders
+when present, each disk output control, each plot control, target atom
+masses, each compound correction and the stopping power version. Target atom
+masses use lindhard's standard atomic weights. When several target atom rows
+use the same atomic number, their per-layer energies are preserved. The importer
+names the rows whose recoil populations lindhard combines into one species.
+An atom with zero concentration in every layer warns for its atomic number
+and its three energy fields. A gas phase flag warns and keeps the supplied
+density as a solid layer because
+TRIM.IN provides no gas state. Calculation types 3 through 7 warn and use an
+ordinary full ion cascade. A zero seed produces a warning with the seed used.
+
+The importer checks the ion count (1–9,999,999), autosave interval
+(1–32,000 ions), seed (0–999,999,999) and calculation type (1–7).
+The first four disk switches take 0 or 1, the collision selector takes 0–2,
+and the EXYZ energy increment is non-negative. Plot types range from 0 to 5,
+and the stopping power version takes 0 or 1.
+
+[trim-ch8]: https://web.archive.org/web/20081203034906id_/http://www.srim.org:80/SRIM/SRIM%2008.pdf
+[trim-ch9]: https://web.archive.org/web/20081203041140id_/http://www.srim.org:80/SRIM/SRIM%2009.pdf
 
 ## Input (TOML)
 
