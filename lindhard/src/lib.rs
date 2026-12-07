@@ -13,6 +13,7 @@
 //! * [`input`]: the TOML run description (beam, target, physics, run size).
 //! * [`ion`]: ion transport, screening, stopping, damage and crystal targets.
 //! * [`material`]: elements combined into materials with their energies.
+//! * [`photon`]: stand-alone photon transport: photoelectric absorption, Compton and Rayleigh scattering.
 //! * [`rng`]: deterministic per-particle random streams and the parallel driver.
 //! * [`tally`]: histograms, moments, distributions and other result statistics.
 //! * [`units`]: unit conventions and conversions.
