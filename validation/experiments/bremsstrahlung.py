@@ -14,7 +14,8 @@ Standard library only.
                                      run `lindhard` (LINDHARD_BIN or a release
                                      build) and write
                                      validation/experiments/bremsstrahlung_results.json
-    bremsstrahlung.py --markdown     print the table spliced into
+    bremsstrahlung.py --markdown     print the table that validation/
+                                     update_docs.py splices into
                                      docs/validation.md
 
 The observable is the measured one: the energy of the bremsstrahlung photons

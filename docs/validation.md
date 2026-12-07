@@ -4352,7 +4352,7 @@ is generated.
 | Al | 20 | 2–20 minus 7–9 | 0.000367 ± 9% | 0.00021 | 0.57 | 6% |
 | Al | 25 | 2–25 minus 7–9 | 0.00058 ± 9% | 0.000323 | 0.56 | 5% |
 
-Energy of the bremsstrahlung photons leaving the front face per incident electron and per steradian at 45 degrees from the surface normal (beam at 45 degrees), over the photon-energy window; `bremsstrahlung.py --markdown` prints this table from `validation/experiments/bremsstrahlung_results.json`. The statistical error is that of the photons in the bin. Dataset: `validation/data/bremsstrahlung/`; provenance: [`data-provenance.md`](data-provenance.md).
+Energy of the bremsstrahlung photons leaving the front face per incident electron and per steradian at 45 degrees from the surface normal (beam at 45 degrees), over the photon-energy window less its excluded intervals. The statistical error is that of the photons in the bin. Per-run values: `validation/experiments/bremsstrahlung_results.json`; datasets: `validation/data/bremsstrahlung/`; provenance: [`data-provenance.md`](data-provenance.md).
 <!-- validation:level3-bremsstrahlung:end -->
 
 Per run (`bremsstrahlung_results.json`): photons generated per primary 3.4e-5
