@@ -6,6 +6,13 @@
 //! ([`PhotonSource`]) and nothing in the electron or ion engines changes when
 //! none is, so every existing output stays bit-identical.
 //!
+//! [`brems`] is the photon *source* of the electron engine's opt-in
+//! bremsstrahlung channel: the spectral cross section per element above a
+//! photon-energy cutoff ([`KramersBrems`]) and its sampler ([`BremsSampler`]).
+//! The electron transport switches it on with
+//! [`Transport::with_bremsstrahlung`](crate::electron::transport::Transport::with_bremsstrahlung)
+//! and follows the photons here.
+//!
 //! # Physics
 //!
 //! * Cross sections per atom: photoelectric (total photoionization),
@@ -54,7 +61,7 @@
 //! merges in chunk order, so a run is bit-identical on any thread count
 //! (`lindhard/tests/photon_determinism.rs`).
 
-mod brems;
+pub mod brems;
 pub mod data;
 mod sample;
 mod transport;
