@@ -5,7 +5,7 @@ results, the generated inputs, and a reduced-statistics run of the real CLI
 Standard library only. The reduced run needs the `lindhard` binary
 (`$LINDHARD_BIN`, else cargo builds it); it fails, it is not skipped, without:
 
-    python3 validation/experiments/test_cuni_dynamic.py
+    python3 validation/experiments/integration_test_cuni_dynamic.py
 """
 
 from __future__ import annotations
