@@ -1,8 +1,11 @@
 //! The photon transport loop.
 
-use crate::geometry::{ExitOutcome, Flight, Geometry};
+use crate::geometry::{ExitOutcome, Face, Flight, Geometry};
 use crate::material::MaterialError;
-use crate::rng::{run_particles, uniform, ParticleRng};
+use rand_core::Rng;
+use serde::Serialize;
+
+use crate::rng::{run_particles, uniform};
 use crate::tally::PhotonTally;
 use crate::vec3::{norm, normalize, V3};
 
@@ -64,13 +67,62 @@ impl PhotonSource {
     }
 }
 
-/// The elements of one material: atoms per m³ and their photon data.
-#[derive(Debug)]
-struct MaterialPhotonData<'a> {
-    elements: Vec<(f64, &'a AtomPhotonData)>,
+/// How the history of one photon ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PhotonOutcome {
+    /// It left the target through `face` with `energy_ev`, flying along
+    /// `direction` (a unit vector).
+    Escaped {
+        /// The face it left through.
+        face: Face,
+        /// Its energy at exit, eV.
+        energy_ev: f64,
+        /// Its direction of flight at exit, a unit vector.
+        direction: V3,
+    },
+    /// It ended in the target, and these are all the deposits it made there,
+    /// in order: the recoil electron of each incoherent scattering
+    /// (`E - E'`), then the deposit that ended it. Their energies sum to its
+    /// energy at emission.
+    Absorbed {
+        /// Every photon-borne deposit of the history.
+        deposits: Vec<PhotonDeposit>,
+    },
+    /// It began outside the target and never entered.
+    Missed,
 }
 
-impl MaterialPhotonData<'_> {
+/// One photon-borne deposit: where, how much, and through which interaction
+/// (each as the photoelectron rule of the [module docs](super) has it).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PhotonDeposit {
+    /// The region of the deposit.
+    pub region: usize,
+    /// The energy deposited, eV.
+    pub energy_ev: f64,
+    /// The interaction that deposited it.
+    pub channel: PhotonChannel,
+}
+
+/// The photon interaction through which a photon-borne deposit was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PhotonChannel {
+    /// Photoelectric absorption (the whole photon).
+    Photoelectric,
+    /// The recoil electron of an incoherent scattering (`E - E'`).
+    Compton,
+    /// Absorption below the table's lowest energy (the whole photon).
+    Cutoff,
+}
+
+/// The elements of one material: atoms per m³ and their photon data.
+#[derive(Debug, Clone)]
+struct MaterialPhotonData {
+    elements: Vec<(f64, AtomPhotonData)>,
+}
+
+impl MaterialPhotonData {
     /// Macroscopic total cross section, 1/m.
     fn sigma_total(&self, e_ev: f64) -> f64 {
         self.elements
@@ -81,6 +133,28 @@ impl MaterialPhotonData<'_> {
     }
 }
 
+/// The photon data of the materials of a target, without the target itself:
+/// for every material its elements' number densities and cross sections, and
+/// the coherent-angle sampler of every element. Built once per run and
+/// read-only afterwards, so histories run in parallel without locks; it is
+/// what [`PhotonTransport`] holds next to its geometry and what the electron
+/// transport's bremsstrahlung channel uses to follow the photons an electron
+/// emits.
+#[derive(Debug, Clone)]
+pub struct PhotonMaterials {
+    materials: Vec<MaterialPhotonData>,
+    coherent: Vec<Option<CoherentSampler>>,
+}
+
+impl std::fmt::Debug for PhotonTransport<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PhotonTransport")
+            .field("n_materials", &self.materials.n_materials())
+            .field("n_regions", &self.geometry.n_regions())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Monte Carlo transport of photons through a [`Geometry`].
 ///
 /// See the [module docs](super) for the physics. Built once per run: it holds
@@ -88,26 +162,13 @@ impl MaterialPhotonData<'_> {
 /// all read-only afterwards, so histories run in parallel without locks.
 pub struct PhotonTransport<'a> {
     geometry: &'a dyn Geometry,
-    materials: Vec<MaterialPhotonData<'a>>,
-    coherent: Vec<Option<CoherentSampler>>,
+    materials: PhotonMaterials,
 }
 
-impl std::fmt::Debug for PhotonTransport<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PhotonTransport")
-            .field("n_materials", &self.materials.len())
-            .field("n_regions", &self.geometry.n_regions())
-            .finish_non_exhaustive()
-    }
-}
-
-impl<'a> PhotonTransport<'a> {
-    /// Prepare transport through `geometry` with the data in `table`; every
-    /// element of every material must be in the table.
-    pub fn new(
-        geometry: &'a dyn Geometry,
-        table: &'a PhotonTable,
-    ) -> Result<Self, PhotonTransportError> {
+impl PhotonMaterials {
+    /// The data of the materials of `geometry` from `table`; every element of
+    /// every material must be in the table.
+    pub fn new(geometry: &dyn Geometry, table: &PhotonTable) -> Result<Self, PhotonTransportError> {
         let mut coherent: Vec<Option<CoherentSampler>> = vec![None; usize::from(Z_MAX) + 1];
         let mut materials = Vec::with_capacity(geometry.n_materials());
         for m in 0..geometry.n_materials() {
@@ -120,20 +181,19 @@ impl<'a> PhotonTransport<'a> {
                     .ok_or(PhotonTransportError::MissingElement { z })?;
                 coherent[usize::from(z)]
                     .get_or_insert_with(|| CoherentSampler::new(&atom.form_factor));
-                elements.push((mat.number_density_of(z)?, atom));
+                elements.push((mat.number_density_of(z)?, atom.clone()));
             }
             materials.push(MaterialPhotonData { elements });
         }
         Ok(Self {
-            geometry,
             materials,
             coherent,
         })
     }
 
-    /// The geometry.
-    pub fn geometry(&self) -> &dyn Geometry {
-        self.geometry
+    /// Number of materials.
+    pub fn n_materials(&self) -> usize {
+        self.materials.len()
     }
 
     /// Macroscopic cross sections of material `index` at `energy_ev`:
@@ -151,6 +211,182 @@ impl<'a> PhotonTransport<'a> {
     /// Total linear attenuation coefficient of material `index`, 1/m.
     pub fn attenuation_coefficient(&self, index: usize, energy_ev: f64) -> f64 {
         self.materials[index].sigma_total(energy_ev)
+    }
+
+    /// Follow one photon from `source` to its end through `geometry` and
+    /// return how it ended; `tally`, if given, receives the events along the
+    /// way ([`PhotonTransport::history`]).
+    pub fn trace<R: Rng + ?Sized>(
+        &self,
+        geometry: &dyn Geometry,
+        source: &PhotonSource,
+        rng: &mut R,
+        mut tally: Option<&mut PhotonTally>,
+    ) -> PhotonOutcome {
+        if let Some(t) = tally.as_deref_mut() {
+            t.n_histories += 1;
+            t.incident_ev += source.energy_ev;
+        }
+        let mut pos: V3 = source.position.unwrap_or_else(|| geometry.entry_point());
+        let dir = normalize(source.direction);
+        let Some(mut region) = geometry.locate(pos) else {
+            if let Some(t) = tally.as_deref_mut() {
+                t.n_missed += 1;
+                t.missed_ev += source.energy_ev;
+            }
+            return PhotonOutcome::Missed;
+        };
+        let mut dir = dir;
+        let mut e = source.energy_ev;
+        let mut uncollided = true;
+        let mut deposits = Vec::new();
+        loop {
+            if e < ENERGY_MIN_EV {
+                if let Some(t) = tally.as_deref_mut() {
+                    t.cutoff_ev[region] += e;
+                    t.n_cutoff += 1;
+                }
+                deposits.push(PhotonDeposit {
+                    region,
+                    energy_ev: e,
+                    channel: PhotonChannel::Cutoff,
+                });
+                return PhotonOutcome::Absorbed { deposits };
+            }
+            let mat = &self.materials[geometry.material_index(region)];
+            let s = -(1.0 - uniform(rng)).ln() / mat.sigma_total(e);
+            match geometry.flight(region, pos, dir, s) {
+                Flight::Event(exit) => match exit.outcome {
+                    ExitOutcome::Enter { region: r, pos: p } => {
+                        region = r;
+                        pos = p;
+                    }
+                    ExitOutcome::Escape { face, .. } => {
+                        if let Some(t) = tally.as_deref_mut() {
+                            t.record_escape(face, e, uncollided);
+                        }
+                        return PhotonOutcome::Escaped {
+                            face,
+                            energy_ev: e,
+                            direction: dir,
+                        };
+                    }
+                },
+                Flight::Clear { region: r } => {
+                    region = r;
+                    pos = [
+                        pos[0] + s * dir[0],
+                        pos[1] + s * dir[1],
+                        pos[2] + s * dir[2],
+                    ];
+                    match self.interact(mat, e, rng) {
+                        Interaction::Photoelectric => {
+                            if let Some(t) = tally.as_deref_mut() {
+                                t.photoelectric_ev[region] += e;
+                                t.n_photoelectric += 1;
+                            }
+                            deposits.push(PhotonDeposit {
+                                region,
+                                energy_ev: e,
+                                channel: PhotonChannel::Photoelectric,
+                            });
+                            return PhotonOutcome::Absorbed { deposits };
+                        }
+                        Interaction::Incoherent { cos_t, e_out } => {
+                            if let Some(t) = tally.as_deref_mut() {
+                                t.compton_ev[region] += e - e_out;
+                                t.n_incoherent += 1;
+                            }
+                            deposits.push(PhotonDeposit {
+                                region,
+                                energy_ev: e - e_out,
+                                channel: PhotonChannel::Compton,
+                            });
+                            dir = rotate(dir, cos_t, std::f64::consts::TAU * uniform(rng));
+                            e = e_out;
+                        }
+                        Interaction::Coherent { cos_t } => {
+                            if let Some(t) = tally.as_deref_mut() {
+                                t.n_coherent += 1;
+                            }
+                            dir = rotate(dir, cos_t, std::f64::consts::TAU * uniform(rng));
+                        }
+                    }
+                    uncollided = false;
+                }
+            }
+        }
+    }
+
+    /// Choose the element, then the process, of an interaction at `e`.
+    fn interact<R: Rng + ?Sized>(
+        &self,
+        mat: &MaterialPhotonData,
+        e: f64,
+        rng: &mut R,
+    ) -> Interaction {
+        let total = mat.sigma_total(e) / BARN_M2;
+        let target = uniform(rng) * total;
+        let mut acc = 0.0;
+        let mut chosen = mat.elements.len() - 1;
+        for (i, (n, a)) in mat.elements.iter().enumerate() {
+            acc += n * a.total_barns(e);
+            if target < acc {
+                chosen = i;
+                break;
+            }
+        }
+        let atom = &mat.elements[chosen].1;
+        let (pe, inc) = (atom.photoelectric.eval(e), atom.incoherent.eval(e));
+        let u = uniform(rng) * atom.total_barns(e);
+        if u < pe {
+            Interaction::Photoelectric
+        } else if u < pe + inc {
+            let (cos_t, e_out) = sample_incoherent(rng, e, atom.z, &atom.scattering_function);
+            Interaction::Incoherent { cos_t, e_out }
+        } else {
+            let sampler = self.coherent[usize::from(atom.z)]
+                .as_ref()
+                .expect("built for every element of every material");
+            Interaction::Coherent {
+                cos_t: sampler.sample_cos(rng, e),
+            }
+        }
+    }
+}
+
+impl<'a> PhotonTransport<'a> {
+    /// Prepare transport through `geometry` with the data in `table`; every
+    /// element of every material must be in the table.
+    pub fn new(
+        geometry: &'a dyn Geometry,
+        table: &PhotonTable,
+    ) -> Result<Self, PhotonTransportError> {
+        Ok(Self {
+            geometry,
+            materials: PhotonMaterials::new(geometry, table)?,
+        })
+    }
+
+    /// The geometry.
+    pub fn geometry(&self) -> &dyn Geometry {
+        self.geometry
+    }
+
+    /// The materials' photon data and that of their elements.
+    pub fn materials(&self) -> &PhotonMaterials {
+        &self.materials
+    }
+
+    /// Macroscopic cross sections of material `index` at `energy_ev`:
+    /// `(photoelectric, incoherent, coherent)`, 1/m.
+    pub fn macroscopic_cross_sections(&self, index: usize, energy_ev: f64) -> [f64; 3] {
+        self.materials.macroscopic_cross_sections(index, energy_ev)
+    }
+
+    /// Total linear attenuation coefficient of material `index`, 1/m.
+    pub fn attenuation_coefficient(&self, index: usize, energy_ev: f64) -> f64 {
+        self.materials.attenuation_coefficient(index, energy_ev)
     }
 
     fn check_source(&self, src: &PhotonSource) -> Result<(), PhotonTransportError> {
@@ -189,111 +425,30 @@ impl<'a> PhotonTransport<'a> {
             n_photons,
             chunk_size,
             || PhotonTally::new(n_regions),
-            |tally, rng, _index| self.history(source, rng, tally),
+            |tally, rng, _index| {
+                self.history(source, rng, tally);
+            },
             |total, chunk| total.merge(chunk),
         ))
     }
 
-    /// Follow one photon to its end and add it to `tally`. The source must
-    /// have passed the checks of [`Self::run`]; use `run` unless a caller
-    /// needs to drive the stream itself.
+    /// Follow one photon from `source` to its end, add it to `tally` and
+    /// return how it ended ([`PhotonOutcome`]). The source must have passed the
+    /// checks of [`Self::run`]; use `run` unless a caller needs to drive the
+    /// stream itself.
     ///
     /// Flights are exact: the path to the next interaction is drawn from the
     /// current material's total cross section, the geometry says whether a
     /// face comes first, and at a face the photon is moved there and the draw
     /// is repeated in the next region (the exponential law is memoryless).
-    pub fn history(&self, source: &PhotonSource, rng: &mut ParticleRng, tally: &mut PhotonTally) {
-        tally.n_histories += 1;
-        tally.incident_ev += source.energy_ev;
-        let mut pos: V3 = source
-            .position
-            .unwrap_or_else(|| self.geometry.entry_point());
-        let mut dir = normalize(source.direction);
-        let Some(mut region) = self.geometry.locate(pos) else {
-            tally.n_missed += 1;
-            tally.missed_ev += source.energy_ev;
-            return;
-        };
-        let mut e = source.energy_ev;
-        let mut uncollided = true;
-        loop {
-            if e < ENERGY_MIN_EV {
-                tally.cutoff_ev[region] += e;
-                tally.n_cutoff += 1;
-                return;
-            }
-            let mat = &self.materials[self.geometry.material_index(region)];
-            let s = -(1.0 - uniform(rng)).ln() / mat.sigma_total(e);
-            match self.geometry.flight(region, pos, dir, s) {
-                Flight::Event(exit) => match exit.outcome {
-                    ExitOutcome::Enter { region: r, pos: p } => {
-                        region = r;
-                        pos = p;
-                    }
-                    ExitOutcome::Escape { face, .. } => {
-                        tally.record_escape(face, e, uncollided);
-                        return;
-                    }
-                },
-                Flight::Clear { region: r } => {
-                    region = r;
-                    pos = [
-                        pos[0] + s * dir[0],
-                        pos[1] + s * dir[1],
-                        pos[2] + s * dir[2],
-                    ];
-                    match self.interact(mat, e, rng) {
-                        Interaction::Photoelectric => {
-                            tally.photoelectric_ev[region] += e;
-                            tally.n_photoelectric += 1;
-                            return;
-                        }
-                        Interaction::Incoherent { cos_t, e_out } => {
-                            tally.compton_ev[region] += e - e_out;
-                            tally.n_incoherent += 1;
-                            dir = rotate(dir, cos_t, std::f64::consts::TAU * uniform(rng));
-                            e = e_out;
-                        }
-                        Interaction::Coherent { cos_t } => {
-                            tally.n_coherent += 1;
-                            dir = rotate(dir, cos_t, std::f64::consts::TAU * uniform(rng));
-                        }
-                    }
-                    uncollided = false;
-                }
-            }
-        }
-    }
-
-    /// Choose the element, then the process, of an interaction at `e`.
-    fn interact(&self, mat: &MaterialPhotonData<'_>, e: f64, rng: &mut ParticleRng) -> Interaction {
-        let total = mat.sigma_total(e) / BARN_M2;
-        let target = uniform(rng) * total;
-        let mut acc = 0.0;
-        let mut chosen = mat.elements.len() - 1;
-        for (i, (n, a)) in mat.elements.iter().enumerate() {
-            acc += n * a.total_barns(e);
-            if target < acc {
-                chosen = i;
-                break;
-            }
-        }
-        let atom = mat.elements[chosen].1;
-        let (pe, inc) = (atom.photoelectric.eval(e), atom.incoherent.eval(e));
-        let u = uniform(rng) * atom.total_barns(e);
-        if u < pe {
-            Interaction::Photoelectric
-        } else if u < pe + inc {
-            let (cos_t, e_out) = sample_incoherent(rng, e, atom.z, &atom.scattering_function);
-            Interaction::Incoherent { cos_t, e_out }
-        } else {
-            let sampler = self.coherent[usize::from(atom.z)]
-                .as_ref()
-                .expect("built for every element of every material");
-            Interaction::Coherent {
-                cos_t: sampler.sample_cos(rng, e),
-            }
-        }
+    pub fn history<R: Rng + ?Sized>(
+        &self,
+        source: &PhotonSource,
+        rng: &mut R,
+        tally: &mut PhotonTally,
+    ) -> PhotonOutcome {
+        self.materials
+            .trace(self.geometry, source, rng, Some(tally))
     }
 }
 

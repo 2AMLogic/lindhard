@@ -7,7 +7,9 @@
 //! [`crate::rng::run_particles`], so a tally whose `merge` is order-faithful
 //! is bit-identical at any thread count.
 
-use super::types::{Boundary, ElectronState, Fate, GridCoverage, PhononEvent, TableChannel};
+use super::types::{
+    Boundary, BremsPhoton, ElectronState, Fate, GridCoverage, PhononEvent, TableChannel,
+};
 use crate::electron::inelastic::InnerShell;
 use crate::electron::secondary::SecondaryEvent;
 use crate::geometry::Face;
@@ -48,6 +50,17 @@ pub trait ElectronTally: Send {
         _coverage: GridCoverage,
     ) {
     }
+
+    /// A bremsstrahlung photon left the electron with `photon.energy_ev`
+    /// (module docs, "Bremsstrahlung"); `after` is the electron **after**
+    /// losing that energy, at the end of the flight the photon was emitted
+    /// on, with the direction it had throughout that flight. The photon was
+    /// followed through the target and `photon.outcome` says how it ended.
+    /// Called once per photon, in the order they were sampled, after the
+    /// [`ElectronTally::step`] of that flight and before the collision or
+    /// face that ends it; only with the channel on
+    /// ([`Transport::with_bremsstrahlung`](super::Transport::with_bremsstrahlung)).
+    fn bremsstrahlung(&mut self, _after: &ElectronState, _photon: &BremsPhoton) {}
 
     /// An elastic collision deflected the electron by `theta` rad.
     fn elastic(&mut self, _after: &ElectronState, _theta: f64) {}

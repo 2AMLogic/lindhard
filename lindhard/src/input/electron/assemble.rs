@@ -52,6 +52,7 @@ use crate::electron::inelastic::{
 };
 use crate::electron::transport::{LayerTables, Transport, TransportError};
 use crate::material::{Material, MaterialError};
+use crate::photon::PhotonTable;
 
 use super::{PotentialChoice, ResolvedElectron, ResolvedElectronMaterial};
 
@@ -92,6 +93,13 @@ pub enum ElectronAssemblyError {
         material: String,
         /// Index of the layer in the stack.
         layer: usize,
+        /// The engine's error.
+        #[source]
+        source: TransportError,
+    },
+    /// Attaching the bremsstrahlung channel failed.
+    #[error("electron.bremsstrahlung: {source}")]
+    Bremsstrahlung {
         /// The engine's error.
         #[source]
         source: TransportError,
@@ -336,7 +344,8 @@ pub fn material_tables(r: &ResolvedElectron) -> Result<MaterialTables, ElectronA
 }
 
 /// The transport engine of `r` on `tables`, with the band parameters, the
-/// insulator channels and the inner-shell channels the input asks for.
+/// insulator channels, the inner-shell channels and the bremsstrahlung
+/// channel the input asks for.
 ///
 /// `tables` is indexed by material; the engine is built per layer through
 /// [`ResolvedElectron::layer_material`].
@@ -393,6 +402,11 @@ pub fn transport(
                     source,
                 })?;
         }
+    }
+    if let Some(model) = &r.brems {
+        t = t
+            .with_bremsstrahlung(*model, &PhotonTable::standard())
+            .map_err(|source| ElectronAssemblyError::Bremsstrahlung { source })?;
     }
     Ok(t)
 }

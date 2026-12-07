@@ -6,9 +6,12 @@
 
 use std::collections::BTreeMap;
 
-use super::report::{ElectronEnergyBudget, EmissionClass, FaceEmission};
+use super::report::{
+    ElectronEnergyBudget, EmissionClass, FaceEmission, PhotonEmission, PhotonFaceEmission,
+};
 use super::ElectronTallyConfig;
-use crate::tally::hist::Histogram;
+use crate::electron::transport::{BremsPhoton, Face, PhotonChannel, PhotonOutcome};
+use crate::tally::hist::{Binning, Histogram, WeightedHistogram};
 use crate::tally::voxel::{VoxelCell, VoxelTallyGrid};
 
 /// Energy-weighted mean and centred second moment of one coordinate,
@@ -67,6 +70,7 @@ impl WeightedMoments {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct Budget {
     pub(super) incident: f64,
+    pub(super) bremsstrahlung: f64,
     pub(super) inelastic: f64,
     pub(super) residual: f64,
     pub(super) escaped_front: f64,
@@ -85,6 +89,7 @@ pub(super) struct Budget {
 impl Budget {
     pub(super) fn merge(&mut self, o: &Budget) {
         self.incident += o.incident;
+        self.bremsstrahlung += o.bremsstrahlung;
         self.inelastic += o.inelastic;
         self.residual += o.residual;
         self.escaped_front += o.escaped_front;
@@ -105,7 +110,7 @@ impl Budget {
         let escaped = self.escaped_front + self.escaped_back + self.escaped_side;
         let trapped = self.no_interaction + self.absorbed + self.event_cap;
         let source = self.incident + self.fermi_sea + self.phonon_absorbed;
-        let sink = deposited + escaped + trapped + self.barrier;
+        let sink = deposited + escaped + trapped + self.barrier + self.bremsstrahlung;
         let relative_imbalance = if source > 0.0 {
             (sink - source).abs() / source
         } else {
@@ -113,6 +118,7 @@ impl Budget {
         };
         ElectronEnergyBudget {
             incident_ev: self.incident,
+            bremsstrahlung_ev: self.bremsstrahlung,
             deposited_ev: deposited,
             escaped_ev: escaped,
             trapped_ev: trapped,
@@ -132,6 +138,169 @@ impl Budget {
             ionisation_ev: self.inelastic + self.residual,
             lattice_ev: self.phonon_emitted + self.polaron,
             relative_imbalance,
+        }
+    }
+}
+
+/// Bremsstrahlung photons of the run that left through one face of the target.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PhotonFaceAcc {
+    pub(super) count: u64,
+    pub(super) energy_ev: f64,
+    /// Energy spectrum of the photons, eV (with a spectrum configuration).
+    pub(super) energy_hist: Option<Histogram>,
+    /// Photon energy against the polar angle from the outward normal, rad
+    /// (with a spectrum configuration).
+    pub(super) polar_energy: Option<WeightedHistogram>,
+}
+
+impl PhotonFaceAcc {
+    pub(super) fn new(energy: Option<Binning>, polar: Option<Binning>) -> Self {
+        Self {
+            count: 0,
+            energy_ev: 0.0,
+            energy_hist: energy.map(Histogram::new),
+            polar_energy: polar.map(WeightedHistogram::new),
+        }
+    }
+
+    pub(super) fn record(&mut self, energy_ev: f64, polar: f64) {
+        self.count += 1;
+        self.energy_ev += energy_ev;
+        if let Some(h) = &mut self.energy_hist {
+            h.fill(energy_ev);
+        }
+        if let Some(h) = &mut self.polar_energy {
+            h.fill(polar, energy_ev);
+        }
+    }
+
+    pub(super) fn merge(&mut self, o: &PhotonFaceAcc) {
+        self.count += o.count;
+        self.energy_ev += o.energy_ev;
+        if let (Some(a), Some(b)) = (&mut self.energy_hist, &o.energy_hist) {
+            a.merge(b);
+        }
+        if let (Some(a), Some(b)) = (&mut self.polar_energy, &o.polar_energy) {
+            a.merge(b);
+        }
+    }
+
+    fn report(&self, histories: u64) -> Option<PhotonFaceEmission> {
+        (self.count > 0).then(|| PhotonFaceEmission {
+            count: self.count,
+            per_primary: per(self.count as f64, histories),
+            energy_ev: self.energy_ev,
+            energy_histogram: self.energy_hist.clone(),
+            polar_energy_histogram: self.polar_energy.clone(),
+        })
+    }
+}
+
+/// The bremsstrahlung photons of a run: how many were generated, how they
+/// ended, and the photon-borne energy they left in each layer.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PhotonAcc {
+    pub(super) generated: u64,
+    /// Escapes through the front, back and side faces.
+    pub(super) faces: [PhotonFaceAcc; 3],
+    /// Per layer: photon-borne energy deposited by photoelectric absorption.
+    pub(super) photoelectric_ev: Vec<f64>,
+    /// Per layer: photon-borne energy given to Compton recoil electrons.
+    pub(super) compton_ev: Vec<f64>,
+    /// Per layer: photon-borne energy of photons absorbed below the photon
+    /// table's lowest energy.
+    pub(super) cutoff_ev: Vec<f64>,
+    /// Energy of photons that began outside the target, eV.
+    pub(super) missed_ev: f64,
+}
+
+impl PhotonAcc {
+    pub(super) fn new(layers: usize, energy: Option<Binning>, polar: Option<Binning>) -> Self {
+        Self {
+            generated: 0,
+            faces: std::array::from_fn(|_| PhotonFaceAcc::new(energy, polar)),
+            photoelectric_ev: vec![0.0; layers],
+            compton_ev: vec![0.0; layers],
+            cutoff_ev: vec![0.0; layers],
+            missed_ev: 0.0,
+        }
+    }
+
+    pub(super) fn merge(&mut self, o: &PhotonAcc) {
+        self.generated += o.generated;
+        for (a, b) in self.faces.iter_mut().zip(&o.faces) {
+            a.merge(b);
+        }
+        for (a, b) in self.photoelectric_ev.iter_mut().zip(&o.photoelectric_ev) {
+            *a += b;
+        }
+        for (a, b) in self.compton_ev.iter_mut().zip(&o.compton_ev) {
+            *a += b;
+        }
+        for (a, b) in self.cutoff_ev.iter_mut().zip(&o.cutoff_ev) {
+            *a += b;
+        }
+        self.missed_ev += o.missed_ev;
+    }
+
+    /// Book one photon of the `bremsstrahlung` hook by how it ended.
+    pub(super) fn record(&mut self, photon: &BremsPhoton) {
+        self.generated += 1;
+        match &photon.outcome {
+            PhotonOutcome::Escaped {
+                face,
+                energy_ev,
+                direction,
+            } => {
+                let acc = match face {
+                    Face::Front => &mut self.faces[0],
+                    Face::Back => &mut self.faces[1],
+                    Face::Side => &mut self.faces[2],
+                };
+                acc.record(*energy_ev, direction[0].abs().min(1.0).acos());
+            }
+            PhotonOutcome::Absorbed { deposits } => {
+                for d in deposits {
+                    let slot = match d.channel {
+                        PhotonChannel::Photoelectric => &mut self.photoelectric_ev,
+                        PhotonChannel::Compton => &mut self.compton_ev,
+                        PhotonChannel::Cutoff => &mut self.cutoff_ev,
+                    };
+                    slot[d.region] += d.energy_ev;
+                }
+            }
+            PhotonOutcome::Missed => self.missed_ev += photon.energy_ev,
+        }
+    }
+
+    /// The plain-data result; `radiated_ev` is the budget's bremsstrahlung
+    /// term, which the escapes and deposits here split up.
+    pub(super) fn report(&self, histories: u64, radiated_ev: f64) -> PhotonEmission {
+        let sum = |v: &[f64]| v.iter().sum::<f64>();
+        let per_layer: Vec<f64> = self
+            .photoelectric_ev
+            .iter()
+            .zip(&self.compton_ev)
+            .zip(&self.cutoff_ev)
+            .map(|((&a, &b), &c)| a + b + c)
+            .collect();
+        PhotonEmission {
+            generated: self.generated,
+            generated_per_primary: per(self.generated as f64, histories),
+            radiated_ev,
+            escaped_ev: self.faces.iter().map(|f| f.energy_ev).sum(),
+            deposited_ev: sum(&per_layer),
+            deposited_per_layer_ev: per_layer,
+            deposited_by_channel_ev: [
+                sum(&self.photoelectric_ev),
+                sum(&self.compton_ev),
+                sum(&self.cutoff_ev),
+            ],
+            missed_ev: self.missed_ev,
+            front: self.faces[0].report(histories),
+            back: self.faces[1].report(histories),
+            side: self.faces[2].report(histories),
         }
     }
 }

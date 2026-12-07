@@ -54,11 +54,16 @@
 //! merges in chunk order, so a run is bit-identical on any thread count
 //! (`lindhard/tests/photon_determinism.rs`).
 
+mod brems;
 pub mod data;
 mod sample;
 mod transport;
 
+pub use brems::{BremsError, BremsPhotonSample, BremsSampler, KramersBrems};
 pub use data::{
     AngularTable, AtomPhotonData, CrossSectionTable, Curve, PhotonDataError, PhotonTable,
 };
-pub use transport::{PhotonSource, PhotonTransport, PhotonTransportError};
+pub use transport::{
+    PhotonChannel, PhotonDeposit, PhotonMaterials, PhotonOutcome, PhotonSource, PhotonTransport,
+    PhotonTransportError,
+};

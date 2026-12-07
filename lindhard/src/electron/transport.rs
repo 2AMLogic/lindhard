@@ -87,6 +87,15 @@
 //!   `E_F + ω - B_j` and leaves `B_j - E_F` in the solid
 //!   ([`crate::electron::secondary`], "Inner-shell events"). Layers default
 //!   to no shell channel, which is exactly the valence-only transport.
+//! - **Bremsstrahlung (opt-in for the whole run).** With
+//!   [`Transport::with_bremsstrahlung`] every free flight of an electron above
+//!   the photon-energy cutoff generates photons as a Poisson process along it,
+//!   from the [`KramersBrems`] spectrum integrated above the cutoff (module
+//!   docs, "Bremsstrahlung"). Each photon is followed through the target with
+//!   the photon transport of [`crate::photon`] and reported to
+//!   [`ElectronTally::bremsstrahlung`]; its energy is taken from the electron
+//!   at the end of the flight. Off by default, which is the transport of
+//!   before, bit for bit.
 //! - **Channel choice.** With the rates in the fixed order elastic,
 //!   inelastic (valence), phonon emission, phonon absorption, polaron
 //!   trapping, then the inner shells in the order given, the channel is the
@@ -233,6 +242,51 @@
 //! with zero total rate draws nothing. Secondaries continue on the same
 //! stream, in stack order, after the electron before them ends.
 //!
+//! With the bremsstrahlung channel on, every flight of an electron above the
+//! photon cutoff draws, right after its `step` hook, one uniform for the
+//! number of photons along it (more only when that number is not zero: the
+//! Poisson draw repeats while its running product stays above the mean's
+//! exponential), then per photon one uniform for its position along the
+//! flight, two per trial for its energy and two for its direction, then what
+//! its own transport through the target draws. At or below the cutoff energy
+//! a flight draws nothing, so a run in which no electron ever exceeds the
+//! cutoff is identical to one without the channel.
+//!
+//! # Bremsstrahlung
+//!
+//! The channel is switched on per run with
+//! [`Transport::with_bremsstrahlung`]: it takes the spectral cross section per
+//! element ([`KramersBrems`], with its photon-energy cutoff) and the photon
+//! interaction table the emitted photons are followed with. Per material the
+//! transport holds one [`BremsSampler`], the spectrum summed over the
+//! elements, and the [`PhotonMaterials`] of the target. It refuses a cutoff
+//! below the lowest energy of the photon table (a photon below it could not
+//! be followed) and an element missing from the table, and
+//! [`Transport::run`] refuses a primary whose energy inside the first layer
+//! exceeds the table's highest energy (its photons could exceed it too).
+//!
+//! Along every flight of an electron of kinetic energy `T` above the cutoff,
+//! photons with `k >= cutoff` are a Poisson process of rate
+//! `Σ nᵢ σᵢ(T)`, `σᵢ` the spectrum of element `i` integrated from the cutoff
+//! to `T`. The number along a flight is drawn once the flight is known (a
+//! collision flight or a flight to a face: both are traversed), each photon
+//! gets a position uniform along the flight, an energy from the spectrum and
+//! the dipole direction about the electron's direction, and the electron loses
+//! that energy at once. The flight itself is not redrawn after an emission:
+//! at the energies of this engine the bremsstrahlung rate is far below the
+//! collision rate, so radiative events do not change the free path to the
+//! order kept here. The collision at the end of the flight is still the one
+//! drawn for the electron's energy before the emissions; its loss is clamped
+//! to what the electron has left. An electron brought below its stopping
+//! threshold by an emission stops where the flight ends.
+//!
+//! Photons below the cutoff are not generated and their energy is not taken
+//! from the electron.
+//!
+//! [`KramersBrems`]: crate::photon::KramersBrems
+//! [`BremsSampler`]: crate::photon::BremsSampler
+//! [`PhotonMaterials`]: crate::photon::PhotonMaterials
+//!
 //! # Reproducibility
 //!
 //! [`Transport::run`] goes through [`crate::rng::run_particles`]: history `i`
@@ -253,7 +307,10 @@
 //! [`ElectronTally::phonon`] and [`ElectronTally::polaron_trapped`]. An
 //! inner-shell event calls [`ElectronTally::inelastic`] like a valence one,
 //! then [`ElectronTally::inner_shell`] with the shell, then (with a
-//! secondary model) [`ElectronTally::secondary`].
+//! secondary model) [`ElectronTally::secondary`]. With the bremsstrahlung
+//! channel on, each generated photon is reported once through
+//! [`ElectronTally::bremsstrahlung`], after the `step` of its flight and before
+//! the collision or face at the end of that flight.
 //!
 //! [`ElectronTally::table_lookup`] is a diagnostic hook, also with a no-op
 //! default: it reports, per channel, whether each rate evaluation read the
@@ -271,7 +328,9 @@ use crate::electron::inelastic::InnerShell;
 use crate::electron::phonon::{sample_cos_theta, InsulatorChannels};
 use crate::electron::secondary::{kieft_bosch, kieft_bosch_shell, Outcome, SecondaryModel};
 use crate::geometry::{ExitOutcome, Flight, Geometry, Stack};
-use crate::rng::{run_particles, uniform};
+use crate::photon::data::ENERGY_MAX_EV;
+use crate::photon::{BremsSampler, KramersBrems, PhotonMaterials, PhotonSource, PhotonTable};
+use crate::rng::{poisson, run_particles, uniform};
 
 mod sampling;
 mod tally;
@@ -283,11 +342,12 @@ mod types;
 /// `electron::transport::BeamProfile` and `BeamSpread` resolving.
 pub use crate::electron::beam::{BeamProfile, BeamSpread};
 pub use crate::geometry::Face;
+pub use crate::photon::{PhotonChannel, PhotonDeposit, PhotonOutcome};
 pub use tally::{ElectronTally, SummaryTally};
 pub use types::{
-    Boundary, BoundaryModel, CutoffReference, ElectronState, EscapeRule, Fate, GridCoverage,
-    InnerShellMetadata, LayerMetadata, LayerTables, PhononEvent, Primary, RunMetadata,
-    TableChannel, TransportConfig, TransportError, TransportRun,
+    Boundary, BoundaryModel, BremsMetadata, BremsPhoton, CutoffReference, ElectronState,
+    EscapeRule, Fate, GridCoverage, InnerShellMetadata, LayerMetadata, LayerTables, PhononEvent,
+    Primary, RunMetadata, TableChannel, TransportConfig, TransportError, TransportRun,
 };
 
 pub(crate) use sampling::deflect_cs;
@@ -305,6 +365,8 @@ pub struct Transport<G = Stack> {
     extents: Vec<(Option<f64>, Option<f64>)>,
     tables: Vec<LayerTables>,
     channels: Vec<InsulatorChannels>,
+    /// The bremsstrahlung channel (off by default).
+    brems: Option<BremsChannel>,
     /// Inner-shell channel tables per layer (empty by default).
     shells: Vec<Vec<ShellChannelTable>>,
     bands: Option<Vec<BandStructure>>,
@@ -317,6 +379,16 @@ pub struct Transport<G = Stack> {
 
 /// An electron waiting on the history's stack, with its region and generation.
 type Pending = (ElectronState, usize, u32);
+
+/// The bremsstrahlung channel of a [`Transport`]: the generation sampler of
+/// each material and the photon data the emitted photons are followed with
+/// (module docs, "Bremsstrahlung").
+#[derive(Debug, Clone)]
+struct BremsChannel {
+    samplers: Vec<BremsSampler>,
+    photons: PhotonMaterials,
+    metadata: BremsMetadata,
+}
 
 impl Transport<Stack> {
     /// Check and assemble, without band parameters. `tables[i]` belongs to
@@ -514,6 +586,7 @@ impl<G: Geometry> Transport<G> {
             extents,
             tables,
             channels,
+            brems: None,
             shells,
             bands,
             inner,
@@ -624,6 +697,82 @@ impl<G: Geometry> Transport<G> {
         &self.shells
     }
 
+    /// Switch on bremsstrahlung generation (module docs, "Bremsstrahlung"):
+    /// along every free flight of an electron above `model.cutoff_ev()`,
+    /// photons are generated from the [`KramersBrems`] spectrum of the
+    /// elements of the electron's material, integrated above the cutoff, and
+    /// followed through the target with the data in `table`
+    /// ([`crate::photon`]); each is reported through
+    /// [`ElectronTally::bremsstrahlung`] and its energy taken from the
+    /// electron. The channel is off by default, and
+    /// [`Transport::bremsstrahlung`] records it.
+    ///
+    /// Fails, leaving nothing changed, if the cutoff is below the lowest
+    /// energy of `table` (a photon below it could not be followed) or if an
+    /// element of a material is not in `table`.
+    pub fn with_bremsstrahlung(
+        mut self,
+        model: KramersBrems,
+        table: &PhotonTable,
+    ) -> Result<Self, TransportError> {
+        let min = crate::photon::data::ENERGY_MIN_EV;
+        if model.cutoff_ev() < min {
+            return invalid(
+                "bremsstrahlung cutoff",
+                format!(
+                    "{} eV is below the lowest energy of the photon table ({min} eV): a \
+                     photon below it could not be followed",
+                    model.cutoff_ev()
+                ),
+            );
+        }
+        let what = "bremsstrahlung";
+        let mut samplers = Vec::with_capacity(self.n_materials());
+        for m in 0..self.n_materials() {
+            let mat = self.geometry.material(m);
+            let mut elements = Vec::new();
+            for c in mat.components() {
+                if c.atom_fraction() <= 0.0 {
+                    continue;
+                }
+                let n = mat
+                    .number_density_of(c.z())
+                    .map_err(|e| TransportError::Invalid {
+                        what,
+                        why: e.to_string(),
+                    })?;
+                elements.push((n, c.z()));
+            }
+            samplers.push(BremsSampler::new(model, &elements).map_err(|e| {
+                TransportError::Invalid {
+                    what,
+                    why: e.to_string(),
+                }
+            })?);
+        }
+        let photons =
+            PhotonMaterials::new(&self.geometry, table).map_err(|e| TransportError::Invalid {
+                what,
+                why: e.to_string(),
+            })?;
+        self.brems = Some(BremsChannel {
+            samplers,
+            photons,
+            metadata: BremsMetadata {
+                model: "kramers-born",
+                cutoff_ev: model.cutoff_ev(),
+                photon_table_min_ev: min,
+                photon_table_provenance: table.provenance().to_string(),
+            },
+        });
+        Ok(self)
+    }
+
+    /// The bremsstrahlung channel's settings, or `None` when it is off.
+    pub fn bremsstrahlung(&self) -> Option<&BremsMetadata> {
+        self.brems.as_ref().map(|b| &b.metadata)
+    }
+
     /// The configuration.
     pub fn config(&self) -> &TransportConfig {
         &self.config
@@ -710,6 +859,15 @@ impl<G: Geometry> Transport<G> {
                 ),
             );
         }
+        if self.brems.is_some() && inside > ENERGY_MAX_EV {
+            return invalid(
+                "primary energy",
+                format!(
+                    "{inside} eV inside the first layer exceeds the highest energy of the \
+                     photon table ({ENERGY_MAX_EV} eV): its bremsstrahlung could not be followed"
+                ),
+            );
+        }
         Ok(dir)
     }
 
@@ -763,6 +921,7 @@ impl<G: Geometry> Transport<G> {
                         .collect(),
                 })
                 .collect(),
+            bremsstrahlung: self.brems.as_ref().map(|b| b.metadata.clone()),
         }
     }
 
@@ -1002,6 +1161,9 @@ impl<G: Geometry> Transport<G> {
                 }
                 tally.step(from, st, free);
                 events += 1;
+                if let Some(fate) = self.radiate(tally, rng, st, from) {
+                    return fate;
+                }
                 let x = uniform(rng) * total;
                 let base = [el, inel, em, ab, tr];
                 match choose(x, base.into_iter().chain(shell_rates.iter().map(|r| r.0))) {
@@ -1110,6 +1272,9 @@ impl<G: Geometry> Transport<G> {
             let to_face = exit.distance.max(0.0);
             st.pos = exit.at;
             tally.step(from, st, to_face);
+            if let Some(fate) = self.radiate(tally, rng, st, from) {
+                return fate;
+            }
             let (to, boundary) = match exit.outcome {
                 ExitOutcome::Enter { region: to, .. } => {
                     (Some(to), Boundary::Interface { from: region, to })
@@ -1174,6 +1339,80 @@ impl<G: Geometry> Transport<G> {
                 }
             }
         }
+    }
+}
+
+impl<G: Geometry> Transport<G> {
+    /// Generate and follow the bremsstrahlung photons of the flight from `from`
+    /// to `st.pos` (module docs, "Bremsstrahlung"): `st` is the electron at
+    /// the end of the flight, with its energy and direction of the flight; it
+    /// loses the energy of every photon. Returns the electron's fate when an
+    /// emission brought it below its stopping threshold (it stops there).
+    fn radiate<T, R>(
+        &self,
+        tally: &mut T,
+        rng: &mut R,
+        st: &mut ElectronState,
+        from: [f64; 3],
+    ) -> Option<Fate>
+    where
+        T: ElectronTally,
+        R: Rng,
+    {
+        let channel = self.brems.as_ref()?;
+        let sampler = &channel.samplers[st.layer];
+        let length = crate::vec3::norm([
+            st.pos[0] - from[0],
+            st.pos[1] - from[1],
+            st.pos[2] - from[2],
+        ]);
+        let count = poisson(rng, sampler.rate_per_m(st.energy_ev) * length);
+        for _ in 0..count {
+            let Some(photon) = sampler.sample(rng, st.energy_ev, st.dir) else {
+                break;
+            };
+            let f = uniform(rng);
+            let position = [
+                from[0] + f * (st.pos[0] - from[0]),
+                from[1] + f * (st.pos[1] - from[1]),
+                from[2] + f * (st.pos[2] - from[2]),
+            ];
+            st.energy_ev -= photon.energy_ev;
+            let outcome = match channel.photons.trace(
+                &self.geometry,
+                &PhotonSource {
+                    energy_ev: photon.energy_ev,
+                    position: Some(position),
+                    direction: photon.direction,
+                },
+                rng,
+                None,
+            ) {
+                PhotonOutcome::Absorbed { deposits } => PhotonOutcome::Absorbed {
+                    deposits: deposits
+                        .into_iter()
+                        .map(|d| PhotonDeposit {
+                            region: self.geometry.material_index(d.region),
+                            ..d
+                        })
+                        .collect(),
+                },
+                other => other,
+            };
+            tally.bremsstrahlung(
+                st,
+                &BremsPhoton {
+                    energy_ev: photon.energy_ev,
+                    position,
+                    direction: photon.direction,
+                    outcome,
+                },
+            );
+        }
+        (st.energy_ev < self.threshold[st.layer]).then(|| {
+            tally.stopped(st);
+            Fate::Stopped
+        })
     }
 }
 
