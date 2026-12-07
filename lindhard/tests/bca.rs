@@ -313,37 +313,6 @@ fn stopping_errors_report_the_lowest_failing_history() {
     }
 }
 
-fn summary_bits(t: &SummaryTally) -> Vec<u64> {
-    let b = &t.budget;
-    let mut v = vec![
-        t.histories,
-        t.primaries_stopped,
-        t.backscattered,
-        t.transmitted,
-        t.sputtered,
-        t.recoils_transmitted,
-        t.recoils,
-        t.depth_sum.to_bits(),
-        t.depth_sq_sum.to_bits(),
-        t.max_relative_residual.to_bits(),
-    ];
-    for x in [
-        b.incident,
-        b.electronic_nonlocal,
-        b.electronic_local,
-        b.lattice,
-        b.surface_barrier,
-        b.backscattered,
-        b.sputtered,
-        b.transmitted,
-        b.rest,
-    ] {
-        v.push(x.to_bits());
-    }
-    v.extend(&t.depth_hist);
-    v
-}
-
 #[test]
 fn bit_identical_across_thread_counts() {
     let ls = LindhardScharff::new();
@@ -363,10 +332,9 @@ fn bit_identical_across_thread_counts() {
         let bca = Bca::new(beam, &stack, cfg, &ls, table()).unwrap();
         let r1 = with_threads(1, || run_summary(&bca, NM, 16));
         assert!(r1.recoils > 0);
-        let b1 = summary_bits(&r1);
         for n in [2, 8] {
             let r = with_threads(n, || run_summary(&bca, NM, 16));
-            assert_eq!(b1, summary_bits(&r), "weak {weak}: differs on {n} threads");
+            assert!(r1 == r, "weak {weak}: differs on {n} threads");
         }
     }
 }

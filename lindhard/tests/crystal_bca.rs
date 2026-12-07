@@ -52,25 +52,7 @@ fn crystal_runs_conserve_energy_and_are_identical_on_1_2_8_threads() {
         );
         assert!(r1.recoils > 0, "{label}: no recoils were made");
         for n in [2, 8] {
-            let r = run(n);
-            assert_eq!(
-                r1.depth_sum.to_bits(),
-                r.depth_sum.to_bits(),
-                "{label}, {n} threads"
-            );
-            assert_eq!(r1.depth_sq_sum.to_bits(), r.depth_sq_sum.to_bits());
-            assert_eq!(r1.depth_hist, r.depth_hist);
-            assert_eq!(r1.recoils, r.recoils);
-            assert_eq!(r1.sputtered, r.sputtered);
-            let (a, b) = (&r1.budget, &r.budget);
-            assert_eq!(
-                a.electronic_nonlocal.to_bits(),
-                b.electronic_nonlocal.to_bits()
-            );
-            assert_eq!(a.electronic_local.to_bits(), b.electronic_local.to_bits());
-            assert_eq!(a.lattice.to_bits(), b.lattice.to_bits());
-            assert_eq!(a.rest.to_bits(), b.rest.to_bits());
-            assert_eq!(a.backscattered.to_bits(), b.backscattered.to_bits());
+            assert!(r1 == run(n), "{label}, {n} threads");
         }
     }
 }
