@@ -8,6 +8,11 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-07
+
+- **PR #1018**: refactor(validation): discover the fast suites by file name
+- **PR #1017**: refactor(tests): share the bit-exact EventLog via tests/common
+
 ### 2026-12-06
 
 - **Issue #177** (closed): [Epic #11] Benchmarks follow-up: quiet-machine thread scaling and Nebula CPU timings (remainder of #152)
