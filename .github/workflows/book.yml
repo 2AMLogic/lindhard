@@ -34,9 +34,6 @@ jobs:
       # One pin for the whole job: the URL and the checksum both read it.
       MDBOOK_VERSION: "0.5.4"
       MDBOOK_SHA256: "5222beabd3e37dc5be0d18ff99b79058469354db5c220153a1b92db5ba12be89"
-      # Same pin as wasm.yml and the `=` pin in lindhard-wasm/Cargo.toml.
-      WASM_BINDGEN_VERSION: "0.2.130"
-      WASM_BINDGEN_SHA256: "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f"
     steps:
       - uses: actions/checkout@v7
       - name: Every model enum variant is named in the manual
@@ -62,16 +59,7 @@ jobs:
           mkdir -p /tmp/mdbook-bin
           tar -xzf /tmp/mdbook.tar.gz -C /tmp/mdbook-bin mdbook
           echo /tmp/mdbook-bin >> "$GITHUB_PATH"
-      - name: install wasm-bindgen ${{ env.WASM_BINDGEN_VERSION }}
-        run: |
-          set -euo pipefail
-          tarball="wasm-bindgen-$WASM_BINDGEN_VERSION-x86_64-unknown-linux-musl"
-          curl -fsSL --retry 3 -o /tmp/wasm-bindgen.tar.gz \
-            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN_VERSION/$tarball.tar.gz"
-          echo "$WASM_BINDGEN_SHA256  /tmp/wasm-bindgen.tar.gz" | sha256sum --check --strict
-          mkdir -p /tmp/wasm-bindgen-bin
-          tar -xzf /tmp/wasm-bindgen.tar.gz -C /tmp/wasm-bindgen-bin --strip-components=1 "$tarball/wasm-bindgen"
-          echo /tmp/wasm-bindgen-bin >> "$GITHUB_PATH"
+      - uses: ./.github/actions/install-wasm-bindgen
       - name: Build the site (book, calculator, API docs, landing page)
         # The one build for both hosts: scripts/deploy-site.sh --no-deploy
         # writes the combined tree to site/dist and checks every relative
