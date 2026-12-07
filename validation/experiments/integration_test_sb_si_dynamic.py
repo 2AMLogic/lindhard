@@ -5,7 +5,7 @@ inputs, the committed results, and a reduced-statistics run of the real CLI
 needs the `lindhard` binary (`$LINDHARD_BIN`, else cargo builds it); it fails,
 it is not skipped, without:
 
-    python3 validation/experiments/test_sb_si_dynamic.py
+    python3 validation/experiments/integration_test_sb_si_dynamic.py
 """
 
 from __future__ import annotations

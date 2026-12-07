@@ -2757,9 +2757,9 @@ python3 validation/update_docs.py
 
 The CI job runs a reduced-statistics variant (`ho1976` row `t2-r4`, both
 conventions, argon re-emitted, a sixth of the ions of the committed run, one
-seed) in `validation/experiments/test_cuni_dynamic.py`, which also checks the
-conversions, the generated inputs and the committed results against the data
-files and the fixed tolerances.
+seed) in `validation/experiments/integration_test_cuni_dynamic.py`, which
+also checks the conversions, the generated inputs and the committed results
+against the data files and the fixed tolerances.
 
 <!-- validation:level3-cuni-dynamic:begin -->
 lindhard 0.0.1 (499d047); reproduce with `python3 validation/experiments/cuni_dynamic.py` (all runs; `--reuse` resumes). Ho: 60000 ions per run, seeds [1, 2, 3, 4], 2 keV Ar at 20° from the normal; Betz: 30000 ions per run, seed 1, normal incidence. Fluence 3.0e+16 cm⁻² per run, a 40 nm film on a substrate of the same alloy, slabs 0.5 nm, `max_change` 0.1, `ions_per_step` 1000, erosion on. Steady window: the last 50 % of the ions, in 5 blocks. Physics: the matched sputter settings of section 3 (ZBL, Lindhard-Scharff, constant free path, cutoffs 2 / 1 eV, E_b = 0, E_d = E_s, E_s = 3.49 eV (Cu) and 4.44 eV (Ni)); no tuning set, no fitted parameter.

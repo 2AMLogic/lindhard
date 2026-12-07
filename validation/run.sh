@@ -42,7 +42,7 @@ python3 validation/experiments/backscatter.py --check
 python3 validation/experiments/sb_si_dynamic.py --check
 python3 validation/experiments/se_yield.py --datasets
 validation/test-fast.sh
-python3 validation/experiments/test_sb_si_dynamic.py
+python3 validation/experiments/integration_test_sb_si_dynamic.py
 
 level1="$(mktemp "${TMPDIR:-/tmp}/lindhard-level1.XXXXXX")"
 trap 'rm -f "$level1"' EXIT
