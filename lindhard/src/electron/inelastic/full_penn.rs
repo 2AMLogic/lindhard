@@ -193,7 +193,8 @@ use super::quadrature::{
     integrate_panels, integrate_segments, integrate_weighted, GaussLegendre, Panels, SEGMENT_BUDGET,
 };
 use super::shared::{
-    check_energy, check_relative_tolerance, fermi_energy_hartree, inelastic_point_from_au,
+    check_energy, check_loss, check_relative_tolerance, diimfp_q_range, fermi_energy_hartree,
+    inelastic_point_from_au,
 };
 use crate::constants::BOHR_RADIUS;
 use crate::electron::data::{ElectronDataError, OpticalElf};
@@ -610,12 +611,7 @@ impl FullPenn {
     /// same.
     pub fn diimfp_evaluation(&self, energy_ev: f64, loss_ev: f64) -> Result<DiimfpEvaluation> {
         check_energy("electron energy", energy_ev)?;
-        if !loss_ev.is_finite() {
-            return Err(ElectronDataError::Invalid {
-                what: "energy loss",
-                reason: format!("must be finite, got {loss_ev} eV"),
-            });
-        }
+        check_loss(loss_ev)?;
         let h = HARTREE_EV;
         let mut out = self.diimfp_eval_au(energy_ev / h, loss_ev / h);
         out.value /= BOHR_RADIUS * h;
@@ -634,12 +630,9 @@ impl FullPenn {
             return out;
         }
         let tp = t + self.fermi;
-        let k = (2.0 * tp).sqrt();
-        let s = (2.0 * (tp - w)).max(0.0).sqrt();
-        let (q_minus, q_plus) = (2.0 * w / (k + s), k + s);
-        if q_plus.is_nan() || q_plus <= q_minus {
+        let Some((q_minus, q_plus)) = diimfp_q_range(tp, w) else {
             return out;
-        }
+        };
         let (lo, hi) = (q_minus.ln(), q_plus.ln());
         let breaks: Vec<f64> = (0..=8).map(|i| lo + (hi - lo) * i as f64 / 8.0).collect();
         let inner = Cell::new(0u64);
@@ -1111,12 +1104,9 @@ impl DiimfpGrid {
     /// `(T, ω)`, Hartree.
     fn window(&self, p: &Panels, t: f64, w: f64) -> f64 {
         let tp = t + self.fermi;
-        let k = (2.0 * tp).sqrt();
-        let s = (2.0 * (tp - w)).max(0.0).sqrt();
-        let (q_minus, q_plus) = (2.0 * w / (k + s), k + s);
-        if q_plus.is_nan() || q_plus <= q_minus {
+        let Some((q_minus, q_plus)) = diimfp_q_range(tp, w) else {
             return 0.0;
-        }
+        };
         p.integral(&self.gl, q_minus.ln(), q_plus.ln())
     }
 
