@@ -41,6 +41,7 @@ python3 validation/experiments/run.py --check
 python3 validation/experiments/backscatter.py --check
 python3 validation/experiments/sb_si_dynamic.py --check
 python3 validation/experiments/se_yield.py --datasets
+python3 validation/experiments/bremsstrahlung.py --datasets
 validation/test-fast.sh
 python3 validation/experiments/test_sb_si_dynamic.py
 
