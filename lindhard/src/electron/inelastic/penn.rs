@@ -238,7 +238,8 @@
 use super::bethe;
 use super::quadrature::{integrate_segments, GaussLegendre};
 use super::shared::{
-    check_energy, check_relative_tolerance, fermi_energy_hartree, inelastic_point_from_au,
+    check_energy, check_loss, check_relative_tolerance, diimfp_q_range, fermi_energy_hartree,
+    inelastic_point_from_au,
 };
 use super::sum_rules::SumRuleReport;
 use crate::constants::BOHR_RADIUS;
@@ -613,12 +614,7 @@ impl SinglePolePenn {
         binding_ev: f64,
     ) -> Result<f64> {
         check_energy("electron energy", energy_ev)?;
-        if !loss_ev.is_finite() {
-            return Err(ElectronDataError::Invalid {
-                what: "energy loss",
-                reason: format!("must be finite, got {loss_ev} eV"),
-            });
-        }
+        check_loss(loss_ev)?;
         check_binding(binding_ev)?;
         let h = HARTREE_EV;
         let p_au = self.diimfp_au(energy_ev / h, loss_ev / h, binding_ev / h);
@@ -696,9 +692,7 @@ impl SinglePolePenn {
             return None; // ω₀ < ω for q > 0, and ω₀ must be in the table
         }
         let tp = t + self.fermi;
-        let k = (2.0 * tp).sqrt();
-        let s = (2.0 * (tp - w)).max(0.0).sqrt();
-        let (q_minus, q_plus) = (2.0 * w / (k + s), k + s);
+        let (q_minus, q_plus) = diimfp_q_range(tp, w)?;
         // q where ω₀ = table knot w_j (decreasing in w_j). Knots below ω
         // only; ω₀ <= ω always.
         let q_of = |wj: f64| q2_at_pole_energy(wj, dispersion_c(wj), w).sqrt();
