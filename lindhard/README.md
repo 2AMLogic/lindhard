@@ -2,8 +2,9 @@
 
 The library crate. All the physics lives here; the
 [`lindhard` command](https://github.com/2AMLogic/lindhard/blob/main/lindhard-cli/README.md) and the Python bindings sit on
-top of it. Design: [`docs/architecture.md`](https://github.com/2AMLogic/lindhard/blob/main/docs/architecture.md),
-whose "Modules" table lists each module and its responsibility.
+top of it. See the "Modules" table in
+[`docs/architecture.md`](https://github.com/2AMLogic/lindhard/blob/main/docs/architecture.md) for an overview
+of module responsibilities.
 
 ## Tests and benches
 
