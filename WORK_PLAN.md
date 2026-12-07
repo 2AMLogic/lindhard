@@ -149,12 +149,13 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-06T22:45:58Z (snapshot; compare against live labels)_
+_Generated: 2026-12-07T04:58:37Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
 - **#1009**: ci: share one wasm-bindgen CLI installer between the Book and WASM jobs *(held: champion critical-file hold)*
+- **#1014**: ci: share one version check between the CLI and wheel releases *(held: champion merge-risk hold)*
 
 ## Very Important
 
@@ -176,7 +177,7 @@ Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human 
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-- **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
+- **#1019**: Compare the whole SummaryTally in the ion thread-count determinism tests instead of two hand-kept bit lists (each omits fields the other pins)
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -188,6 +189,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
+- **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
 - **#1007**: Share the wasm-bindgen CLI installer between the Book and WASM jobs
 - **#1011**: Share the workspace version check between the CLI and wheel releases
 
@@ -195,13 +197,14 @@ Issues currently being built (`loom:building`).
 
 PRs waiting on Judge (`loom:review-requested`).
 
-_None._
+- **#1016**: feat(electron): opt-in bremsstrahlung channel, Al yield against data
 
 ## Approved (Awaiting Merge)
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
 - **#1009**: ci: share one wasm-bindgen CLI installer between the Book and WASM jobs — closes #1007 *(held: champion critical-file hold)*
+- **#1014**: ci: share one version check between the CLI and wheel releases — closes #1011 *(held: champion merge-risk hold)*
 
 ## Proposed
 
@@ -229,7 +232,7 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-_None._
+- **#1020**: Finish #745 in the inelastic models: share the energy-loss check (3 copies) and the DIIMFP momentum limits (4 copies) *(hermit)*
 
 ## Epics
 
@@ -243,16 +246,16 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 1 |
+| Operator merge-risk holds | 2 |
 | Very important | 1 |
 | Important | 5 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 1 |
-| In Progress (`loom:building`) | 2 |
-| Held, no other bucket | 14 |
-| PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 1 |
+| In Progress (`loom:building`) | 3 |
+| Held, no other bucket | 16 |
+| PRs awaiting review | 1 |
+| Approved PRs awaiting merge | 2 |
 | Curated | 19 |
-| Architect / Hermit proposals | 0 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 
