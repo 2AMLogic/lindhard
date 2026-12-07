@@ -15,7 +15,7 @@ use lindhard::rng::{self, uniform};
 mod common;
 use common::{
     bare_si, elastic_isotropic, elastic_none, inelastic_frac, layer_pair, synthetic_table,
-    with_threads,
+    with_threads, EventLog,
 };
 
 /// Constant inelastic mean free path, every loss exactly `dw` eV.
@@ -261,67 +261,6 @@ fn front_only_rule_absorbs_at_the_back_face() {
 // ---------------------------------------------------------------------------
 // Determinism
 // ---------------------------------------------------------------------------
-
-/// Records every event with the exact bits of its numbers.
-#[derive(Default)]
-struct EventLog {
-    index: u64,
-    events: Vec<(u64, u8, [u64; 5])>,
-    summary: SummaryTally,
-}
-
-impl EventLog {
-    fn push(&mut self, kind: u8, s: &ElectronState, extra: f64) {
-        self.events.push((
-            self.index,
-            kind,
-            [
-                s.pos[0].to_bits(),
-                s.pos[1].to_bits(),
-                s.dir[2].to_bits(),
-                s.energy_ev.to_bits(),
-                extra.to_bits(),
-            ],
-        ));
-    }
-}
-
-impl ElectronTally for EventLog {
-    fn begin_history(&mut self, i: u64, _s: &ElectronState) {
-        self.index = i;
-    }
-    fn step(&mut self, _f: [f64; 3], e: &ElectronState, l: f64) {
-        self.push(0, e, l);
-        self.summary.step(_f, e, l);
-    }
-    fn elastic(&mut self, a: &ElectronState, t: f64) {
-        self.push(1, a, t);
-        self.summary.elastic(a, t);
-    }
-    fn inelastic(&mut self, a: &ElectronState, w: f64) {
-        self.push(2, a, w);
-        self.summary.inelastic(a, w);
-    }
-    fn interface(&mut self, a: &ElectronState, f: usize, t: usize) {
-        self.push(3, a, (f * 10 + t) as f64);
-        self.summary.interface(a, f, t);
-    }
-    fn stopped(&mut self, a: &ElectronState) {
-        self.push(4, a, 0.0);
-        self.summary.stopped(a);
-    }
-    fn escaped(&mut self, a: &ElectronState, face: Face) {
-        self.push(5, a, if face == Face::Front { 0.0 } else { 1.0 });
-        self.summary.escaped(a, face);
-    }
-    fn end_history(&mut self, i: u64, f: Fate) {
-        self.summary.end_history(i, f);
-    }
-    fn merge(&mut self, o: Self) {
-        self.events.extend(o.events);
-        self.summary.merge(o.summary);
-    }
-}
 
 fn mixed_transport() -> Transport {
     let tables = vec![
