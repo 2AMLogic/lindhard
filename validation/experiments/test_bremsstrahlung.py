@@ -144,6 +144,19 @@ class CommittedDataset(unittest.TestCase):
             self.assertEqual(energies, sorted(energies), target)
 
 
+class ExcludedEnergy(unittest.TestCase):
+    def test_the_cut_weights_counts_by_photon_energy(self):
+        # One 2.25 keV and one 8.25 keV photon in 0.5 keV bins; the 7-9 keV
+        # interval removes the 8.25 keV one, which carries 78 % of the energy.
+        bins = [(2000.0, 2500.0, 1.0), (8000.0, 8500.0, 1.0)]
+        f = bs.kept_energy_fraction(bins, [[7.0, 9.0]])
+        self.assertAlmostEqual(f, 2250.0 / 10500.0, places=12)
+        # The count fraction (1/2) would have kept 5250 eV of 10500.
+        self.assertNotAlmostEqual(f, 0.5, places=3)
+        self.assertEqual(bs.kept_energy_fraction(bins, []), 1.0)
+        self.assertTrue(math.isnan(bs.kept_energy_fraction([], [[7.0, 9.0]])))
+
+
 class IngestIntervals(unittest.TestCase):
     def test_an_excluded_interval_is_left_out_of_the_integral(self):
         rows = [(0.1 * i, 1.0 + 0.5 * 0.1 * i) for i in range(1, 300)]

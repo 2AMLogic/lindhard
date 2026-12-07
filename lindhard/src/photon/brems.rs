@@ -8,16 +8,17 @@
 //! nucleus (Sommerfeld 1931; Kramers 1923), per atom:
 //!
 //! ```text
-//! dσ/dk = (16/3) α Z² r_e² (mc² / (T k)) ln[(1 + √(1 − y)) / √(1 − y)],  y = k/T
+//! dσ/dk = (8/3) α Z² r_e² (mc² / (T k)) ln[(1 + √(1 − y)) / (1 − √(1 − y))]
+//!       = (16/3) α Z² r_e² (mc² / (T k)) artanh √(1 − y),  y = k/T
 //! ```
 //!
 //! with `T` the electron kinetic energy, `k` the photon energy and `r_e` the
 //! classical electron radius. In Gaunt-factor form it is the Kramers cross
 //! section times the Born Gaunt factor
-//! `g_B(y) = (√3/π) ln[(1 + √(1 − y)) / √(1 − y)]`. Its soft-photon limit is
+//! `g_B(y) = (√3/π) ln[(1 + √(1 − y)) / (1 − √(1 − y))] = (2√3/π) artanh √(1 − y)`. Its soft-photon limit is
 //! the classical one (Low's theorem): the spectrum of a sudden velocity
 //! change, `dW/dω = (2e²/3πc³)|Δv|²`, integrated over Rutherford scattering,
-//! gives `dσ/dk → (16/3) α Z² r_e² (mc²/Tk) ln(4T/k)` (test
+//! gives `dσ/dk → (8/3) α Z² r_e² (mc²/Tk) ln(4T/k)` (test
 //! `soft_limit_is_the_classical_spectrum`). Its energy integral is
 //! `∫₀ᵀ k dσ/dk dk = (16/3) α Z² r_e² mc²`, independent of `T` (test
 //! `first_moment_is_independent_of_the_electron_energy`).
@@ -105,7 +106,7 @@ const R_E_M2: f64 =
     crate::constants::COULOMB_E2 / (ELECTRON_MASS * SPEED_OF_LIGHT * SPEED_OF_LIGHT);
 
 /// `(16/3) α r_e² mc²`, m²·eV: the spectrum is this times
-/// `Z² ln[(1 + √(1 − y))/√(1 − y)] / (T k)`.
+/// `Z² artanh √(1 − y) / (T k)`.
 const KRAMERS_M2_EV: f64 = (16.0 / 3.0) * FINE_STRUCTURE * R_E_M2 * R_E_M2 * MC2_EV;
 
 /// Number of cells of the integral table.
@@ -188,7 +189,7 @@ impl KramersBrems {
     }
 }
 
-/// The log factor `ln[(1 + √(1 − y))/√(1 − y)] = artanh(√(1 − y))` of the
+/// The log factor `artanh(√(1 − y)) = ½ ln[(1 + √(1 − y))/(1 − √(1 − y))] = ln[(1 + √(1 − y))/√y]` of the
 /// Kramers spectrum, `0 < y <= 1`: logarithmically infinite as `y → 0`, 0 at
 /// `y = 1`.
 fn kramers_log(y: f64) -> f64 {

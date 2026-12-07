@@ -71,7 +71,8 @@ impl PhotonSource {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PhotonOutcome {
     /// It left the target through `face` with `energy_ev`, flying along
-    /// `direction` (a unit vector).
+    /// `direction` (a unit vector), after the `deposits` of its earlier
+    /// incoherent scatterings (none when it left uncollided).
     Escaped {
         /// The face it left through.
         face: Face,
@@ -79,6 +80,12 @@ pub enum PhotonOutcome {
         energy_ev: f64,
         /// Its direction of flight at exit, a unit vector.
         direction: V3,
+        /// The cosine of the angle between `direction` and the outward normal
+        /// of the face at the exit point, in `[0, 1]`.
+        cos_exit: f64,
+        /// The recoil-electron deposits made before it left, in order. With
+        /// `energy_ev` they sum to its energy at emission.
+        deposits: Vec<PhotonDeposit>,
     },
     /// It ended in the target, and these are all the deposits it made there,
     /// in order: the recoil electron of each incoherent scattering
@@ -261,14 +268,20 @@ impl PhotonMaterials {
                         region = r;
                         pos = p;
                     }
-                    ExitOutcome::Escape { face, .. } => {
+                    ExitOutcome::Escape { face, normal } => {
                         if let Some(t) = tally.as_deref_mut() {
                             t.record_escape(face, e, uncollided);
                         }
+                        let cos_exit =
+                            (dir[0] * normal[0] + dir[1] * normal[1] + dir[2] * normal[2])
+                                .abs()
+                                .min(1.0);
                         return PhotonOutcome::Escaped {
                             face,
                             energy_ev: e,
                             direction: dir,
+                            cos_exit,
+                            deposits,
                         };
                     }
                 },

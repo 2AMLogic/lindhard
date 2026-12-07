@@ -166,7 +166,7 @@ pub trait ElectronTally: Send {
 /// primary's fate; the event counts and energies cover every electron. With
 /// every electron ending stopped, trapped or escaped, the energies balance:
 /// incident energy plus `secondary_energy_ev` equals `inelastic_loss_ev +
-/// escaped_energy_ev + rest_energy_ev + barrier_ev`.
+/// escaped_energy_ev + rest_energy_ev + barrier_ev + radiated_ev`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SummaryTally {
     /// Histories run.
@@ -236,11 +236,17 @@ pub struct SummaryTally {
     /// Kinetic energy taken by potential steps, the sum of `-ΔU` over face
     /// transmissions, eV.
     pub barrier_ev: f64,
+    /// Energy carried off by bremsstrahlung photons, eV (zero with the
+    /// channel off).
+    pub radiated_ev: f64,
 }
 
 impl ElectronTally for SummaryTally {
     fn step(&mut self, _from: [f64; 3], _end: &ElectronState, length_m: f64) {
         self.path_m += length_m;
+    }
+    fn bremsstrahlung(&mut self, _after: &ElectronState, photon: &BremsPhoton) {
+        self.radiated_ev += photon.energy_ev;
     }
     fn elastic(&mut self, _after: &ElectronState, _theta: f64) {
         self.elastic_events += 1;
@@ -327,6 +333,7 @@ impl ElectronTally for SummaryTally {
         self.trapped += o.trapped;
         self.event_capped += o.event_capped;
         self.polaron_trapped += o.polaron_trapped;
+        self.radiated_ev += o.radiated_ev;
         self.secondaries += o.secondaries;
         self.secondaries_escaped += o.secondaries_escaped;
         self.secondaries_event_capped += o.secondaries_event_capped;

@@ -22,7 +22,7 @@ use lindhard::tally::{
 use serde::Deserialize;
 
 mod common;
-use common::synthetic_scattering;
+use common::{empty_layer, synthetic_scattering};
 
 const E0: f64 = 2.0e4;
 const CUTOFF: f64 = 1000.0;
@@ -236,8 +236,15 @@ fn energy_closes_with_the_channel_on() {
                 energy_ev,
                 face,
                 direction,
+                cos_exit,
+                deposits,
             } => {
-                assert_eq!(*energy_ev, s.photon.energy_ev);
+                // The escape closes the photon's balance with the recoil
+                // deposits made before it left.
+                let dep: f64 = deposits.iter().map(|d| d.energy_ev).sum();
+                assert!((energy_ev + dep - s.photon.energy_ev).abs() < 1e-9 * s.photon.energy_ev);
+                assert!(*cos_exit > 0.0 && *cos_exit <= 1.0);
+                assert!((cos_exit - direction[0].abs()).abs() < 1e-12);
                 assert!(matches!(
                     face,
                     lindhard::geometry::Face::Front | lindhard::geometry::Face::Back
@@ -425,4 +432,76 @@ fn kramers_energy_integral_against_estar() {
         }
     }
     println!("{}", lines.join("\n"));
+}
+
+#[test]
+fn an_escaping_photon_carries_its_earlier_compton_deposits() {
+    use lindhard::photon::{PhotonMaterials, PhotonSource};
+    use lindhard::rng::stream;
+    let table = PhotonTable::standard();
+    let geometry = Stack::new(vec![(aluminium(2699.0), 2.0e-3)], None).unwrap();
+    let materials = PhotonMaterials::new(&geometry, &table).unwrap();
+    let e0 = 40_000.0;
+    let source = PhotonSource {
+        energy_ev: e0,
+        position: Some([1.0e-3, 0.0, 0.0]),
+        direction: [1.0, 0.0, 0.0],
+    };
+    let mut scattered_escapes = 0;
+    for i in 0..400 {
+        let mut rng = stream(1, i);
+        match materials.trace(&geometry, &source, &mut rng, None) {
+            PhotonOutcome::Escaped {
+                energy_ev,
+                deposits,
+                cos_exit,
+                ..
+            } => {
+                let dep: f64 = deposits.iter().map(|d| d.energy_ev).sum();
+                assert!((energy_ev + dep - e0).abs() < 1e-9 * e0);
+                assert!((0.0..=1.0).contains(&cos_exit));
+                if !deposits.is_empty() {
+                    scattered_escapes += 1;
+                }
+            }
+            PhotonOutcome::Absorbed { deposits } => {
+                let dep: f64 = deposits.iter().map(|d| d.energy_ev).sum();
+                assert!((dep - e0).abs() < 1e-9 * e0);
+            }
+            PhotonOutcome::Missed => panic!("started inside"),
+        }
+    }
+    assert!(scattered_escapes > 0, "no scattering followed by escape");
+}
+
+/// A semi-infinite silicon substrate with no collision channel, only
+/// radiation.
+fn radiation_only() -> Transport<Stack> {
+    let si = Material::from_atom_fractions(&[(14, 1.0)], Some(2329.0)).unwrap();
+    let t = Transport::new(
+        Stack::semi_infinite(si),
+        vec![empty_layer()],
+        TransportConfig::new(50.0),
+    )
+    .unwrap();
+    with_brems(t, CUTOFF, &PhotonTable::standard())
+}
+
+#[test]
+fn radiation_alone_still_ends_the_flight_and_the_summary_books_it() {
+    use lindhard::electron::transport::SummaryTally;
+    let t = radiation_only();
+    let n = 32u64;
+    let run = t
+        .run(23, n, 16, &Primary::normal(9000.0), SummaryTally::default)
+        .unwrap();
+    let s = run.tally;
+    assert!(s.radiated_ev > 0.0, "no photon was generated");
+    assert!(s.path_m > 0.0);
+    // Incident energy = radiated + what each electron kept when it ended.
+    let balance = s.radiated_ev + s.rest_energy_ev + s.escaped_energy_ev;
+    assert!(
+        (balance - 9000.0 * n as f64).abs() < 1e-9 * 9000.0 * n as f64,
+        "{balance}"
+    );
 }

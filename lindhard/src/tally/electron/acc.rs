@@ -10,7 +10,7 @@ use super::report::{
     ElectronEnergyBudget, EmissionClass, FaceEmission, PhotonEmission, PhotonFaceEmission,
 };
 use super::ElectronTallyConfig;
-use crate::electron::transport::{BremsPhoton, Face, PhotonChannel, PhotonOutcome};
+use crate::electron::transport::{BremsPhoton, Face, PhotonChannel, PhotonDeposit, PhotonOutcome};
 use crate::tally::hist::{Binning, Histogram, WeightedHistogram};
 use crate::tally::voxel::{VoxelCell, VoxelTallyGrid};
 
@@ -251,26 +251,33 @@ impl PhotonAcc {
             PhotonOutcome::Escaped {
                 face,
                 energy_ev,
-                direction,
+                cos_exit,
+                deposits,
+                ..
             } => {
                 let acc = match face {
                     Face::Front => &mut self.faces[0],
                     Face::Back => &mut self.faces[1],
                     Face::Side => &mut self.faces[2],
                 };
-                acc.record(*energy_ev, direction[0].abs().min(1.0).acos());
+                // The angle to the normal of the face it left through.
+                acc.record(*energy_ev, cos_exit.clamp(0.0, 1.0).acos());
+                self.book_deposits(deposits);
             }
-            PhotonOutcome::Absorbed { deposits } => {
-                for d in deposits {
-                    let slot = match d.channel {
-                        PhotonChannel::Photoelectric => &mut self.photoelectric_ev,
-                        PhotonChannel::Compton => &mut self.compton_ev,
-                        PhotonChannel::Cutoff => &mut self.cutoff_ev,
-                    };
-                    slot[d.region] += d.energy_ev;
-                }
-            }
+            PhotonOutcome::Absorbed { deposits } => self.book_deposits(deposits),
             PhotonOutcome::Missed => self.missed_ev += photon.energy_ev,
+        }
+    }
+
+    /// Book the photon-borne deposits of one photon, whichever way it ended.
+    fn book_deposits(&mut self, deposits: &[PhotonDeposit]) {
+        for d in deposits {
+            let slot = match d.channel {
+                PhotonChannel::Photoelectric => &mut self.photoelectric_ev,
+                PhotonChannel::Compton => &mut self.compton_ev,
+                PhotonChannel::Cutoff => &mut self.cutoff_ev,
+            };
+            slot[d.region] += d.energy_ev;
         }
     }
 

@@ -35,9 +35,12 @@ the bin's value per steradian is what a detector anywhere on that cone reads.
 An excluded interval is applied to the simulated spectrum through the photon
 energy histogram of the front face (0.5 keV bins, their edges on the
 interval's): the yield of the polar bin is multiplied by the fraction of the
-face's escaped energy that falls inside the kept intervals. That assumes the
-energy spectrum of the escaping photons is the same at every polar angle; the
-polar histogram is one-dimensional.
+face's escaped photon *energy* that falls inside the kept intervals. That
+histogram holds photon counts, so each bin is weighted by its centre energy
+(`kept_energy_fraction`); this is exact only for a spectrum flat within a bin
+(the error is second order in the 0.5 keV bin width) and it assumes the energy
+spectrum of the escaping photons is the same at every polar angle, because
+the polar histogram is one-dimensional.
 
 Only targets with optical data in the tree can be run; today that is Al.
 
@@ -223,6 +226,22 @@ def run_id(point: dict) -> str:
     return f"{point['target'].lower()}_{int(point['energy_ev']) // 1000}kev"
 
 
+def kept_energy_fraction(bins: list, exclude: list) -> float:
+    """Fraction of the escaped photon energy that lies outside `exclude`.
+
+    `bins` is `(lo_ev, hi_ev, count)` of the photon energy histogram; each bin
+    carries `count` photons at its centre energy. `exclude` is `[lo_kev,
+    hi_kev]` intervals on bin edges. Returns `nan` without any energy.
+    """
+    total = kept = 0.0
+    for a, b, count in bins:
+        e = 0.5 * (a + b) * count
+        total += e
+        if all(b <= x * 1000.0 or a >= y * 1000.0 for x, y in exclude):
+            kept += e
+    return kept / total if total > 0.0 else float("nan")
+
+
 def simulate(binary: Path, point: dict, histories: int) -> dict:
     workdir = RUNS / run_id(point)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -244,11 +263,9 @@ def simulate(binary: Path, point: dict, histories: int) -> dict:
     # Every polar bin inside the window, so the window need not be one bin.
     energy_in_bin = 0.0
     omega = 0.0
-    # The front face's escaped energy inside the window, and inside the
-    # window less the excluded intervals (whole histogram bins, whose edges
-    # are the interval's).
-    energy_window = 0.0
-    energy_kept = 0.0
+    # The front face's photon energy histogram inside the window (counts per
+    # bin; `kept_energy_fraction` turns it into an energy share).
+    window_bins = []
     covered = 0.0
     if spectra.exists():
         with spectra.open() as f:
@@ -261,12 +278,10 @@ def simulate(binary: Path, point: dict, histories: int) -> dict:
                     energy_in_bin += float(row[4])
                     omega += solid_angle_sr(float(row[2]), float(row[3]))
                 elif row[1] == "energy_ev" and row[2] != "-inf" and row[3] != "inf":
-                    a, b, e = float(row[2]), float(row[3]), float(row[4])
+                    a, b, count = float(row[2]), float(row[3]), float(row[4])
                     covered += b - a
                     if a >= lo_kev * 1000.0 - 1e-6 and b <= hi_kev * 1000.0 + 1e-6:
-                        energy_window += e
-                        if all(b <= x * 1000.0 or a >= y * 1000.0 for x, y in exclude):
-                            energy_kept += e
+                        window_bins.append((a, b, count))
     if omega == 0.0:
         print(f"error: no {POLAR_LO_DEG}-{POLAR_HI_DEG} degree bin in {spectra}", file=sys.stderr)
         sys.exit(2)
@@ -280,10 +295,11 @@ def simulate(binary: Path, point: dict, histories: int) -> dict:
               f"bins of {ENERGY_BIN_EV:g} eV", file=sys.stderr)
         sys.exit(2)
     if exclude:
-        if energy_window == 0.0:
+        fraction = kept_energy_fraction(window_bins, exclude)
+        if math.isnan(fraction):
             print(f"error: no photon energy in {run_id(point)} inside the window", file=sys.stderr)
             sys.exit(2)
-        energy_in_bin *= energy_kept / energy_window
+        energy_in_bin *= fraction
     results = summary["results"]
     photons = results.get("photons")
     if photons is None:
