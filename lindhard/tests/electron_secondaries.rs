@@ -28,7 +28,7 @@ use lindhard::tally::{
 mod common;
 use common::{
     bare_si, elastic_isotropic, elastic_none, full_physics, inelastic_frac, layer_pair,
-    synthetic_table, with_threads,
+    synthetic_table, with_threads, EventLog,
 };
 
 const PROVENANCE: &str = "synthetic, tests/electron_secondaries.rs";
@@ -924,89 +924,6 @@ fn free_electron_metal_uses_the_layer_density() {
 // ---------------------------------------------------------------------------
 // Determinism
 // ---------------------------------------------------------------------------
-
-/// Every event with the exact bits of its numbers.
-#[derive(Default)]
-struct EventLog {
-    index: u64,
-    events: Vec<(u64, u8, [u64; 5])>,
-    summary: SummaryTally,
-}
-
-impl EventLog {
-    fn push(&mut self, kind: u8, s: &ElectronState, extra: f64) {
-        self.events.push((
-            self.index,
-            kind,
-            [
-                s.pos[0].to_bits(),
-                s.pos[2].to_bits(),
-                s.dir[1].to_bits(),
-                s.energy_ev.to_bits(),
-                extra.to_bits(),
-            ],
-        ));
-    }
-}
-
-impl ElectronTally for EventLog {
-    fn begin_history(&mut self, i: u64, s: &ElectronState) {
-        self.index = i;
-        self.push(9, s, 0.0);
-    }
-    fn step(&mut self, f: [f64; 3], e: &ElectronState, l: f64) {
-        self.push(0, e, l);
-        self.summary.step(f, e, l);
-    }
-    fn elastic(&mut self, a: &ElectronState, t: f64) {
-        self.push(1, a, t);
-        self.summary.elastic(a, t);
-    }
-    fn inelastic(&mut self, a: &ElectronState, w: f64) {
-        self.push(2, a, w);
-        self.summary.inelastic(a, w);
-    }
-    fn secondary(&mut self, p: &ElectronState, e: &SecondaryEvent, c: Option<&ElectronState>) {
-        self.push(3, p, e.secondary_ev + 2.0 * e.deposited_ev);
-        if let Some(s) = c {
-            self.push(4, s, 0.0);
-        }
-        self.summary.secondary(p, e, c);
-    }
-    fn interface(&mut self, a: &ElectronState, f: usize, t: usize) {
-        self.push(5, a, (f * 10 + t) as f64);
-        self.summary.interface(a, f, t);
-    }
-    fn barrier(&mut self, a: &ElectronState, b: Boundary, du: f64) {
-        self.push(6, a, du);
-        self.summary.barrier(a, b, du);
-    }
-    fn reflected(&mut self, a: &ElectronState, b: Boundary) {
-        self.push(7, a, 0.0);
-        self.summary.reflected(a, b);
-    }
-    fn begin_secondary(&mut self, s: &ElectronState, g: u32) {
-        self.push(8, s, g as f64);
-    }
-    fn end_secondary(&mut self, f: Fate) {
-        self.summary.end_secondary(f);
-    }
-    fn stopped(&mut self, a: &ElectronState) {
-        self.push(10, a, 0.0);
-        self.summary.stopped(a);
-    }
-    fn escaped(&mut self, a: &ElectronState, face: Face) {
-        self.push(11, a, if face == Face::Front { 0.0 } else { 1.0 });
-        self.summary.escaped(a, face);
-    }
-    fn end_history(&mut self, i: u64, f: Fate) {
-        self.summary.end_history(i, f);
-    }
-    fn merge(&mut self, o: Self) {
-        self.events.extend(o.events);
-        self.summary.merge(o.summary);
-    }
-}
 
 fn run_threads(threads: usize) -> EventLog {
     run_threads_with(threads, metal())

@@ -44,6 +44,16 @@ the real-CLI comparisons. You can run the fast tests alone from the repository r
 validation/test-fast.sh
 ```
 
+The runner finds its suites by file name: every `test_*.py` directly in
+`experiments/`, `oracles/` and `lib/` runs, each in its own Python process,
+and the first failure ends the run with a non-zero exit. A new stdlib suite
+therefore needs no edit to the runner, to `run.sh` or to the CI job. A file
+whose tests run the real CLI is named `integration_test_*.py` instead, so the
+fast runner does not pick it up; where the real CLI is wanted it is called by
+name: `experiments/integration_test_cuni_dynamic.py` (#448) and
+`experiments/integration_test_sb_si_dynamic.py` (#512) in the
+`validation-docs` CI job, the Sb-in-Si one also in `validation/run.sh`.
+
 ## Resuming a sweep
 
 The sputtering tuning sweep (`experiments/run.py`) can resume: a run already

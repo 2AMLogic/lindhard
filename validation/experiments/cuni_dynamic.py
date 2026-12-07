@@ -53,8 +53,8 @@ RUNDIR = lindhard_cli.RUNS / "cuni-dynamic"  # gitignored
 
 N_A = 6.02214076e23  # 1/mol (2019 SI)
 
-# Element data as in lindhard/src/elements.rs (`test_cuni_dynamic.py` checks the
-# resulting initial number density against the engine's own).
+# Element data as in lindhard/src/elements.rs (`integration_test_cuni_dynamic.py`
+# checks the resulting initial number density against the engine's own).
 ELEMENTS = {
     "Cu": {"mass": 63.546, "rho": 8.96, "e_s_ev": 3.49},
     "Ni": {"mass": 58.6934, "rho": 8.902, "e_s_ev": 4.44},
