@@ -10,6 +10,19 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-07
 
+- **PR #1026**: Bump the cargo-minor-patch group across 1 directory with 3 updates
+- **Issue #1024** (closed): Remove the hand-kept module, subcommand and source tables from the crate READMEs: unguarded copies of the maintained lists, two months behind
+- **PR #1025**: docs: replace crate README tables with pointers to the maintained lists
+- **Issue #1019** (closed): Compare the whole SummaryTally in the ion thread-count determinism tests instead of two hand-kept bit lists (each omits fields the other pins)
+- **PR #1022**: test: compare whole SummaryTally in ion determinism tests
+- **Issue #1020** (closed): Finish #745 in the inelastic models: share the energy-loss check (3 copies) and the DIIMFP momentum limits (4 copies)
+- **PR #1023**: refactor(inelastic): share the loss check and DIIMFP momentum limits
+- **Issue #1011** (closed): Share the workspace version check between the CLI and wheel releases
+- **PR #1014**: ci: share one version check between the CLI and wheel releases
+- **Issue #1007** (closed): Share the wasm-bindgen CLI installer between the Book and WASM jobs
+- **PR #1009**: ci: share one wasm-bindgen CLI installer between the Book and WASM jobs
+- **Issue #1013** (closed): Discover fast validation suites by filename
+- **Issue #1015** (closed): Share one bit-exact EventLog between the electron determinism tests (the two copies pin different components)
 - **PR #1018**: refactor(validation): discover the fast suites by file name
 - **PR #1017**: refactor(tests): share the bit-exact EventLog via tests/common
 
