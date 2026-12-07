@@ -281,39 +281,6 @@ fn entry_point_is_explicit() {
     assert_eq!(t.histories, 10);
 }
 
-fn bits(t: &SummaryTally) -> Vec<u64> {
-    let b = &t.budget;
-    let mut v = vec![
-        t.histories,
-        t.primaries_stopped,
-        t.backscattered,
-        t.transmitted,
-        t.lateral,
-        t.sputtered,
-        t.recoils_transmitted,
-        t.recoils_lateral,
-        t.recoils,
-        t.depth_sum.to_bits(),
-        t.depth_sq_sum.to_bits(),
-    ];
-    for x in [
-        b.incident,
-        b.electronic_nonlocal,
-        b.electronic_local,
-        b.lattice,
-        b.surface_barrier,
-        b.backscattered,
-        b.sputtered,
-        b.transmitted,
-        b.lateral,
-        b.rest,
-    ] {
-        v.push(x.to_bits());
-    }
-    v.extend(&t.depth_hist);
-    v
-}
-
 #[test]
 fn voxel_runs_are_bit_identical_across_thread_counts() {
     let ls = LindhardScharff::new();
@@ -336,6 +303,6 @@ fn voxel_runs_are_bit_identical_across_thread_counts() {
     let r1 = run(1);
     assert!(r1.recoils > 0 && r1.lateral + r1.recoils_lateral > 0);
     for n in [2, 8] {
-        assert_eq!(bits(&r1), bits(&run(n)), "differs on {n} threads");
+        assert!(r1 == run(n), "differs on {n} threads");
     }
 }
