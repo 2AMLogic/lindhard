@@ -1,12 +1,11 @@
-// 2AM LOGIC // lindhard — Ion Implantation Slingshot & Range Lab
-// Powered by real-time Rust -> WebAssembly Monte Carlo BCA (lindhard-wasm).
+// 2AM LOGIC // lindhard — Ion Implantation Curling / Pétanque & Range Lab
+// Powered by client-side Rust -> WebAssembly Monte Carlo BCA (lindhard-wasm).
 
 import init, { Simulation } from "../calculator/pkg/lindhard_wasm.js";
 import { LindhardAudioEngine } from "./audio.js";
 import { preloadScorecardOwl, renderScorecardPng } from "./scorecard.js";
 
 const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
-const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 // Wafer cross-section viewport bounds in nanometres:
 // x = depth into wafer (vertical on screen: x < 0 is vacuum chamber, x = 0 is wafer surface)
@@ -18,21 +17,22 @@ const Y_MAX = 155;
 const PERCH_X_NM = -48;
 const MAX_PULL_PX = 104;
 const MIN_PULL_PX = 16;
-const VOLLEY_IONS = 64;
-const RECORDED_HISTORIES = 48;
+const VOLLEY_IONS = 32;
+const RECORDED_HISTORIES = 32;
+const FOUL_THROW_THRESHOLD = 18;
 
-// 5-Ion "Bird" Roster (Z = 1 -> Z = 68, 167x mass span)
+// 5-Ion "Stone / Boule" Roster (Z = 1 -> Z = 68, 167x mass span)
 const ION_BIRDS = {
   H: {
     sym: "H",
     label: "¹H⁺",
     name: "Proton",
-    role: "Deep Bragg Piercer",
+    role: "1 u · Deep Light Bragg Stop",
     z: 1,
     mass: 1.008,
     minKev: 2.0,
     maxKev: 13.5,
-    defaultKev: 7.5,
+    defaultKev: 6.5,
     color: "#eef8ff",
     glow: "rgba(220, 244, 255, 0.85)",
     radiusPx: 11,
@@ -41,12 +41,12 @@ const ION_BIRDS = {
     sym: "B",
     label: "¹¹B⁺",
     name: "Boron",
-    role: "Halo Scatterer & Channeler",
+    role: "11 u · Wide Lateral Curl",
     z: 5,
     mass: 10.81,
     minKev: 4.0,
-    maxKev: 44.0,
-    defaultKev: 18.0,
+    maxKev: 34.0,
+    defaultKev: 12.0,
     color: "#3ee0e8",
     glow: "rgba(62, 224, 232, 0.85)",
     radiusPx: 13,
@@ -55,12 +55,12 @@ const ION_BIRDS = {
     sym: "P",
     label: "³¹P⁺",
     name: "Phosphorus",
-    role: "Balanced N-Well Striker",
+    role: "31 u · Balanced Mid-Weight",
     z: 15,
     mass: 30.97,
-    minKev: 10.0,
-    maxKev: 110.0,
-    defaultKev: 48.0,
+    minKev: 12.0,
+    maxKev: 92.0,
+    defaultKev: 38.0,
     color: "#ffa028",
     glow: "rgba(255, 160, 40, 0.85)",
     radiusPx: 14,
@@ -69,12 +69,12 @@ const ION_BIRDS = {
     sym: "As",
     label: "⁷⁵As⁺",
     name: "Arsenic",
-    role: "Ultra-Shallow S/D Heavy",
+    role: "75 u · Heavy Low-Straggle Stone",
     z: 33,
     mass: 74.92,
-    minKev: 12.0,
+    minKev: 18.0,
     maxKev: 125.0,
-    defaultKev: 36.0,
+    defaultKev: 58.0,
     color: "#ff7844",
     glow: "rgba(255, 120, 68, 0.85)",
     radiusPx: 16,
@@ -83,12 +83,12 @@ const ION_BIRDS = {
     sym: "Er",
     label: "¹⁶⁷Er⁺",
     name: "Erbium",
-    role: "1.54 µm Photonics Cannonball",
+    role: "167 u · 1.54 µm Precision Plumb",
     z: 68,
     mass: 167.26,
-    minKev: 45.0,
-    maxKev: 310.0,
-    defaultKev: 185.0,
+    minKev: 60.0,
+    maxKev: 280.0,
+    defaultKev: 165.0,
     color: "#e879f9",
     glow: "rgba(232, 121, 249, 0.9)",
     radiusPx: 18,
@@ -112,23 +112,32 @@ elements = [
 ]
 `;
 
-// 3 Handcrafted Levels (CSG solids listed in strict priority order: masks/spacers/layers before substrate)
+// 3 Handcrafted Curling / Pétanque Ends
+// CSG solids listed in strict priority order (masks/spacers/layers before substrate).
 const STAGES = [
   {
     id: 0,
-    code: "01 // CMOS HALO",
-    shortTitle: "01 // CMOS HALO & S/D",
-    sub: "AMORPHOUS Si · GATE SPACER & 2 nm OXIDE",
-    defaultSpotNm: -56,
-    hint: "Shot 1: Shallow As⁺ straight into S/D. Shot 2: Angled B⁺ (~35° right) tucked under the Si₃N₄ spacer.",
-    queue: ["As", "B", "P"],
-    crystalSolids: [],
+    code: "01 // SPACER GUARD",
+    shortTitle: "01 // SPACER GUARD",
+    sub: "PIN (44, +12) nm · CURL UNDER SPACER",
+    defaultSpotNm: -46,
+    hint: "Angle ~+32° past the Si₃N₄ spacer foot to park on (44, +12) nm without clipping the 2 nm gate oxide.",
+    queue: ["B", "P", "As"],
+    pin: {
+      x: 44,
+      y: 12,
+      label: "HALO PIN",
+      buttonR: 8,
+      innerR: 18,
+      outerR: 32,
+      accent: "#3ee0e8",
+    },
     solids: [
       {
         id: "gate_cap",
         label: "W GATE",
         material: "W",
-        lo: [-36, 12],
+        lo: [-36, 8],
         hi: [-18, 66],
         fill: "#262f3f",
         stroke: "#6e7d94",
@@ -137,18 +146,18 @@ const STAGES = [
         id: "poly_gate",
         label: "POLY GATE",
         material: "Si",
-        lo: [-18, 12],
+        lo: [-18, 8],
         hi: [-4, 66],
         fill: "#1b2330",
         stroke: "#48566b",
       },
       {
         id: "gate_ox",
-        label: "2 nm GATE OXIDE (KEEP OUT)",
+        label: "2 nm GATE OXIDE (FOUL)",
         material: "SiO2",
-        lo: [-4, 10],
-        hi: [2, 68],
-        fill: "rgba(255, 77, 77, 0.24)",
+        lo: [-4, 6],
+        hi: [3, 68],
+        fill: "rgba(255, 77, 77, 0.26)",
         stroke: "#ff4d4d",
         keepOut: true,
         damageWeight: 3.4,
@@ -157,8 +166,8 @@ const STAGES = [
         id: "spacer_l",
         label: "Si₃N₄ SPACER",
         material: "Si3N4",
-        lo: [-32, -8],
-        hi: [0, 12],
+        lo: [-32, -14],
+        hi: [0, 6],
         fill: "#192936",
         stroke: "#2aa8b0",
       },
@@ -182,7 +191,7 @@ const STAGES = [
       },
       {
         id: "substrate",
-        label: "Si SUBSTRATE",
+        label: "AMORPHOUS Si",
         material: "Si",
         lo: [0, -165],
         hi: [210, 165],
@@ -190,35 +199,24 @@ const STAGES = [
         stroke: "#232a36",
       },
     ],
-    pockets: [
-      {
-        id: "sd_ext",
-        label: "SHALLOW S/D (As⁺)",
-        lo: [4, -102],
-        hi: [38, -22],
-        goalHits: 22,
-        accent: "#ffa028",
-      },
-      {
-        id: "halo_pocket",
-        label: "HALO POCKET (B⁺)",
-        lo: [20, -8],
-        hi: [72, 38],
-        goalHits: 16,
-        accent: "#3ee0e8",
-      },
-    ],
   },
   {
     id: 1,
-    code: "02 // 7° CRYSTAL",
-    shortTitle: "02 // THE 7° CRYSTAL TILT",
-    sub: "<100> CRYSTALLINE Si · DE-CHANNELING & DEEP CUT",
-    defaultSpotNm: -8,
-    hint: "0° down <100> Si channels past the N-Well! Tilt P⁺ ~10° to de-channel, then fire H⁺ (or 0° channel) into the deep buried pocket.",
-    queue: ["P", "H", "B"],
-    // Solid index 3 is the <100> crystalline silicon substrate!
-    crystalSolids: [3],
+    code: "02 // <100> FAST ICE",
+    shortTitle: "02 // <100> FAST ICE",
+    sub: "PIN (56, 0) nm · TILT ~9° TO STOP",
+    defaultSpotNm: -14,
+    hint: "0° glides straight down open <100> crystal rows past 300 nm! Tilt ~9° so lattice friction parks you on (56, 0) nm.",
+    queue: ["P", "B", "P"],
+    pin: {
+      x: 56,
+      y: 0,
+      label: "<100> WELL PIN",
+      buttonR: 8,
+      innerR: 18,
+      outerR: 32,
+      accent: "#ffa028",
+    },
     solids: [
       {
         id: "w_mask_l",
@@ -231,20 +229,20 @@ const STAGES = [
       },
       {
         id: "w_mask_r",
-        label: "W BUMPER",
+        label: "W MASK",
         material: "W",
-        lo: [-28, 42],
+        lo: [-28, 44],
         hi: [0, 165],
         fill: "#252e3d",
         stroke: "#6e7d94",
       },
       {
         id: "guard_ox",
-        label: "GUARD OXIDE (KEEP OUT)",
+        label: "GUARD OXIDE (FOUL)",
         material: "SiO2",
-        lo: [0, 56],
-        hi: [14, 132],
-        fill: "rgba(255, 77, 77, 0.22)",
+        lo: [0, 48],
+        hi: [16, 132],
+        fill: "rgba(255, 77, 77, 0.24)",
         stroke: "#ff4d4d",
         keepOut: true,
         damageWeight: 3.2,
@@ -260,34 +258,25 @@ const STAGES = [
         isCrystal: true,
       },
     ],
-    pockets: [
-      {
-        id: "nwell_mid",
-        label: "7° TILT N-WELL (P⁺)",
-        lo: [32, -48],
-        hi: [96, 48],
-        goalHits: 16,
-        accent: "#ffa028",
-      },
-      {
-        id: "buried_cut",
-        label: "DEEP BURIED LAYER (H⁺)",
-        lo: [115, -60],
-        hi: [182, 50],
-        goalHits: 15,
-        accent: "#eef8ff",
-      },
-    ],
   },
   {
     id: 2,
-    code: "03 // Er WAVEGUIDE",
-    shortTitle: "03 // 1.54 µm ERBIUM WAVEGUIDE",
-    sub: "Si₃N₄ PHOTONIC CORE · RARE-EARTH TELECOM DOPING",
+    code: "03 // Er BUTTON",
+    shortTitle: "03 // 1.54 µm ERBIUM BUTTON",
+    sub: "PIN (60, 0) nm · Si₃N₄ MODE CORE",
     defaultSpotNm: 0,
-    hint: "Fire heavy ¹⁶⁷Er⁺ dead-straight through the W aperture into the Si₃N₄ optical core (1.54 µm), then angle B⁺/H⁺ into the PIN contact.",
-    queue: ["Er", "B", "H", "P"],
-    crystalSolids: [],
+    hint: "Drop heavy ¹⁶⁷Er⁺ through the W aperture & 26 nm SiO₂ cap onto the 1.54 µm mode center (60, 0) nm.",
+    queue: ["B", "Er", "Er"],
+    pin: {
+      x: 60,
+      y: 0,
+      label: "1.54 µm MODE PIN",
+      buttonR: 8,
+      innerR: 18,
+      outerR: 32,
+      accent: "#e879f9",
+      isErbium: true,
+    },
     solids: [
       {
         id: "w_aperture_l",
@@ -309,29 +298,29 @@ const STAGES = [
       },
       {
         id: "cladding_l",
-        label: "SIDEWALL CLADDING (KEEP OUT)",
+        label: "SIDEWALL CLAD (FOUL)",
         material: "SiO2",
-        lo: [26, -66],
-        hi: [84, -34],
-        fill: "rgba(255, 77, 77, 0.2)",
+        lo: [26, -72],
+        hi: [88, -34],
+        fill: "rgba(255, 77, 77, 0.22)",
         stroke: "#ff4d4d",
         keepOut: true,
-        damageWeight: 2.5,
+        damageWeight: 2.6,
       },
       {
         id: "cladding_r",
-        label: "SIDEWALL CLADDING (KEEP OUT)",
+        label: "SIDEWALL CLAD (FOUL)",
         material: "SiO2",
         lo: [26, 34],
-        hi: [84, 66],
-        fill: "rgba(255, 77, 77, 0.2)",
+        hi: [88, 72],
+        fill: "rgba(255, 77, 77, 0.22)",
         stroke: "#ff4d4d",
         keepOut: true,
-        damageWeight: 2.5,
+        damageWeight: 2.6,
       },
       {
         id: "top_clad",
-        label: "SiO₂ UPPER CLAD",
+        label: "SiO₂ CAP (26 nm)",
         material: "SiO2",
         lo: [0, -165],
         hi: [26, 165],
@@ -340,7 +329,7 @@ const STAGES = [
       },
       {
         id: "wg_core",
-        label: "Si₃N₄ OPTICAL CORE",
+        label: "Si₃N₄ CORE",
         material: "Si3N4",
         lo: [26, -34],
         hi: [88, 34],
@@ -349,7 +338,7 @@ const STAGES = [
       },
       {
         id: "box_oxide",
-        label: "SiO₂ BURIED OXIDE",
+        label: "SiO₂ BOX",
         material: "SiO2",
         lo: [26, -165],
         hi: [96, 165],
@@ -358,7 +347,7 @@ const STAGES = [
       },
       {
         id: "si_slab",
-        label: "Si PHOTONIC SLAB",
+        label: "Si SLAB",
         material: "Si",
         lo: [96, -165],
         hi: [210, 165],
@@ -366,46 +355,8 @@ const STAGES = [
         stroke: "#232a36",
       },
     ],
-    pockets: [
-      {
-        id: "er_mode_core",
-        label: "1.54 µm MODE CORE (Er⁺)",
-        lo: [34, -28],
-        hi: [84, 28],
-        goalHits: 22,
-        accent: "#e879f9",
-        isErbiumCore: true,
-      },
-      {
-        id: "pin_heater",
-        label: "DEEP Si CONTACT (H⁺ / B⁺)",
-        lo: [102, -138],
-        hi: [184, -22],
-        goalHits: 10,
-        accent: "#3ee0e8",
-      },
-    ],
   },
 ];
-
-// Approximate LSS amorphous projected range preview (solely for the dotted reticle before firing;
-// actual trajectories come 100% from lindhard-wasm Monte Carlo BCA!)
-function estimatePreviewRangeNm(ionSym, energyKev) {
-  switch (ionSym) {
-    case "H":
-      return 16 * Math.pow(energyKev, 0.82);
-    case "B":
-      return 5.4 * Math.pow(energyKev, 0.86);
-    case "P":
-      return 1.85 * Math.pow(energyKev, 0.91);
-    case "As":
-      return 1.02 * Math.pow(energyKev, 0.88);
-    case "Er":
-      return 0.52 * Math.pow(energyKev, 0.89);
-    default:
-      return 30;
-  }
-}
 
 const audio = new LindhardAudioEngine();
 
@@ -418,7 +369,7 @@ const state = {
   shotCounter: 0,
   sandbox: false,
   beamSpotNm: STAGES[0].defaultSpotNm,
-  // Bird queue entries: [{ sym, spent }]
+  // Stone queue entries: [{ sym, spent }]
   birds: [],
   loadedIdx: 0,
   // Current slingshot aim state
@@ -428,21 +379,21 @@ const state = {
     pullDxPx: 0,
     pullDyPx: 0,
     angleDeg: 0,
-    energyKev: ION_BIRDS.As.defaultKev,
-    power01: 0.35,
+    energyKev: ION_BIRDS.B.defaultKev,
+    power01: 0.32,
   },
-  // Pocket progress & oxide damage
-  pocketHits: [],
+  // Parked throw records on the current End:
+  // [{ num, bird, energyKev, angleDeg, stoppedCount, cx, cy, centroidDist, closestIon, closestIonDist, inOuter, inInner, inButton, fouled }]
+  throws: [],
   damagePct: 0,
   score: 0,
   stars: 0,
   stageDone: false,
   stageCleared: false,
-  // Animated bursts on canvas
+  // Animated bursts & stopped ions on canvas
   bursts: [],
   activeBurst: null,
   stoppedDots: [],
-  sparks: [],
   lastShotStats: {
     summary: "—",
     rpNm: 0,
@@ -547,7 +498,7 @@ function showStageToast(msg) {
   el["stage-toast"].textContent = msg;
   el["stage-toast"].classList.remove("hidden");
   if (stageToastTimer) clearTimeout(stageToastTimer);
-  stageToastTimer = setTimeout(() => el["stage-toast"].classList.add("hidden"), 3200);
+  stageToastTimer = setTimeout(() => el["stage-toast"].classList.add("hidden"), 3400);
 }
 
 function setOwlState(s) {
@@ -580,6 +531,8 @@ function getViewport(canvas) {
   const padB = 26;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
+  const scaleHoriz = plotW / (Y_MAX - Y_MIN);
+  const scaleVert = plotH / (X_MAX - X_MIN);
   return {
     W,
     H,
@@ -589,6 +542,8 @@ function getViewport(canvas) {
     padB,
     plotW,
     plotH,
+    scaleHoriz,
+    scaleVert,
     toPx(xNm, yNm) {
       return [
         padL + ((yNm - Y_MIN) / (Y_MAX - Y_MIN)) * plotW,
@@ -606,9 +561,6 @@ function getViewport(canvas) {
 
 // Raycast straight vacuum flight from (x0, y0) along unit (dx, dy) into the CSG solid list
 function raycastFirstSolid(stage, x0, y0, dx, dy) {
-  // Collect candidate ray parameter t >= 0 intersections with every solid's 2D bounding box,
-  // then pick the smallest t where the point nudged slightly forward lies inside a solid
-  // (respecting CSG priority order: first solid in stage.solids containing the point wins).
   const candidates = [];
   for (const s of stage.solids) {
     const [lx, ly] = s.lo;
@@ -665,12 +617,12 @@ function raycastFirstSolid(stage, x0, y0, dx, dy) {
   return null;
 }
 
-// Build exact lindhard TOML for a 64-ion micro-burst shot on the current stage
+// Build exact lindhard TOML for a 32-ion curling throw on the current End
 function buildStageToml(stage, hitSolid, ionSym, energyKev, angleDeg, runSeed) {
   const energyEv = Math.max(250.0, energyKev * 1000.0);
   const tiltDeg = Math.min(84.0, Math.abs(angleDeg));
   const isCrystalHit = Boolean(hitSolid && hitSolid.isCrystal);
-  // Real CMOS fabs twist <100> wafers by 22.5° azimuth so a 7° tilt avoids {001} planar channeling too!
+  // Real CMOS fabs twist <100> wafers by 22.5° azimuth so a ~7-9° tilt avoids {001} planar channeling too.
   const azimuthDeg = isCrystalHit
     ? angleDeg >= 0
       ? 22.5
@@ -678,13 +630,12 @@ function buildStageToml(stage, hitSolid, ionSym, energyKev, angleDeg, runSeed) {
     : angleDeg >= 0
       ? 0.0
       : 180.0;
-  const recoilCutoffEv = Math.max(22.0, Math.round(energyEv * 0.035));
+  const recoilCutoffEv = Math.max(25.0, Math.round(energyEv * 0.035));
 
-  // lindhard's [[crystal]] lattice mode attaches to planar [target] stacks;
-  // when a shot enters the exposed <100> crystal window directly, run true 3D
-  // diamond-cubic <100> lattice transport!
   let targetSection = "";
-  if (hitSolid && hitSolid.isCrystal) {
+  let energiesSection = `[physics.energies.Si]\ne_d_ev = 15.0\n`;
+
+  if (isCrystalHit) {
     targetSection = `
 [target]
 substrate = "Si"
@@ -696,17 +647,38 @@ normal = [0, 0, 1]
 reference = [0, 1, 0]
 `;
   } else {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let hasW = false;
     let solidsToml = "";
     for (const s of stage.solids) {
+      minX = Math.min(minX, s.lo[0]);
+      minY = Math.min(minY, s.lo[1]);
+      maxY = Math.max(maxY, s.hi[1]);
+      if (s.material === "W") hasW = true;
       solidsToml += `
 [[target.solids]]
 shape = "cuboid"
 material = "${s.material}"
-lo_nm = [${s.lo[0].toFixed(2)}, ${s.lo[1].toFixed(2)}, -400.0]
-hi_nm = [${s.hi[0].toFixed(2)}, ${s.hi[1].toFixed(2)}, 400.0]
+lo_nm = [${s.lo[0].toFixed(2)}, ${s.lo[1].toFixed(2)}, -500.0]
+hi_nm = [${s.hi[0].toFixed(2)}, ${s.hi[1].toFixed(2)}, 1500.0]
 `;
     }
+    // Out-of-plane front-face anchor at z = 500 nm (500 nm away from the z = 0 beam plane)
+    // so CsgGeometry's default scene-front-center check passes when raised masks span x < 0.
+    const centerY = 0.5 * (minY + maxY);
+    solidsToml += `
+[[target.solids]]
+shape = "cuboid"
+material = "Si"
+lo_nm = [${minX.toFixed(2)}, ${(centerY - 2.0).toFixed(2)}, 498.0]
+hi_nm = [${(minX + 2.0).toFixed(2)}, ${(centerY + 2.0).toFixed(2)}, 502.0]
+`;
     targetSection = `${MATERIALS_TOML}\n${solidsToml}`;
+    if (hasW) {
+      energiesSection += `[physics.energies.W]\ne_d_ev = 40.0\n`;
+    }
   }
 
   return `
@@ -717,7 +689,7 @@ tilt_deg = ${tiltDeg.toFixed(3)}
 azimuth_deg = ${azimuthDeg.toFixed(1)}
 [beam.divergence]
 model = "gaussian"
-sigma_deg = 0.6
+sigma_deg = 0.55
 
 ${targetSection}
 
@@ -729,8 +701,7 @@ primary_cutoff_ev = 8.0
 recoil_cutoff_ev = ${recoilCutoffEv.toFixed(1)}
 follow_recoils = true
 
-[physics.energies.Si]
-e_d_ev = 15.0
+${energiesSection}
 
 [run]
 ions = ${VOLLEY_IONS}
@@ -768,7 +739,7 @@ function resetStage(stageIndex = state.stageIdx, showBanner = false) {
     (firstSpec.defaultKev - firstSpec.minKev) /
     Math.max(1, firstSpec.maxKev - firstSpec.minKev);
 
-  state.pocketHits = st.pockets.map(() => 0);
+  state.throws = [];
   state.damagePct = 0;
   state.score = 0;
   state.stars = 0;
@@ -777,7 +748,6 @@ function resetStage(stageIndex = state.stageIdx, showBanner = false) {
   state.bursts = [];
   state.activeBurst = null;
   state.stoppedDots = [];
-  state.sparks = [];
   state.lastShotStats = { summary: "—", rpNm: 0, backscatterPct: 0 };
 
   if (el["result-overlay"]) el["result-overlay"].classList.add("hidden");
@@ -805,7 +775,7 @@ function renderBirdQueue() {
     btn.type = "button";
     btn.className = `bird-chip${idx === state.loadedIdx && !b.spent ? " loaded" : ""}${b.spent ? " spent" : ""}`;
     btn.disabled = b.spent;
-    btn.title = `${spec.label} ${spec.name} (${spec.mass} u) — ${spec.role}`;
+    btn.title = `${spec.label} ${spec.name} (${spec.role})`;
     btn.innerHTML = `<span class="bird-dot" style="background:${spec.color};box-shadow:0 0 6px ${spec.color}"></span>${spec.label}`;
     btn.addEventListener("click", () => {
       if (b.spent || state.activeBurst) return;
@@ -823,44 +793,91 @@ function renderBirdQueue() {
   });
 }
 
-function computeStarsAndScore() {
+// Compute curling house metrics across all valid throws on the current End
+function computeHouseMetrics() {
   const st = currentStage();
-  let dopedCount = 0;
-  let fillFractionSum = 0;
-  st.pockets.forEach((p, idx) => {
-    const frac = Math.min(1.25, state.pocketHits[idx] / p.goalHits);
-    fillFractionSum += Math.min(1, frac);
-    if (state.pocketHits[idx] >= p.goalHits) dopedCount += 1;
-  });
+  const pin = st.pin;
+  let bestThrow = null;
+  let bestIon = null;
+  let bestIonDist = Infinity;
+  let totalInOuter = 0;
+  let totalInInner = 0;
+  let totalInButton = 0;
 
-  const unusedBirds = state.sandbox
-    ? 0
-    : state.birds.filter((b) => !b.spent).length;
-  const damagePenalty = Math.round(state.damagePct * 14);
-  const rawScore =
-    Math.round(fillFractionSum * 1200) +
-    dopedCount * 600 +
-    unusedBirds * 450 -
-    damagePenalty;
-  state.score = Math.max(0, rawScore);
+  for (const t of state.throws) {
+    if (t.fouled || t.stoppedCount < 3) continue;
+    totalInOuter += t.inOuter;
+    totalInInner += t.inInner;
+    totalInButton += t.inButton;
+    if (!bestThrow || t.centroidDist < bestThrow.centroidDist) {
+      bestThrow = t;
+    }
+    if (t.closestIon && t.closestIonDist < bestIonDist) {
+      bestIonDist = t.closestIonDist;
+      bestIon = t.closestIon;
+    }
+  }
 
-  const allDoped = dopedCount === st.pockets.length;
-  if (!allDoped || state.damagePct >= 100) {
+  const bestCentroidDist = bestThrow ? bestThrow.centroidDist : Infinity;
+
+  if (!bestThrow || state.damagePct >= 100) {
+    state.score = 0;
     state.stars = 0;
-  } else if (state.damagePct <= 18 && (unusedBirds >= 1 || st.queue.length <= st.pockets.length)) {
+    return {
+      bestThrow,
+      bestCentroidDist,
+      bestIon,
+      bestIonDist,
+      totalInOuter,
+      totalInInner,
+      totalInButton,
+      onHouse: false,
+    };
+  }
+
+  // House ion points + centroid precision bonus + closest single boule bonus - oxide foul penalty
+  const ringPoints =
+    totalInButton * 40 +
+    (totalInInner - totalInButton) * 18 +
+    (totalInOuter - totalInInner) * 6;
+  const centroidBonus = Math.max(0, Math.round(1500 - bestCentroidDist * 38));
+  const singleIonBonus = Number.isFinite(bestIonDist)
+    ? Math.max(0, Math.round(450 - bestIonDist * 26))
+    : 0;
+  const oxidePenalty = Math.round(state.damagePct * 12);
+
+  state.score = Math.max(
+    0,
+    ringPoints + centroidBonus + singleIonBonus - oxidePenalty
+  );
+
+  const onHouse = bestCentroidDist <= pin.outerR || totalInOuter >= 6;
+  if (!onHouse) {
+    state.stars = 0;
+  } else if (bestCentroidDist <= pin.buttonR + 0.5 && state.damagePct <= 25) {
     state.stars = 3;
-  } else if (state.damagePct <= 48) {
+  } else if (bestCentroidDist <= pin.innerR && state.damagePct <= 55) {
     state.stars = 2;
   } else {
     state.stars = 1;
   }
-  return { dopedCount, allDoped };
+
+  return {
+    bestThrow,
+    bestCentroidDist,
+    bestIon,
+    bestIonDist,
+    totalInOuter,
+    totalInInner,
+    totalInButton,
+    onHouse,
+  };
 }
 
 function updateHud() {
   const st = currentStage();
   const bird = currentBirdSpec();
-  const { dopedCount } = computeStarsAndScore();
+  const m = computeHouseMetrics();
 
   el["hud-score"].textContent = state.score.toLocaleString("en-US");
   el["hud-stars"].textContent =
@@ -876,18 +893,19 @@ function updateHud() {
   const sign = state.aim.angleDeg > 0.05 ? "+" : "";
   el["hud-angle"].textContent = `${sign}${state.aim.angleDeg.toFixed(1)}°`;
 
-  el["hud-pockets"].textContent = `${dopedCount} / ${st.pockets.length}`;
-  const left = state.sandbox
-    ? "FREE PLAY"
-    : `${state.birds.filter((b) => !b.spent).length} LEFT`;
-  el["hud-shots-left"].textContent = left;
+  el["hud-pockets"].textContent = Number.isFinite(m.bestCentroidDist)
+    ? `Δ ${m.bestCentroidDist.toFixed(1)} nm`
+    : "— nm";
 
-  const avgFill =
-    st.pockets.reduce(
-      (acc, p, i) => acc + Math.min(1, state.pocketHits[i] / p.goalHits),
-      0
-    ) / st.pockets.length;
-  el["hud-pocket-bar"].style.width = `${Math.round(avgFill * 100)}%`;
+  const rem = state.birds.filter((b) => !b.spent).length;
+  el["hud-shots-left"].textContent = state.sandbox
+    ? "FREE PLAY"
+    : `${rem} ${rem === 1 ? "THROW" : "THROWS"} LEFT`;
+
+  const prox01 = Number.isFinite(m.bestCentroidDist)
+    ? Math.max(0, Math.min(1, 1 - m.bestCentroidDist / 48))
+    : 0;
+  el["hud-pocket-bar"].style.width = `${Math.round(prox01 * 100)}%`;
 
   const lamp = el["hud-fault-lamp"];
   lamp.className = "fault-lamp";
@@ -895,24 +913,24 @@ function updateHud() {
     if (state.stageCleared) {
       lamp.classList.add("clear");
       lamp.textContent =
-        state.stageIdx < STAGES.length - 1 ? "▶ NEXT STAGE" : "↻ PLAY AGAIN";
+        state.stageIdx < STAGES.length - 1 ? "▶ NEXT END" : "↻ PLAY AGAIN";
     } else {
       lamp.classList.add("fault");
       lamp.textContent = "↻ RETRY";
     }
-  } else if (state.damagePct >= 55) {
+  } else if (state.damagePct >= 50) {
     lamp.classList.add("warn");
-    lamp.textContent = `OXIDE ${state.damagePct.toFixed(0)}%`;
+    lamp.textContent = `FOULS ${state.damagePct.toFixed(0)}%`;
+  } else if (Number.isFinite(m.bestCentroidDist) && m.bestCentroidDist <= st.pin.buttonR + 0.5) {
+    lamp.classList.add("clear");
+    lamp.textContent = "ON THE BUTTON";
   } else {
     lamp.classList.add("armed");
-    lamp.textContent =
-      state.damagePct > 0
-        ? `INTACT · ${state.damagePct.toFixed(0)}%`
-        : "READY // AIM";
+    lamp.textContent = "READY // THROW";
   }
 }
 
-// Execute a real Monte Carlo BCA shot in lindhard-wasm!
+// Execute a real Monte Carlo BCA curling throw in lindhard-wasm
 function fireSlingshot() {
   if (!state.wasmReady || state.activeBurst || state.stageDone) return;
   const loaded = state.birds[state.loadedIdx];
@@ -926,18 +944,23 @@ function fireSlingshot() {
 
   const hit = raycastFirstSolid(st, PERCH_X_NM, state.beamSpotNm, dx, dy);
   if (!hit) {
-    showToast("Aim downward into the wafer stack");
+    showToast("Aim downward into the wafer");
     return;
   }
 
   state.shotCounter += 1;
-  const runSeed = ((state.seed >>> 0) * 131 + state.shotCounter * 17 + state.stageIdx * 97) >>> 0;
+  const runSeed =
+    ((state.seed >>> 0) * 131 + state.shotCounter * 17 + state.stageIdx * 97) >>>
+    0;
+  const shotEnergyKev = state.aim.energyKev;
+  const shotAngleDeg = state.aim.angleDeg;
+
   const toml = buildStageToml(
     st,
     hit.solid,
     bird.sym,
-    state.aim.energyKev,
-    state.aim.angleDeg,
+    shotEnergyKev,
+    shotAngleDeg,
     runSeed
   );
 
@@ -960,9 +983,8 @@ function fireSlingshot() {
     return;
   }
 
-  audio.playLaunch(bird.mass, state.aim.energyKev);
+  audio.playLaunch(bird.mass, shotEnergyKev);
 
-  // Extract primary tracks (generation 0) & recoil branches (generation >= 1) in nm
   const primaryTracks = [];
   const recoilTracks = [];
   const newStopped = [];
@@ -977,8 +999,6 @@ function fireSlingshot() {
 
       if (tr.generation === 0) {
         const endPt = ptsNm[ptsNm.length - 1];
-        // Stride-downsample dense proton tracks (>90 vertices) for crisp 60 fps canvas rendering
-        // while keeping exact first and final rest points.
         let renderPts = ptsNm;
         if (ptsNm.length > 90) {
           const step = Math.ceil(ptsNm.length / 80);
@@ -1003,10 +1023,10 @@ function fireSlingshot() {
             y: endPt[1],
             color: bird.color,
             sym: bird.sym,
+            throwNum: state.throws.length + 1,
           });
         }
 
-        // Check if primary track traversed a keep-out oxide region
         for (const ko of keepOutBoxes) {
           const hitKo = ptsNm.some(
             (pt) =>
@@ -1016,10 +1036,11 @@ function fireSlingshot() {
               pt[1] <= ko.hi[1]
           );
           if (hitKo) {
-            keepOutPenalty += ko.damageWeight * (0.55 + Math.log10(bird.mass + 1) * 0.7);
+            keepOutPenalty +=
+              ko.damageWeight * (0.65 + Math.log10(bird.mass + 1) * 0.75);
           }
         }
-      } else if (recoilTracks.length < 130 && ptsNm.length >= 2) {
+      } else if (recoilTracks.length < 120 && ptsNm.length >= 2) {
         recoilTracks.push(ptsNm);
         for (const ko of keepOutBoxes) {
           const hitKo = ptsNm.some(
@@ -1029,21 +1050,15 @@ function fireSlingshot() {
               pt[1] >= ko.lo[1] &&
               pt[1] <= ko.hi[1]
           );
-          if (hitKo) keepOutPenalty += ko.damageWeight * 0.35;
+          if (hitKo) keepOutPenalty += ko.damageWeight * 0.3;
         }
       }
     }
   }
 
   const rpNm = (reportObj?.range?.depth?.mean || 0) * 1e9;
-  const backscatterCoeff = reportObj?.escapes?.backscatter_coefficient || 0;
-  const backscatterPct = backscatterCoeff * 100;
-  const sign = state.aim.angleDeg > 0.05 ? "+" : "";
-  state.lastShotStats = {
-    summary: `${bird.label} ${state.aim.energyKev.toFixed(0)} keV @ ${sign}${state.aim.angleDeg.toFixed(1)}° (R_p ${rpNm.toFixed(1)} nm)`,
-    rpNm,
-    backscatterPct,
-  };
+  const backscatterPct =
+    (reportObj?.escapes?.backscatter_coefficient || 0) * 100;
 
   if (!state.sandbox) {
     loaded.spent = true;
@@ -1051,12 +1066,17 @@ function fireSlingshot() {
 
   state.activeBurst = {
     bird,
+    shotEnergyKev,
+    shotAngleDeg,
+    hitIsCrystal: Boolean(hit.solid && hit.solid.isCrystal),
+    rpNm,
+    backscatterPct,
     primaryTracks,
     recoilTracks,
     newStopped,
     keepOutPenalty,
     startTime: performance.now(),
-    durationMs: 680,
+    durationMs: 640,
     tickPlayed: false,
   };
 
@@ -1065,47 +1085,79 @@ function fireSlingshot() {
 
 function finalizeBurst(burst) {
   const st = currentStage();
-  const prevPocketsDoped = st.pockets.map(
-    (p, i) => state.pocketHits[i] >= p.goalHits
-  );
+  const pin = st.pin;
+  const fouled = burst.keepOutPenalty >= FOUL_THROW_THRESHOLD;
 
-  // Tally stopped ions landing inside target pockets
+  let sumX = 0;
+  let sumY = 0;
+  let inOuter = 0;
+  let inInner = 0;
+  let inButton = 0;
+  let closestIon = null;
+  let closestIonDist = Infinity;
+
   for (const dot of burst.newStopped) {
+    dot.fouled = fouled;
     state.stoppedDots.push(dot);
-    st.pockets.forEach((p, idx) => {
-      if (
-        dot.x >= p.lo[0] &&
-        dot.x <= p.hi[0] &&
-        dot.y >= p.lo[1] &&
-        dot.y <= p.hi[1]
-      ) {
-        // Scale 48 recorded trajectories to the 64-ion volley
-        state.pocketHits[idx] += VOLLEY_IONS / RECORDED_HISTORIES;
-      }
-    });
+    sumX += dot.x;
+    sumY += dot.y;
+    const d = Math.hypot(dot.x - pin.x, dot.y - pin.y);
+    if (d <= pin.outerR) inOuter += 1;
+    if (d <= pin.innerR) inInner += 1;
+    if (d <= pin.buttonR) inButton += 1;
+    if (d < closestIonDist) {
+      closestIonDist = d;
+      closestIon = dot;
+    }
   }
+
+  const stoppedCount = burst.newStopped.length;
+  const cx = stoppedCount > 0 ? sumX / stoppedCount : 0;
+  const cy = stoppedCount > 0 ? sumY / stoppedCount : 0;
+  const centroidDist =
+    stoppedCount > 0 ? Math.hypot(cx - pin.x, cy - pin.y) : Infinity;
+
+  const throwRecord = {
+    num: state.throws.length + 1,
+    bird: burst.bird,
+    energyKev: burst.shotEnergyKev,
+    angleDeg: burst.shotAngleDeg,
+    stoppedCount,
+    cx,
+    cy,
+    centroidDist,
+    closestIon,
+    closestIonDist,
+    inOuter,
+    inInner,
+    inButton,
+    fouled,
+  };
+  state.throws.push(throwRecord);
 
   state.damagePct = Math.min(100, state.damagePct + burst.keepOutPenalty);
 
-  // Keep faded trail of completed bursts on the oscilloscope
+  const sign = burst.shotAngleDeg > 0.05 ? "+" : "";
+  state.lastShotStats = {
+    summary: `${burst.bird.label} ${burst.shotEnergyKev.toFixed(0)} keV @ ${sign}${burst.shotAngleDeg.toFixed(1)}° → ${
+      fouled
+        ? "FOUL"
+        : Number.isFinite(centroidDist)
+          ? `Δ ${centroidDist.toFixed(1)} nm`
+          : "ESCAPED"
+    }`,
+    rpNm: burst.rpNm,
+    backscatterPct: burst.backscatterPct,
+  };
+
   state.bursts.push({
-    color: burst.bird.color,
+    color: fouled ? "#ff4d4d" : burst.bird.color,
     primaryTracks: burst.primaryTracks,
     recoilTracks: burst.recoilTracks,
   });
-  if (state.bursts.length > 5) state.bursts.shift();
+  if (state.bursts.length > 6) state.bursts.shift();
 
-  // Audio feedback if any pocket newly reached 100%
-  let newlyDopedErbium = false;
-  let newlyDopedAny = false;
-  st.pockets.forEach((p, i) => {
-    if (!prevPocketsDoped[i] && state.pocketHits[i] >= p.goalHits) {
-      newlyDopedAny = true;
-      if (p.isErbiumCore || burst.bird.sym === "Er") newlyDopedErbium = true;
-    }
-  });
-
-  // Advance to next available bird in queue
+  // Advance to next stone in queue
   if (!state.sandbox) {
     const nextIdx = state.birds.findIndex((b) => !b.spent);
     if (nextIdx !== -1) {
@@ -1117,31 +1169,66 @@ function finalizeBurst(burst) {
     }
   }
 
-  const { dopedCount, allDoped } = computeStarsAndScore();
-  const outOfBirds =
-    !state.sandbox && state.birds.every((b) => b.spent);
+  const m = computeHouseMetrics();
+  const outOfStones = !state.sandbox && state.birds.every((b) => b.spent);
   const oxideDestroyed = state.damagePct >= 100;
+
+  // Immediate curling callout for this throw
+  let callout = "";
+  if (fouled) {
+    callout = "FOUL — CLIPPED KEEP-OUT OXIDE";
+  } else if (stoppedCount < 3) {
+    callout = "RICOCHET / ESCAPED — AIM INTO SILICON";
+  } else if (
+    burst.hitIsCrystal &&
+    Math.abs(burst.shotAngleDeg) < 3.5 &&
+    cx > pin.x + 65
+  ) {
+    callout = `CHANNELED +${Math.round(cx - pin.x)} nm DEEP — TILT ~9° TO STOP`;
+  } else if (centroidDist <= pin.buttonR + 0.5) {
+    callout = `ON THE BUTTON · Δ ${centroidDist.toFixed(1)} nm`;
+  } else if (centroidDist <= pin.innerR) {
+    callout = `IN THE HOUSE · Δ ${centroidDist.toFixed(1)} nm`;
+  } else if (centroidDist <= pin.outerR) {
+    callout = `BITER · Δ ${centroidDist.toFixed(1)} nm`;
+  } else {
+    const dxErr = cx - pin.x;
+    const dyErr = cy - pin.y;
+    if (Math.abs(dxErr) >= Math.abs(dyErr)) {
+      callout =
+        dxErr < 0
+          ? `SHORT ${Math.round(Math.abs(dxErr))} nm — PULL MORE keV`
+          : `HEAVY +${Math.round(dxErr)} nm — EASE OFF keV`;
+    } else {
+      callout =
+        dyErr < 0
+          ? `LEFT ${Math.round(Math.abs(dyErr))} nm — ANGLE RIGHT`
+          : `RIGHT +${Math.round(dyErr)} nm — ANGLE LEFT`;
+    }
+  }
 
   if (oxideDestroyed) {
     setOwlState("damaged");
     audio.playOxideDamaged();
     openResultModal(false, "GATE OXIDE DAMAGED");
-  } else if (allDoped) {
+  } else if (outOfStones) {
     if (state.stars >= 3) {
       audio.playFlawless();
+      openResultModal(true, "ON THE BUTTON");
+    } else if (m.onHouse) {
+      audio.playPocketDoped(Boolean(pin.isErbium || burst.bird.sym === "Er"));
+      openResultModal(
+        true,
+        state.stars === 2 ? "IN THE HOUSE" : "ON THE RINGS"
+      );
     } else {
-      audio.playPocketDoped(newlyDopedErbium);
+      openResultModal(false, "MISSED THE HOUSE");
     }
-    openResultModal(
-      true,
-      state.stars >= 3 ? "FLAWLESS IMPLANT" : "STAGE CLEARED"
-    );
-  } else if (outOfBirds) {
-    if (newlyDopedAny) audio.playPocketDoped(newlyDopedErbium);
-    openResultModal(false, `UNDER-DOPED (${dopedCount} / ${st.pockets.length})`);
-  } else if (newlyDopedAny) {
-    audio.playPocketDoped(newlyDopedErbium);
-    showStageToast("POCKET DOPED — AIM NEXT ION");
+  } else {
+    if (!fouled && centroidDist <= pin.innerR) {
+      audio.playPocketDoped(Boolean(pin.isErbium || burst.bird.sym === "Er"));
+    }
+    showStageToast(`THROW ${throwRecord.num}: ${callout}`);
   }
 
   renderBirdQueue();
@@ -1152,21 +1239,30 @@ function openResultModal(cleared, titleText) {
   state.stageDone = true;
   state.stageCleared = cleared;
   const st = currentStage();
-  const { dopedCount } = computeStarsAndScore();
+  const m = computeHouseMetrics();
 
   el["res-banner"].textContent = titleText;
   el["res-banner"].classList.toggle("failed", !cleared);
   el["res-score"].textContent = state.score.toLocaleString("en-US");
   const starGlyphs = "★".repeat(state.stars) + "☆".repeat(3 - state.stars);
-  el["res-stars"].textContent = cleared
-    ? `${starGlyphs} YIELD`
-    : `${starGlyphs} INCOMPLETE`;
+  el["res-stars"].textContent =
+    state.stars === 3
+      ? `${starGlyphs} ON THE BUTTON`
+      : state.stars === 2
+        ? `${starGlyphs} IN THE HOUSE`
+        : state.stars === 1
+          ? `${starGlyphs} BITER`
+          : `${starGlyphs} NO SCORE`;
   el["res-stage-name"].textContent = st.code;
   el["res-seed-tag"].textContent = `SEED ${seedHex()}`;
 
-  el["res-pockets"].textContent = `${dopedCount} / ${st.pockets.length}`;
-  el["res-rp"].textContent = `${state.lastShotStats.rpNm.toFixed(1)} nm`;
-  el["res-backscatter"].textContent = `${state.lastShotStats.backscatterPct.toFixed(1)}%`;
+  el["res-pockets"].textContent = Number.isFinite(m.bestCentroidDist)
+    ? `${m.bestCentroidDist.toFixed(1)} nm`
+    : "—";
+  el["res-rp"].textContent = Number.isFinite(m.bestIonDist)
+    ? `${m.bestIonDist.toFixed(1)} nm`
+    : "—";
+  el["res-backscatter"].textContent = String(m.totalInOuter);
   el["res-damage"].textContent = `${state.damagePct.toFixed(0)}%`;
   el["res-damage"].className =
     state.damagePct >= 50 ? "spec-v red-text" : "spec-v";
@@ -1175,8 +1271,8 @@ function openResultModal(cleared, titleText) {
   el["btn-next-label"].textContent = hasNext
     ? `▶ NEXT: ${STAGES[state.stageIdx + 1].code}`
     : cleared
-      ? "▶ PLAY STAGE 01"
-      : "▶ RETRY STAGE";
+      ? "▶ PLAY END 01"
+      : "▶ RETRY END";
 
   el["result-overlay"].classList.remove("hidden");
   setTimeout(() => el["btn-next-or-retry"]?.focus(), 20);
@@ -1193,8 +1289,179 @@ function advanceOrRetryFromModal() {
 }
 
 // ============================================================================
-// 60 FPS OSCILLOSCOPE WAFER & SLINGSHOT RENDERER
+// 60 FPS OSCILLOSCOPE WAFER, CURLING HOUSE & SLINGSHOT RENDERER
 // ============================================================================
+function drawHouseRings(ctx, vp, pin, metrics) {
+  const [pinPx, pinPy] = vp.toPx(pin.x, pin.y);
+  const rxOuter = pin.outerR * vp.scaleHoriz;
+  const ryOuter = pin.outerR * vp.scaleVert;
+  const rxInner = pin.innerR * vp.scaleHoriz;
+  const ryInner = pin.innerR * vp.scaleVert;
+  const rxBtn = pin.buttonR * vp.scaleHoriz;
+  const ryBtn = pin.buttonR * vp.scaleVert;
+
+  const onButton =
+    Number.isFinite(metrics.bestCentroidDist) &&
+    metrics.bestCentroidDist <= pin.buttonR + 0.5;
+
+  ctx.save();
+
+  // Outer 32 nm House Ring ("12-foot")
+  ctx.fillStyle = pin.isErbium
+    ? "rgba(232, 121, 249, 0.06)"
+    : "rgba(62, 224, 232, 0.06)";
+  ctx.strokeStyle = pin.isErbium
+    ? "rgba(232, 121, 249, 0.42)"
+    : "rgba(62, 224, 232, 0.42)";
+  ctx.lineWidth = 1.3;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.ellipse(pinPx, pinPy, rxOuter, ryOuter, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Inner 18 nm Ring ("4-foot")
+  ctx.fillStyle = "rgba(255, 160, 40, 0.11)";
+  ctx.strokeStyle = "rgba(255, 160, 40, 0.72)";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(pinPx, pinPy, rxInner, ryInner, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Center 8 nm Button ("Cochonnet")
+  ctx.fillStyle = pin.isErbium
+    ? "rgba(232, 121, 249, 0.28)"
+    : "rgba(62, 224, 232, 0.25)";
+  ctx.strokeStyle = onButton ? "#ffffff" : pin.accent;
+  ctx.lineWidth = onButton ? 2.4 : 1.9;
+  if (onButton) {
+    ctx.shadowColor = pin.accent;
+    ctx.shadowBlur = 16;
+  }
+  ctx.beginPath();
+  ctx.ellipse(pinPx, pinPy, rxBtn, ryBtn, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Crisp center Cochonnet crosshair '+'
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(pinPx - 6, pinPy);
+  ctx.lineTo(pinPx + 6, pinPy);
+  ctx.moveTo(pinPx, pinPy - 6);
+  ctx.lineTo(pinPx, pinPy + 6);
+  ctx.stroke();
+
+  // Pin coordinate caption
+  const ySign = pin.y > 0 ? "+" : "";
+  ctx.font = `700 10px ${MONO}`;
+  ctx.fillStyle = pin.accent;
+  ctx.textAlign = "center";
+  ctx.fillText(
+    `${pin.label} (${pin.x}, ${ySign}${pin.y}) nm`,
+    pinPx,
+    pinPy + ryOuter + 13
+  );
+  ctx.textAlign = "left";
+
+  ctx.restore();
+}
+
+function drawParkedMarkersAndCaliper(ctx, vp, pin, metrics) {
+  const [pinPx, pinPy] = vp.toPx(pin.x, pin.y);
+
+  // Highlight single closest stopped ion ("point boule / shot stone")
+  if (metrics.bestIon) {
+    const [ix, iy] = vp.toPx(metrics.bestIon.x, metrics.bestIon.y);
+    ctx.save();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(ix, iy, 5.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Laser caliper line from Cochonnet (+) to the best valid throw centroid
+  if (metrics.bestThrow) {
+    const bt = metrics.bestThrow;
+    const [bx, by] = vp.toPx(bt.cx, bt.cy);
+    ctx.save();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(pinPx, pinPy);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const mx = (pinPx + bx) * 0.5;
+    const my = (pinPy + by) * 0.5 - 10;
+    const tag = `Δ ${bt.centroidDist.toFixed(1)} nm`;
+    ctx.font = `700 10px ${MONO}`;
+    const tw = ctx.measureText(tag).width + 12;
+    ctx.fillStyle = "rgba(11, 14, 19, 0.9)";
+    ctx.strokeStyle = bt.bird.color;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(mx - tw * 0.5, my - 9, tw, 17, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.fillText(tag, mx, my + 3);
+    ctx.textAlign = "left";
+    ctx.restore();
+  }
+
+  // Draw numbered centroid stone badges (①, ②, ③) for each completed throw
+  for (const t of state.throws) {
+    if (t.stoppedCount === 0) continue;
+    // Clamp displayed badge inside plot bounds if a 0° channeled throw stopped at >188 nm depth!
+    const clampedX = Math.max(X_MIN + 8, Math.min(X_MAX - 8, t.cx));
+    const clampedY = Math.max(Y_MIN + 8, Math.min(Y_MAX - 8, t.cy));
+    const [cxPx, cyPx] = vp.toPx(clampedX, clampedY);
+    const isBest = metrics.bestThrow === t;
+    const offBottom = t.cx > X_MAX - 6;
+
+    ctx.save();
+    ctx.fillStyle = "#0b0e13";
+    ctx.strokeStyle = t.fouled ? "#ff4d4d" : t.bird.color;
+    ctx.lineWidth = isBest ? 2.2 : 1.5;
+    if (isBest) {
+      ctx.shadowColor = t.bird.glow;
+      ctx.shadowBlur = 10;
+    }
+    ctx.beginPath();
+    ctx.arc(cxPx, cyPx, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    ctx.font = `800 10px ${MONO}`;
+    ctx.fillStyle = t.fouled ? "#ff4d4d" : "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(t.fouled ? "✕" : String(t.num), cxPx, cyPx + 0.5);
+
+    ctx.font = `600 9px ${MONO}`;
+    ctx.fillStyle = t.fouled ? "#ff6b6b" : t.bird.color;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    const cap = offBottom
+      ? `${t.bird.sym} (${Math.round(t.cx)} nm ↓)`
+      : `${t.bird.sym} ${Math.round(t.energyKev)}k`;
+    ctx.fillText(cap, cxPx + 11, cyPx + 3);
+    ctx.restore();
+  }
+}
+
 function drawGameCanvas(now) {
   const canvas = el["game-canvas"];
   if (!canvas) return;
@@ -1202,6 +1469,7 @@ function drawGameCanvas(now) {
   const vp = getViewport(canvas);
   const { W, H } = vp;
   const st = currentStage();
+  const metrics = computeHouseMetrics();
 
   ctx.fillStyle = "#0b0e13";
   ctx.fillRect(0, 0, W, H);
@@ -1251,7 +1519,7 @@ function drawGameCanvas(now) {
   ctx.stroke();
   ctx.restore();
 
-  // Draw CSG Solids (reverse order so high-priority masks draw ON TOP of substrate!)
+  // Draw CSG Solids (reverse order so high-priority masks draw ON TOP of substrate)
   for (let i = st.solids.length - 1; i >= 0; i -= 1) {
     const s = st.solids[i];
     const [x0, y0] = vp.toPx(s.lo[0], s.lo[1]);
@@ -1264,10 +1532,10 @@ function drawGameCanvas(now) {
     ctx.fillStyle = s.fill;
     ctx.fillRect(rx, ry, rw, rh);
 
-    // Subtle vertical <100> crystal lattice lines when crystalline Si is active
+    // Subtle vertical <100> crystal lattice channel lines when crystalline Si is active
     if (s.isCrystal) {
       ctx.save();
-      ctx.strokeStyle = "rgba(62, 224, 232, 0.08)";
+      ctx.strokeStyle = "rgba(62, 224, 232, 0.085)";
       ctx.lineWidth = 1;
       for (let cy = -150; cy <= 150; cy += 6) {
         const [cxPx] = vp.toPx(0, cy);
@@ -1294,54 +1562,14 @@ function drawGameCanvas(now) {
     }
   }
 
-  // Draw Target Doping Pockets ("The Pigs")
-  st.pockets.forEach((p, idx) => {
-    const [x0, y0] = vp.toPx(p.lo[0], p.lo[1]);
-    const [x1, y1] = vp.toPx(p.hi[0], p.hi[1]);
-    const rx = Math.min(x0, x1);
-    const ry = Math.min(y0, y1);
-    const rw = Math.abs(x1 - x0);
-    const rh = Math.abs(y1 - y0);
+  // Draw Curling House Rings & Cochonnet Pin
+  drawHouseRings(ctx, vp, st.pin, metrics);
 
-    const hits = state.pocketHits[idx] || 0;
-    const frac = Math.min(1, hits / p.goalHits);
-    const done = frac >= 1;
-
-    ctx.save();
-    // Fill rises with accumulated dopant dose; lights up brightly when 100% doped!
-    ctx.fillStyle = done
-      ? p.isErbiumCore
-        ? "rgba(232, 121, 249, 0.28)"
-        : "rgba(62, 224, 232, 0.23)"
-      : "rgba(255, 160, 40, 0.08)";
-    ctx.fillRect(rx, ry + rh * (1 - frac), rw, rh * frac);
-
-    ctx.strokeStyle = done ? "#3ee0e8" : p.accent;
-    ctx.lineWidth = done ? 2.4 : 1.8;
-    if (!done) ctx.setLineDash([6, 4]);
-    else {
-      ctx.shadowColor = p.isErbiumCore ? "#e879f9" : "#3ee0e8";
-      ctx.shadowBlur = 14;
-    }
-    ctx.strokeRect(rx, ry, rw, rh);
-    ctx.setLineDash([]);
-
-    ctx.font = `700 10px ${MONO}`;
-    ctx.fillStyle = done ? "#3ee0e8" : p.accent;
-    const pctStr = `${Math.min(100, Math.round(frac * 100))}%`;
-    ctx.fillText(
-      done ? `✓ ${p.label}` : `${p.label} · ${pctStr}`,
-      rx + 6,
-      ry + 14
-    );
-    ctx.restore();
-  });
-
-  // Faded historical ion trajectories from earlier shots on this stage
+  // Faded historical ion trajectories from earlier throws in this End
   for (const b of state.bursts) {
     ctx.save();
     ctx.strokeStyle = b.color;
-    ctx.globalAlpha = 0.16;
+    ctx.globalAlpha = 0.15;
     ctx.lineWidth = 1.1;
     for (const tr of b.primaryTracks) {
       ctx.beginPath();
@@ -1355,16 +1583,19 @@ function drawGameCanvas(now) {
     ctx.restore();
   }
 
-  // Implanted stopped-ion glowing dots inside wafer
+  // Implanted stopped-ion boules inside wafer
   for (const dot of state.stoppedDots) {
     const [px, py] = vp.toPx(dot.x, dot.y);
-    ctx.fillStyle = dot.color;
+    ctx.fillStyle = dot.fouled ? "rgba(255, 77, 77, 0.55)" : dot.color;
     ctx.beginPath();
-    ctx.arc(px, py, 2.1, 0, Math.PI * 2);
+    ctx.arc(px, py, 2.3, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Live animated BCA volley in flight!
+  // Parked throw centroid markers (①, ②, ③) + laser caliper distance to pin
+  drawParkedMarkersAndCaliper(ctx, vp, st.pin, metrics);
+
+  // Live animated BCA volley in flight
   if (state.activeBurst) {
     const b = state.activeBurst;
     const prog = Math.min(1, (now - b.startTime) / b.durationMs);
@@ -1373,11 +1604,10 @@ function drawGameCanvas(now) {
       audio.playCascadeTick(b.bird.mass, 0.85);
     }
 
-    // Recoil / displaced-atom branches (neon-red/amber knock-on sparks)
     if (prog > 0.22) {
       const rProg = Math.min(1, (prog - 0.22) / 0.65);
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 110, 77, 0.55)";
+      ctx.strokeStyle = "rgba(255, 110, 77, 0.5)";
       ctx.lineWidth = 1.0;
       for (const rPts of b.recoilTracks) {
         const lim = Math.max(2, Math.ceil(rPts.length * rProg));
@@ -1392,13 +1622,12 @@ function drawGameCanvas(now) {
       ctx.restore();
     }
 
-    // Primary ion trajectories fanning out at 60 fps
     ctx.save();
     ctx.strokeStyle = b.bird.color;
     ctx.shadowColor = b.bird.glow;
     ctx.shadowBlur = 8;
     ctx.lineWidth = 1.6;
-    ctx.globalAlpha = 0.82;
+    ctx.globalAlpha = 0.84;
     for (const tr of b.primaryTracks) {
       const lim = Math.max(2, Math.ceil(tr.pts.length * prog));
       ctx.beginPath();
@@ -1409,12 +1638,11 @@ function drawGameCanvas(now) {
       }
       ctx.stroke();
 
-      // Leading glowing ion head
       const head = tr.pts[Math.min(tr.pts.length - 1, lim - 1)];
       const [hx, hy] = vp.toPx(head[0], head[1]);
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.arc(hx, hy, 2.2, 0, Math.PI * 2);
+      ctx.arc(hx, hy, 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -1427,7 +1655,7 @@ function drawGameCanvas(now) {
   }
 
   // ==========================================================================
-  // ELECTROSTATIC ION SLINGSHOT CARRIAGE & AIM RETICLE (ANGRY BIRDS LOOP)
+  // ELECTROSTATIC ION SLINGSHOT CARRIAGE & VACUUM LINE-OF-SIGHT AIM
   // ==========================================================================
   const [perchPx, perchPy] = vp.toPx(PERCH_X_NM, state.beamSpotNm);
   const [railLeftPx] = vp.toPx(PERCH_X_NM, -125);
@@ -1476,7 +1704,6 @@ function drawGameCanvas(now) {
     const birdPx = state.aim.dragging ? perchPx + state.aim.pullDxPx : perchPx;
     const birdPy = state.aim.dragging ? perchPy + state.aim.pullDyPx : perchPy;
 
-    // Max-pull ring & dotted ballistic + amorphous LSS range reticle while aiming
     if (state.aim.dragging) {
       ctx.save();
       ctx.strokeStyle = "rgba(62, 224, 232, 0.18)";
@@ -1487,7 +1714,7 @@ function drawGameCanvas(now) {
       ctx.restore();
     }
 
-    // Draw aiming trajectory + LSS amorphous range estimate crosshair
+    // Draw ONLY the vacuum direction ray to the wafer entry point (no underground cheat dot!)
     const angleRad = (state.aim.angleDeg * Math.PI) / 180;
     const dx = Math.cos(angleRad);
     const dy = Math.sin(angleRad);
@@ -1497,31 +1724,20 @@ function drawGameCanvas(now) {
       ctx.save();
       ctx.strokeStyle = state.aim.dragging
         ? bird.color
-        : "rgba(198, 205, 214, 0.25)";
+        : "rgba(198, 205, 214, 0.24)";
       ctx.lineWidth = state.aim.dragging ? 1.8 : 1.1;
       ctx.setLineDash([5, 5]);
       ctx.beginPath();
       ctx.moveTo(perchPx, perchPy);
       ctx.lineTo(hx, hy);
       ctx.stroke();
-
-      // Naive amorphous LSS projected range preview marker inside solid
-      const estRp = estimatePreviewRangeNm(bird.sym, state.aim.energyKev);
-      const estX = hit.xHit + dx * estRp;
-      const estY = hit.yHit + dy * estRp;
-      const [ex, ey] = vp.toPx(estX, estY);
-
-      ctx.strokeStyle = "rgba(255, 160, 40, 0.45)";
-      ctx.beginPath();
-      ctx.moveTo(hx, hy);
-      ctx.lineTo(ex, ey);
-      ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.strokeStyle = bird.color;
+      // Small entry spot ring on the wafer surface
+      ctx.strokeStyle = hit.solid.keepOut ? "#ff4d4d" : bird.color;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(ex, ey, 6, 0, Math.PI * 2);
+      ctx.arc(hx, hy, 3.5, 0, Math.PI * 2);
       ctx.stroke();
 
       if (state.aim.dragging) {
@@ -1537,7 +1753,7 @@ function drawGameCanvas(now) {
       ctx.restore();
     }
 
-    // Glowing slingshot elastic electrostatic bands
+    // Glowing slingshot electrostatic bands
     ctx.save();
     ctx.strokeStyle = state.aim.dragging ? "#ffa028" : "#3ee0e8";
     ctx.shadowColor = state.aim.dragging
@@ -1552,7 +1768,7 @@ function drawGameCanvas(now) {
     ctx.stroke();
     ctx.restore();
 
-    // Draw the Ion Bird orb itself!
+    // Ion Stone orb
     ctx.save();
     ctx.fillStyle = bird.color;
     ctx.shadowColor = bird.glow;
@@ -1568,11 +1784,10 @@ function drawGameCanvas(now) {
     ctx.fillText(bird.sym, birdPx, birdPy + 0.5);
     ctx.restore();
 
-    // Gentle pull-back prompt before first shot
     if (state.started && state.shotCounter === 0 && !state.aim.dragging) {
       ctx.font = `700 10px ${MONO}`;
       ctx.fillStyle = "rgba(62, 224, 232, 0.82)";
-      ctx.fillText("↖ DRAG ION UP/BACK & RELEASE", perchPx + 22, perchPy + 5);
+      ctx.fillText("↖ PULL BACK TO SET keV & LINE", perchPx + 22, perchPy + 5);
     }
   }
 }
@@ -1589,15 +1804,11 @@ function canvasPointFromEvent(e, canvas) {
 
 function updateAimFromPull(dxPx, dyPx) {
   const bird = currentBirdSpec();
-  // Pulling UP/BACK (dyPx < 0) shoots DOWN into wafer; if player drags below perch,
-  // mirror vertical component so pulling in either habit aims smoothly into the wafer!
   const pullDist = Math.min(MAX_PULL_PX, Math.hypot(dxPx, dyPx));
   const clampedScale = pullDist > 0 ? pullDist / Math.hypot(dxPx, dyPx) : 0;
   state.aim.pullDxPx = dxPx * clampedScale;
   state.aim.pullDyPx = dyPx * clampedScale;
 
-  // Launch vector in screen coords: if pulled upward (dyPx <= 6), launch opposite pull (-dx, -dy);
-  // if dragged downward deep into wafer (dyPx > 14), aim directly toward pointer (dx, dy)!
   let launchVx;
   let launchVy;
   if (dyPx <= 10) {
@@ -1640,7 +1851,6 @@ function wireCanvasSlingshot() {
     const vp = getViewport(canvas);
     const [perchPx, perchPy] = vp.toPx(PERCH_X_NM, state.beamSpotNm);
 
-    // Check if grabbing the "⇄ SPOT" rail handle above the fork
     if (
       Math.abs(px - perchPx) <= 26 &&
       py >= perchPy - 34 &&
@@ -1712,6 +1922,8 @@ function buildLabToml(ionSym, targetKey, energyKev, tiltDeg, ions) {
   const energyEv = energyKev * 1000.0;
   const recoilCutoff = Math.max(20.0, energyEv * 0.03);
   let targetBlock = "";
+  let energiesBlock = `[physics.energies.Si]\ne_d_ev = 15.0\n`;
+
   if (targetKey === "si_amorphous") {
     targetBlock = `[target]\nsubstrate = "Si"\n`;
   } else if (targetKey === "si_crystal") {
@@ -1722,6 +1934,7 @@ function buildLabToml(ionSym, targetKey, energyKev, tiltDeg, ions) {
     targetBlock = `${MATERIALS_TOML}\n[target]\nsubstrate = "Si"\n[[target.layers]]\nmaterial = "SiO2"\nthickness_nm = 25.0\n[[target.layers]]\nmaterial = "Si3N4"\nthickness_nm = 60.0\n[[target.layers]]\nmaterial = "SiO2"\nthickness_nm = 40.0\n`;
   } else {
     targetBlock = `[target]\nsubstrate = "W"\n`;
+    energiesBlock = `[physics.energies.W]\ne_d_ev = 40.0\n`;
   }
 
   return `
@@ -1729,7 +1942,7 @@ function buildLabToml(ionSym, targetKey, energyKev, tiltDeg, ions) {
 ion = "${ionSym}"
 energy_ev = ${energyEv.toFixed(1)}
 tilt_deg = ${tiltDeg.toFixed(2)}
-azimuth_deg = 22.0
+azimuth_deg = 22.5
 
 ${targetBlock}
 
@@ -1740,8 +1953,7 @@ free_path = "constant"
 primary_cutoff_ev = 8.0
 recoil_cutoff_ev = ${recoilCutoff.toFixed(1)}
 
-[physics.energies.Si]
-e_d_ev = 15.0
+${energiesBlock}
 
 [run]
 ions = ${ions}
@@ -1857,7 +2069,6 @@ function drawLabCanvases(bird, primaries, rpNm, rep) {
     }
     ctx.restore();
 
-    // R_p horizontal marker
     const rpY = toY(rpNm);
     if (rpY >= pad && rpY <= H - pad) {
       ctx.strokeStyle = "#ffa028";
@@ -1953,10 +2164,14 @@ async function copyShareLink() {
   writeHashState();
   const url = window.location.href;
   const st = currentStage();
+  const m = computeHouseMetrics();
   const stars = "★".repeat(state.stars) + "☆".repeat(3 - state.stars);
+  const distTag = Number.isFinite(m.bestCentroidDist)
+    ? ` · Δ ${m.bestCentroidDist.toFixed(1)} nm`
+    : "";
   const text =
     state.score > 0
-      ? `${state.score.toLocaleString("en-US")} pts (${stars}) on ${st.code} in lindhard — ${url}`
+      ? `${state.score.toLocaleString("en-US")} pts (${stars}${distTag}) on ${st.code} in lindhard — ${url}`
       : `lindhard — ${url}`;
   try {
     await navigator.clipboard.writeText(text);
@@ -1970,12 +2185,18 @@ async function exportScorecard() {
   try {
     drawGameCanvas(performance.now());
     const st = currentStage();
-    const { dopedCount } = computeStarsAndScore();
+    const m = computeHouseMetrics();
     const blob = await renderScorecardPng({
       stageTitle: st.shortTitle,
       score: state.score,
       stars: state.stars,
-      pocketsSummary: `${dopedCount} / ${st.pockets.length} DOPED`,
+      closestCentroidStr: Number.isFinite(m.bestCentroidDist)
+        ? `Δ ${m.bestCentroidDist.toFixed(1)} nm`
+        : "—",
+      closestIonStr: Number.isFinite(m.bestIonDist)
+        ? `${m.bestIonDist.toFixed(1)} nm`
+        : "—",
+      ionsInHouseStr: `${m.totalInOuter} (${m.totalInButton} ON BUTTON)`,
       lastShotSummary: state.lastShotStats.summary,
       damagePct: state.damagePct,
       seedHex: seedHex(),
@@ -1985,7 +2206,7 @@ async function exportScorecard() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `lindhard-stage0${state.stageIdx + 1}-${seedHex().toLowerCase()}.png`;
+    a.download = `lindhard-end0${state.stageIdx + 1}-${seedHex().toLowerCase()}.png`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -2038,7 +2259,6 @@ function wireUiEvents() {
     resetStage(state.stageIdx, false)
   );
 
-  // Tap darkened backdrop outside result card to replay/advance immediately
   el["result-overlay"].addEventListener("click", (e) => {
     if (e.target === el["result-overlay"]) {
       advanceOrRetryFromModal();
@@ -2049,7 +2269,6 @@ function wireUiEvents() {
     if (state.stageDone) advanceOrRetryFromModal();
   });
 
-  // Keyboard shortcuts: Space / Enter advances or retries; R resets current stage; 1-5 picks ion
   window.addEventListener("keydown", (e) => {
     if (
       state.mode !== "game" ||
@@ -2104,7 +2323,6 @@ function wireUiEvents() {
   el["btn-download-png"].addEventListener("click", exportScorecard);
   el["btn-share-png-overlay"].addEventListener("click", exportScorecard);
 
-  // Range Lab wiring
   const syncLabLabels = () => {
     el["val-lab-energy"].textContent = `${el["lab-energy"].value} keV`;
     el["val-lab-tilt"].textContent = `${Number(el["lab-tilt"].value).toFixed(1)}°`;
@@ -2137,7 +2355,7 @@ async function bootstrap() {
   try {
     await init();
     state.wasmReady = true;
-    // Pre-warm the universal ZBL quadrature table during the Start screen so shot #1 is <5 ms!
+    // Pre-warm the universal ZBL quadrature table during the Start screen so throw #1 is <15 ms.
     setTimeout(() => {
       try {
         const warm = new Simulation(

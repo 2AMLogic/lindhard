@@ -44,7 +44,9 @@ export async function renderScorecardPng({
   stageTitle,
   score,
   stars,
-  pocketsSummary,
+  closestCentroidStr,
+  closestIonStr,
+  ionsInHouseStr,
   lastShotSummary,
   damagePct,
   seedHex,
@@ -112,7 +114,7 @@ export async function renderScorecardPng({
 
   ctx.font = `500 11px ${MONO}`;
   ctx.fillStyle = "#8d97a5";
-  ctx.fillText("ION IMPLANTATION · MONTE CARLO BCA", 110, 80);
+  ctx.fillText("ION IMPLANTATION CURLING · MONTE CARLO BCA", 110, 80);
 
   ctx.fillStyle = "#0b0e13";
   ctx.strokeStyle = "#2aa8b0";
@@ -144,7 +146,7 @@ export async function renderScorecardPng({
   ctx.fillRect(vx + 1, vy + 1, vw - 2, 30);
   ctx.font = `700 11px ${MONO}`;
   ctx.fillStyle = "#3ee0e8";
-  ctx.fillText(`WAFER CROSS-SECTION // ${stageTitle}`, vx + 12, vy + 20);
+  ctx.fillText(`WAFER HOUSE // ${stageTitle}`, vx + 12, vy + 20);
 
   // Right telemetry column
   const rx = 762;
@@ -176,7 +178,7 @@ export async function renderScorecardPng({
   const starStr = "★".repeat(Math.max(0, stars)) + "☆".repeat(Math.max(0, 3 - stars));
   ctx.font = `700 11px ${MONO}`;
   ctx.fillStyle = "#8d97a5";
-  ctx.fillText(`WAFER YIELD // ${starStr}`, rx + 20, ry + 32);
+  ctx.fillText(`HOUSE SCORE // ${starStr}`, rx + 20, ry + 32);
 
   ctx.save();
   ctx.font = `800 44px ${MONO}`;
@@ -187,16 +189,16 @@ export async function renderScorecardPng({
   ctx.restore();
 
   const rows = [
-    ["STAGE", stageTitle, "#3ee0e8"],
-    ["TARGET POCKETS", pocketsSummary, "#ffffff"],
-    ["LAST IMPLANT SHOT", lastShotSummary, "#ffa028"],
+    ["END", stageTitle, "#3ee0e8"],
+    ["CLOSEST CENTROID", closestCentroidStr || "—", "#ffffff"],
+    ["CLOSEST ION & HOUSE", `${closestIonStr || "—"} · ${ionsInHouseStr || "0"}`, "#3ee0e8"],
+    ["LAST THROW", lastShotSummary || "—", "#ffa028"],
     [
-      "KEEP-OUT OXIDE DAMAGE",
+      "OXIDE FOULS",
       `${damagePct.toFixed(0)}%`,
       damagePct >= 100 ? "#ff4d4d" : "#c6cdd6",
     ],
-    ["PHYSICS ENGINE", "ZBL + Lindhard–Scharff BCA", "#c6cdd6"],
-    ["DETERMINISTIC SEED", seedHex, "#3ee0e8"],
+    ["SEED & ENGINE", `${seedHex} · ZBL + LS BCA`, "#3ee0e8"],
   ];
 
   let yCursor = ry + 106;
@@ -226,7 +228,7 @@ export async function renderScorecardPng({
 
   ctx.font = `700 12px ${MONO}`;
   ctx.fillStyle = "#3ee0e8";
-  ctx.fillText("lindhard.org/game", 46, 635);
+  ctx.fillText("lindhard.2amlogic.com · lindhard.org/game", 46, 635);
 
   ctx.font = `500 11px ${MONO}`;
   ctx.fillStyle = "#8d97a5";

@@ -5,17 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="theme-color" content="#0b0e13">
   <title>lindhard — 2AM Logic</title>
-  <meta name="description" content="Aim an ion beam slingshot into CMOS and photonic wafer cross-sections. Real-time Monte Carlo BCA ion transport in Rust + WebAssembly.">
-  <meta property="og:title" content="lindhard — Ion Implantation Slingshot">
-  <meta property="og:description" content="Dope CMOS halo pockets, beat <100> crystal channeling with the 7° tilt, and implant 1.54 µm Erbium waveguides. Rust → WebAssembly.">
+  <meta name="description" content="Ion implantation curling &amp; pétanque: aim an ion beam to park stopped dopants on a nanometer target pin. Rust + WebAssembly.">
+  <meta property="og:title" content="lindhard — Ion Implantation Curling">
+  <meta property="og:description" content="Judge stopping power, curl under CMOS gate spacers, beat <100> crystal channeling, and park ¹⁶⁷Er⁺ on the button. Rust → WebAssembly.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://lindhard.org/game/">
-  <meta property="og:image" content="https://lindhard.org/game/og.png">
+  <meta property="og:url" content="https://lindhard.2amlogic.com/">
+  <meta property="og:image" content="https://lindhard.2amlogic.com/game/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@2amlogicinc">
-  <meta name="twitter:image" content="https://lindhard.org/game/og.png">
+  <meta name="twitter:image" content="https://lindhard.2amlogic.com/game/og.png">
   <link rel="icon" type="image/webp" href="./brand/2am.webp">
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -56,7 +56,7 @@
         <button id="btn-audio-toggle" class="chip-link audio-btn" type="button" aria-pressed="false" title="Toggle audio">
           🔊 SOUND ON
         </button>
-        <a href="../index.html" class="chip-link">MANUAL</a>
+        <a href="https://lindhard.org/introduction.html" class="chip-link">MANUAL</a>
         <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noopener" class="chip-link">GITHUB</a>
         <a href="https://2amlogic.com" target="_blank" rel="noopener" class="chip-link">2AMLOGIC.COM</a>
       </div>
@@ -68,7 +68,7 @@
     <main id="panel-game" class="mode-panel active" role="tabpanel" aria-labelledby="tab-game">
       <section class="hud-strip" aria-label="Live Implant Telemetry">
         <div class="hud-cell hud-score-cell">
-          <span class="hud-label">YIELD SCORE</span>
+          <span class="hud-label">HOUSE SCORE</span>
           <div class="hud-value-row">
             <span id="hud-score" class="hud-big neon-orange">0</span>
             <span id="hud-stars" class="mult-badge">☆☆☆</span>
@@ -76,41 +76,41 @@
         </div>
 
         <div class="hud-cell">
-          <span class="hud-label">STAGE</span>
+          <span class="hud-label">END</span>
           <div class="hud-value-row">
-            <span id="hud-stage" class="hud-val cyan-text">01 // CMOS HALO</span>
+            <span id="hud-stage" class="hud-val cyan-text">01 // SPACER GUARD</span>
           </div>
-          <span id="hud-stage-sub" class="hud-sub">2 POCKETS · AMORPHOUS Si</span>
+          <span id="hud-stage-sub" class="hud-sub">PIN (44, +12) nm</span>
         </div>
 
         <div class="hud-cell">
-          <span class="hud-label">LOADED ION</span>
+          <span class="hud-label">STONE (ION)</span>
           <div class="hud-value-row">
-            <span id="hud-ion" class="hud-val">⁷⁵As⁺</span>
-            <span id="hud-ion-mass" class="hud-sub">75 u · Z=33</span>
+            <span id="hud-ion" class="hud-val">¹¹B⁺</span>
+            <span id="hud-ion-mass" class="hud-sub">11 u · Z=5</span>
           </div>
         </div>
 
         <div class="hud-cell">
-          <span class="hud-label">BEAM ENERGY &amp; TILT</span>
+          <span class="hud-label">WEIGHT &amp; LINE</span>
           <div class="hud-value-row">
-            <span id="hud-beam" class="hud-val">36 keV</span>
+            <span id="hud-beam" class="hud-val">18 keV</span>
             <span id="hud-angle" class="hud-sub">0.0°</span>
           </div>
         </div>
 
         <div class="hud-cell">
-          <span class="hud-label">POCKETS DOPED</span>
+          <span class="hud-label">CLOSEST TO PIN</span>
           <div class="hud-value-row">
-            <span id="hud-pockets" class="hud-val cyan-text">0 / 2</span>
-            <span id="hud-shots-left" class="hud-sub">3 SHOTS LEFT</span>
+            <span id="hud-pockets" class="hud-val cyan-text">— nm</span>
+            <span id="hud-shots-left" class="hud-sub">3 THROWS LEFT</span>
           </div>
           <div class="stage-bar-track"><div id="hud-pocket-bar" class="stage-bar-fill"></div></div>
         </div>
 
         <div class="hud-cell hud-lamp-cell">
-          <span class="hud-label">OXIDE INTEGRITY</span>
-          <div id="hud-fault-lamp" class="fault-lamp armed">READY // AIM</div>
+          <span class="hud-label">STATUS</span>
+          <div id="hud-fault-lamp" class="fault-lamp armed">READY // THROW</div>
         </div>
       </section>
 
@@ -129,18 +129,18 @@
           <!-- START OVERLAY -->
           <div id="start-overlay" class="scope-overlay">
             <div class="overlay-card">
-              <div class="overlay-eyebrow">MONTE CARLO BCA · 3 STAGES</div>
-              <h1 class="overlay-title">AIM THE BEAM.</h1>
+              <div class="overlay-eyebrow">ATOMIC PÉTANQUE &amp; CURLING · 3 ENDS</div>
+              <h1 class="overlay-title">PARK ON THE PIN.</h1>
               <p class="overlay-copy">
-                Pull back the ion in the slingshot to set energy (<code>keV</code>) and tilt (<code>θ</code>).
-                Dope the glowing pockets without damaging keep-out oxides.
+                Pull back to set implant energy (<code>keV</code>) and line (<code>θ</code>).
+                Judge stopping power so your ions come to rest on the glowing target rings — without clipping keep-out oxides.
               </p>
               <div class="control-pills">
-                <span class="pill">PULL &amp; RELEASE ION</span>
-                <span class="pill">CLICK QUEUE TO SWAP SPECIES</span>
+                <span class="pill">3 THROWS PER END</span>
+                <span class="pill">CLICK STONES TO SWAP ION</span>
               </div>
               <div class="overlay-actions">
-                <button id="btn-start-game" class="btn btn-primary" type="button">▶ START</button>
+                <button id="btn-start-game" class="btn btn-primary" type="button">▶ THROW</button>
               </div>
             </div>
           </div>
@@ -150,15 +150,15 @@
             <div class="overlay-card zap-card">
               <div class="zap-top-row">
                 <div class="zap-title-stack">
-                  <div id="res-banner" class="mk-breakdown-banner">STAGE CLEARED</div>
+                  <div id="res-banner" class="mk-breakdown-banner">ON THE BUTTON</div>
                   <div class="zap-score-inline">
                     <div class="zap-score-left">
-                      <span class="hud-label">YIELD</span>
+                      <span class="hud-label">SCORE</span>
                       <span id="res-score" class="zap-big-score neon-orange">0</span>
                     </div>
                     <div class="zap-stage-box">
-                      <div id="res-stars" class="zap-stage-val">★★★ FLAWLESS</div>
-                      <div class="hud-sub"><span id="res-stage-name">01 // CMOS HALO</span> · <span id="res-seed-tag">SEED 0x1963</span></div>
+                      <div id="res-stars" class="zap-stage-val">★★★ ON THE BUTTON</div>
+                      <div class="hud-sub"><span id="res-stage-name">01 // SPACER GUARD</span> · <span id="res-seed-tag">SEED 0x1963</span></div>
                     </div>
                   </div>
                 </div>
@@ -173,7 +173,7 @@
               <!-- HERO TOP ACTION BAR (ZERO SCROLL) -->
               <div class="zap-replay-bar">
                 <button id="btn-next-or-retry" class="btn btn-primary btn-replay-hero" type="button">
-                  <span id="btn-next-label">▶ NEXT STAGE</span>
+                  <span id="btn-next-label">▶ NEXT END</span>
                   <span class="replay-kbd">SPACE / TAP</span>
                 </button>
                 <button id="btn-retry-stage" class="btn btn-cyan btn-replay-seed" type="button">
@@ -184,19 +184,19 @@
 
               <div class="zap-specs">
                 <div class="spec-item">
-                  <span class="spec-k">POCKETS DOPED</span>
-                  <span id="res-pockets" class="spec-v">2 / 2</span>
+                  <span class="spec-k">CLOSEST CENTROID</span>
+                  <span id="res-pockets" class="spec-v">3.2 nm</span>
                 </div>
                 <div class="spec-item">
-                  <span class="spec-k">MEAN DEPTH R<sub>p</sub></span>
-                  <span id="res-rp" class="spec-v">24.2 nm</span>
+                  <span class="spec-k">CLOSEST SINGLE ION</span>
+                  <span id="res-rp" class="spec-v">0.9 nm</span>
                 </div>
                 <div class="spec-item">
-                  <span class="spec-k">BACKSCATTER η</span>
-                  <span id="res-backscatter" class="spec-v">4.1%</span>
+                  <span class="spec-k">IONS IN HOUSE</span>
+                  <span id="res-backscatter" class="spec-v">19</span>
                 </div>
                 <div class="spec-item">
-                  <span class="spec-k">OXIDE DAMAGE</span>
+                  <span class="spec-k">OXIDE FOULS</span>
                   <span id="res-damage" class="spec-v">0%</span>
                 </div>
               </div>
@@ -220,19 +220,19 @@
       <!-- CONTROL DECK -->
       <section class="control-deck">
         <div class="deck-group">
-          <span class="deck-label">STAGE</span>
-          <div class="stage-selector" id="stage-buttons" role="group" aria-label="Select Stage">
-            <button class="stage-btn active" data-stage="0" type="button">01 CMOS HALO <span>As⁺ / B⁺</span></button>
-            <button class="stage-btn" data-stage="1" type="button">02 7° CRYSTAL <span>&lt;100&gt; Si</span></button>
-            <button class="stage-btn" data-stage="2" type="button">03 Er WAVEGUIDE <span>1.54 µm</span></button>
+          <span class="deck-label">END</span>
+          <div class="stage-selector" id="stage-buttons" role="group" aria-label="Select End">
+            <button class="stage-btn active" data-stage="0" type="button">01 SPACER GUARD <span>B⁺ / P⁺</span></button>
+            <button class="stage-btn" data-stage="1" type="button">02 &lt;100&gt; FAST ICE <span>7° TILT</span></button>
+            <button class="stage-btn" data-stage="2" type="button">03 Er BUTTON <span>1.54 µm</span></button>
           </div>
         </div>
 
         <div class="deck-group">
-          <span class="deck-label">ION QUEUE (CLICK TO LOAD)</span>
+          <span class="deck-label">STONES (CLICK TO LOAD)</span>
           <div class="queue-row">
             <div id="bird-queue" class="bird-queue" role="group" aria-label="Available Ions"></div>
-            <label class="toggle-chip" title="Unlock all 5 ion species with unlimited shots">
+            <label class="toggle-chip" title="Unlock all 5 ion species with unlimited throws">
               <input id="chk-sandbox" type="checkbox">
               <span>FREE PLAY</span>
             </label>
@@ -309,7 +309,7 @@
 
           <div class="lab-actions">
             <button id="btn-run-lab" class="btn btn-primary full-w" type="button">▶ RUN BCA SWEEP</button>
-            <a href="../calculator/simulator.html" class="btn btn-ghost full-w">OPEN FULL TOML SIMULATOR →</a>
+            <a href="https://lindhard.org/calculator/simulator.html" class="btn btn-ghost full-w">OPEN FULL TOML SIMULATOR →</a>
           </div>
         </aside>
 
@@ -399,7 +399,7 @@
             <div class="about-cta-row">
               <button id="btn-about-play" class="btn btn-primary" type="button">← PLAY</button>
               <button id="btn-about-lab" class="btn btn-cyan" type="button">RANGE LAB</button>
-              <a href="../index.html" class="btn btn-ghost">PHYSICS MANUAL</a>
+              <a href="https://lindhard.org/introduction.html" class="btn btn-ghost">PHYSICS MANUAL</a>
               <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noopener" class="btn btn-ghost">GITHUB</a>
             </div>
           </div>
@@ -486,9 +486,9 @@
       <nav class="footer-rack" aria-label="Sibling Instruments">
         <a href="https://frenkel.2amlogic.com" target="_blank" rel="noopener">frenkel.2amlogic.com</a>
         <span>·</span>
-        <a href="../index.html">manual</a>
+        <a href="https://lindhard.org/introduction.html">manual</a>
         <span>·</span>
-        <a href="../calculator/simulator.html">simulator</a>
+        <a href="https://lindhard.org/calculator/simulator.html">simulator</a>
         <span>·</span>
         <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener">klayout-tools.org</a>
         <span>·</span>
