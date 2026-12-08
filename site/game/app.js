@@ -7,16 +7,14 @@ import { preloadScorecardOwl, renderScorecardPng } from "./scorecard.js";
 
 const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
 
-// Wafer cross-section viewport bounds in nanometres:
-// x = depth into wafer (vertical on screen: x < 0 is vacuum chamber, x = 0 is wafer surface)
-// y = lateral coordinate across wafer (horizontal on screen: -155 .. +155 nm)
-const X_MIN = -112;
-const X_MAX = 188;
-const Y_MIN = -155;
-const Y_MAX = 155;
-const PERCH_X_NM = -48;
-const MAX_PULL_PX = 104;
-const MIN_PULL_PX = 16;
+// Isotropic 1:1 nanometer viewport (1 nm horizontal === 1 nm vertical on 1160x520 canvas):
+// x < 0  : pure dark vacuum above the wafer
+// x = 0  : flat polished wafer surface horizon
+// x > 0  : shaded solid substrate & dielectric layers
+const X_MIN = -44.0;
+const X_MAX = 118.6;
+const MAX_PULL_PX = 102;
+const MIN_PULL_PX = 14;
 const VOLLEY_IONS = 32;
 const RECORDED_HISTORIES = 32;
 const FOUL_THROW_THRESHOLD = 18;
@@ -31,8 +29,8 @@ const ION_BIRDS = {
     z: 1,
     mass: 1.008,
     minKev: 2.0,
-    maxKev: 13.5,
-    defaultKev: 6.5,
+    maxKev: 12.0,
+    defaultKev: 6.0,
     color: "#eef8ff",
     glow: "rgba(220, 244, 255, 0.85)",
     radiusPx: 11,
@@ -46,7 +44,7 @@ const ION_BIRDS = {
     mass: 10.81,
     minKev: 4.0,
     maxKev: 34.0,
-    defaultKev: 12.0,
+    defaultKev: 14.0,
     color: "#3ee0e8",
     glow: "rgba(62, 224, 232, 0.85)",
     radiusPx: 13,
@@ -60,7 +58,7 @@ const ION_BIRDS = {
     mass: 30.97,
     minKev: 12.0,
     maxKev: 92.0,
-    defaultKev: 38.0,
+    defaultKev: 42.0,
     color: "#ffa028",
     glow: "rgba(255, 160, 40, 0.85)",
     radiusPx: 14,
@@ -72,12 +70,12 @@ const ION_BIRDS = {
     role: "75 u · Heavy Low-Straggle Stone",
     z: 33,
     mass: 74.92,
-    minKev: 18.0,
-    maxKev: 125.0,
-    defaultKev: 58.0,
+    minKev: 20.0,
+    maxKev: 135.0,
+    defaultKev: 72.0,
     color: "#ff7844",
     glow: "rgba(255, 120, 68, 0.85)",
-    radiusPx: 16,
+    radiusPx: 15,
   },
   Er: {
     sym: "Er",
@@ -86,12 +84,12 @@ const ION_BIRDS = {
     role: "167 u · 1.54 µm Precision Plumb",
     z: 68,
     mass: 167.26,
-    minKev: 60.0,
-    maxKev: 280.0,
-    defaultKev: 165.0,
+    minKev: 55.0,
+    maxKev: 260.0,
+    defaultKev: 145.0,
     color: "#e879f9",
     glow: "rgba(232, 121, 249, 0.9)",
-    radiusPx: 18,
+    radiusPx: 17,
   },
 };
 
@@ -112,91 +110,45 @@ elements = [
 ]
 `;
 
-// 3 Handcrafted Curling / Pétanque Ends
-// CSG solids listed in strict priority order (masks/spacers/layers before substrate).
+// 3 Handcrafted Ends: flat wafer surface at x = 0, simple shaded background strata inside x >= 0.
+// CSG solids listed in strict priority order (specific surface/core regions before full-width layers).
 const STAGES = [
   {
     id: 0,
-    code: "01 // SPACER GUARD",
-    shortTitle: "01 // SPACER GUARD",
-    sub: "PIN (44, +12) nm · CURL UNDER SPACER",
-    defaultSpotNm: -46,
-    hint: "Angle ~+32° past the Si₃N₄ spacer foot to park on (44, +12) nm without clipping the 2 nm gate oxide.",
+    code: "01 // GATE GUARD",
+    shortTitle: "01 // GATE OXIDE GUARD",
+    sub: "PIN (48, 0) nm · CURL UNDER OXIDE",
+    defaultLaunch: { xNm: -20, yNm: -64, angleDeg: 38 },
+    hint: "Click anywhere left or right of the central red gate oxide and angle ~38° underneath it onto (48, 0) nm.",
     queue: ["B", "P", "As"],
     pin: {
-      x: 44,
-      y: 12,
+      x: 48,
+      y: 0,
       label: "HALO PIN",
       buttonR: 8,
       innerR: 18,
       outerR: 32,
       accent: "#3ee0e8",
     },
+    rightLegend: [{ xMid: 58, label: "Si SUBSTRATE" }],
     solids: [
       {
-        id: "gate_cap",
-        label: "W GATE",
-        material: "W",
-        lo: [-36, 8],
-        hi: [-18, 66],
-        fill: "#262f3f",
-        stroke: "#6e7d94",
-      },
-      {
-        id: "poly_gate",
-        label: "POLY GATE",
-        material: "Si",
-        lo: [-18, 8],
-        hi: [-4, 66],
-        fill: "#1b2330",
-        stroke: "#48566b",
-      },
-      {
         id: "gate_ox",
-        label: "2 nm GATE OXIDE (FOUL)",
+        label: "GATE OXIDE · FOUL",
         material: "SiO2",
-        lo: [-4, 6],
-        hi: [3, 68],
-        fill: "rgba(255, 77, 77, 0.26)",
-        stroke: "#ff4d4d",
+        lo: [0, -38],
+        hi: [9, 38],
+        fill: "rgba(255, 72, 72, 0.24)",
         keepOut: true,
-        damageWeight: 3.4,
-      },
-      {
-        id: "spacer_l",
-        label: "Si₃N₄ SPACER",
-        material: "Si3N4",
-        lo: [-32, -14],
-        hi: [0, 6],
-        fill: "#192936",
-        stroke: "#2aa8b0",
-      },
-      {
-        id: "spacer_r",
-        label: "Si₃N₄",
-        material: "Si3N4",
-        lo: [-32, 66],
-        hi: [0, 84],
-        fill: "#192936",
-        stroke: "#2aa8b0",
-      },
-      {
-        id: "sti_right",
-        label: "STI SiO₂",
-        material: "SiO2",
-        lo: [0, 96],
-        hi: [120, 165],
-        fill: "#141c27",
-        stroke: "#2d3a4b",
+        damageWeight: 3.5,
       },
       {
         id: "substrate",
-        label: "AMORPHOUS Si",
+        label: "",
         material: "Si",
-        lo: [0, -165],
-        hi: [210, 165],
-        fill: "#0e131b",
-        stroke: "#232a36",
+        lo: [0, -220],
+        hi: [180, 220],
+        fill: "#172332",
       },
     ],
   },
@@ -205,8 +157,8 @@ const STAGES = [
     code: "02 // <100> FAST ICE",
     shortTitle: "02 // <100> FAST ICE",
     sub: "PIN (56, 0) nm · TILT ~9° TO STOP",
-    defaultSpotNm: -14,
-    hint: "0° glides straight down open <100> crystal rows past 300 nm! Tilt ~9° so lattice friction parks you on (56, 0) nm.",
+    defaultLaunch: { xNm: -20, yNm: -12, angleDeg: 9.5 },
+    hint: "0° channels straight down <100> crystal rows past 300 nm! Click slightly off-center and tilt ~9° to park on (56, 0) nm.",
     queue: ["P", "B", "P"],
     pin: {
       x: 56,
@@ -217,44 +169,35 @@ const STAGES = [
       outerR: 32,
       accent: "#ffa028",
     },
+    rightLegend: [{ xMid: 62, label: "<100> CRYSTAL Si" }],
     solids: [
       {
-        id: "w_mask_l",
-        label: "W MASK",
-        material: "W",
-        lo: [-28, -165],
-        hi: [0, -48],
-        fill: "#252e3d",
-        stroke: "#6e7d94",
-      },
-      {
-        id: "w_mask_r",
-        label: "W MASK",
-        material: "W",
-        lo: [-28, 44],
-        hi: [0, 165],
-        fill: "#252e3d",
-        stroke: "#6e7d94",
-      },
-      {
-        id: "guard_ox",
-        label: "GUARD OXIDE (FOUL)",
+        id: "field_ox_l",
+        label: "FIELD OXIDE · FOUL",
         material: "SiO2",
-        lo: [0, 48],
-        hi: [16, 132],
-        fill: "rgba(255, 77, 77, 0.24)",
-        stroke: "#ff4d4d",
+        lo: [0, -220],
+        hi: [10, -64],
+        fill: "rgba(255, 72, 72, 0.22)",
+        keepOut: true,
+        damageWeight: 3.2,
+      },
+      {
+        id: "field_ox_r",
+        label: "FIELD OXIDE · FOUL",
+        material: "SiO2",
+        lo: [0, 64],
+        hi: [10, 220],
+        fill: "rgba(255, 72, 72, 0.22)",
         keepOut: true,
         damageWeight: 3.2,
       },
       {
         id: "crystal_si",
-        label: "<100> CRYSTAL Si",
+        label: "",
         material: "Si",
-        lo: [0, -165],
-        hi: [210, 165],
-        fill: "#0d131c",
-        stroke: "#2aa8b0",
+        lo: [0, -220],
+        hi: [180, 220],
+        fill: "#152436",
         isCrystal: true,
       },
     ],
@@ -263,12 +206,12 @@ const STAGES = [
     id: 2,
     code: "03 // Er BUTTON",
     shortTitle: "03 // 1.54 µm ERBIUM BUTTON",
-    sub: "PIN (60, 0) nm · Si₃N₄ MODE CORE",
-    defaultSpotNm: 0,
-    hint: "Drop heavy ¹⁶⁷Er⁺ through the W aperture & 26 nm SiO₂ cap onto the 1.54 µm mode center (60, 0) nm.",
+    sub: "PIN (55, 0) nm · Si₃N₄ WAVEGUIDE",
+    defaultLaunch: { xNm: -20, yNm: 0, angleDeg: 0 },
+    hint: "Implant heavy ¹⁶⁷Er⁺ through the shaded SiO₂ cap directly into the purple Si₃N₄ waveguide core at (55, 0) nm.",
     queue: ["B", "Er", "Er"],
     pin: {
-      x: 60,
+      x: 55,
       y: 0,
       label: "1.54 µm MODE PIN",
       buttonR: 8,
@@ -277,82 +220,56 @@ const STAGES = [
       accent: "#e879f9",
       isErbium: true,
     },
+    rightLegend: [
+      { xMid: 12, label: "SiO₂ CAP · 24 nm" },
+      { xMid: 102, label: "SiO₂ BURIED OXIDE" },
+    ],
     solids: [
       {
-        id: "w_aperture_l",
-        label: "W APERTURE",
-        material: "W",
-        lo: [-24, -165],
-        hi: [0, -34],
-        fill: "#262f3f",
-        stroke: "#6e7d94",
-      },
-      {
-        id: "w_aperture_r",
-        label: "W APERTURE",
-        material: "W",
-        lo: [-24, 34],
-        hi: [0, 165],
-        fill: "#262f3f",
-        stroke: "#6e7d94",
+        id: "top_clad",
+        label: "",
+        material: "SiO2",
+        lo: [0, -220],
+        hi: [24, 220],
+        fill: "#203147",
+        bandBorderBottom: "rgba(145, 180, 225, 0.28)",
       },
       {
         id: "cladding_l",
-        label: "SIDEWALL CLAD (FOUL)",
+        label: "CLADDING · FOUL",
         material: "SiO2",
-        lo: [26, -72],
-        hi: [88, -34],
-        fill: "rgba(255, 77, 77, 0.22)",
-        stroke: "#ff4d4d",
+        lo: [24, -220],
+        hi: [84, -48],
+        fill: "rgba(255, 72, 72, 0.20)",
         keepOut: true,
         damageWeight: 2.6,
       },
       {
         id: "cladding_r",
-        label: "SIDEWALL CLAD (FOUL)",
+        label: "CLADDING · FOUL",
         material: "SiO2",
-        lo: [26, 34],
-        hi: [88, 72],
-        fill: "rgba(255, 77, 77, 0.22)",
-        stroke: "#ff4d4d",
+        lo: [24, 48],
+        hi: [84, 220],
+        fill: "rgba(255, 72, 72, 0.20)",
         keepOut: true,
         damageWeight: 2.6,
       },
       {
-        id: "top_clad",
-        label: "SiO₂ CAP (26 nm)",
-        material: "SiO2",
-        lo: [0, -165],
-        hi: [26, 165],
-        fill: "#131b26",
-        stroke: "#2d3a4b",
-      },
-      {
         id: "wg_core",
-        label: "Si₃N₄ CORE",
+        label: "Si₃N₄ WAVEGUIDE CORE",
         material: "Si3N4",
-        lo: [26, -34],
-        hi: [88, 34],
-        fill: "#1a1730",
-        stroke: "#e879f9",
+        lo: [24, -48],
+        hi: [84, 48],
+        fill: "#261f42",
+        bandBorderBottom: "rgba(232, 121, 249, 0.32)",
       },
       {
         id: "box_oxide",
-        label: "SiO₂ BOX",
+        label: "",
         material: "SiO2",
-        lo: [26, -165],
-        hi: [96, 165],
-        fill: "#111822",
-        stroke: "#232a36",
-      },
-      {
-        id: "si_slab",
-        label: "Si SLAB",
-        material: "Si",
-        lo: [96, -165],
-        hi: [210, 165],
-        fill: "#0d121a",
-        stroke: "#232a36",
+        lo: [84, -220],
+        hi: [180, 220],
+        fill: "#141f2d",
       },
     ],
   },
@@ -368,29 +285,34 @@ const state = {
   seed: 0x1963,
   shotCounter: 0,
   sandbox: false,
-  beamSpotNm: STAGES[0].defaultSpotNm,
+  // Free click-anywhere launch anchor in vacuum (xNm < 0, yNm lateral)
+  launch: {
+    xNm: -20,
+    yNm: -64,
+    hoverXNm: -20,
+    hoverYNm: 0,
+    hoveringVacuum: false,
+  },
   // Stone queue entries: [{ sym, spent }]
   birds: [],
   loadedIdx: 0,
-  // Current slingshot aim state
+  // Current drag / aim state
   aim: {
     dragging: false,
-    draggingRail: false,
+    dragMode: null, // "pullback" (dragged upward) | "direct" (dragged downward into wafer)
     pullDxPx: 0,
     pullDyPx: 0,
-    angleDeg: 0,
+    angleDeg: 38,
     energyKev: ION_BIRDS.B.defaultKev,
-    power01: 0.32,
+    power01: 0.34,
   },
-  // Parked throw records on the current End:
-  // [{ num, bird, energyKev, angleDeg, stoppedCount, cx, cy, centroidDist, closestIon, closestIonDist, inOuter, inInner, inButton, fouled }]
+  // Parked throw records on the current End
   throws: [],
   damagePct: 0,
   score: 0,
   stars: 0,
   stageDone: false,
   stageCleared: false,
-  // Animated bursts & stopped ions on canvas
   bursts: [],
   activeBurst: null,
   stoppedDots: [],
@@ -451,7 +373,6 @@ function bindDom() {
     "stage-buttons",
     "bird-queue",
     "chk-sandbox",
-    "beam-spot-slider",
     "btn-reset-stage",
     "btn-copy-link",
     "btn-download-png",
@@ -521,18 +442,21 @@ function seedHex() {
   return `0x${(state.seed >>> 0).toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
-// Coordinate transforms between wafer (x_nm = depth, y_nm = lateral) and canvas pixels
+// Strict 1:1 isotropic coordinate transform (1 nm horizontal === 1 nm vertical)
 function getViewport(canvas) {
   const W = canvas.width;
   const H = canvas.height;
   const padL = 44;
-  const padR = 24;
-  const padT = 28;
-  const padB = 26;
+  const padR = 14;
+  const padT = 10;
+  const padB = 14;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const scaleHoriz = plotW / (Y_MAX - Y_MIN);
-  const scaleVert = plotH / (X_MAX - X_MIN);
+  const scale = plotH / (X_MAX - X_MIN);
+  const yHalf = (plotW / scale) * 0.5;
+  const yMin = -yHalf;
+  const yMax = yHalf;
+
   return {
     W,
     H,
@@ -542,24 +466,25 @@ function getViewport(canvas) {
     padB,
     plotW,
     plotH,
-    scaleHoriz,
-    scaleVert,
+    scale,
+    yMin,
+    yMax,
     toPx(xNm, yNm) {
       return [
-        padL + ((yNm - Y_MIN) / (Y_MAX - Y_MIN)) * plotW,
-        padT + ((xNm - X_MIN) / (X_MAX - X_MIN)) * plotH,
+        padL + (yNm - yMin) * scale,
+        padT + (xNm - X_MIN) * scale,
       ];
     },
     toNm(px, py) {
       return [
-        X_MIN + ((py - padT) / plotH) * (X_MAX - X_MIN),
-        Y_MIN + ((px - padL) / plotW) * (Y_MAX - Y_MIN),
+        X_MIN + (py - padT) / scale,
+        yMin + (px - padL) / scale,
       ];
     },
   };
 }
 
-// Raycast straight vacuum flight from (x0, y0) along unit (dx, dy) into the CSG solid list
+// Raycast straight vacuum flight from (x0, y0) along unit (dx, dy) into the wafer solids
 function raycastFirstSolid(stage, x0, y0, dx, dy) {
   const candidates = [];
   for (const s of stage.solids) {
@@ -595,8 +520,8 @@ function raycastFirstSolid(stage, x0, y0, dx, dy) {
   candidates.sort((a, b) => a - b);
 
   for (const t of candidates) {
-    const xTest = x0 + (t + 0.03) * dx;
-    const yTest = y0 + (t + 0.03) * dy;
+    const xTest = x0 + (t + 0.04) * dx;
+    const yTest = y0 + (t + 0.04) * dy;
     const owner = stage.solids.find(
       (s) =>
         xTest >= s.lo[0] &&
@@ -622,7 +547,6 @@ function buildStageToml(stage, hitSolid, ionSym, energyKev, angleDeg, runSeed) {
   const energyEv = Math.max(250.0, energyKev * 1000.0);
   const tiltDeg = Math.min(84.0, Math.abs(angleDeg));
   const isCrystalHit = Boolean(hitSolid && hitSolid.isCrystal);
-  // Real CMOS fabs twist <100> wafers by 22.5° azimuth so a ~7-9° tilt avoids {001} planar channeling too.
   const azimuthDeg = isCrystalHit
     ? angleDeg >= 0
       ? 22.5
@@ -665,8 +589,6 @@ lo_nm = [${s.lo[0].toFixed(2)}, ${s.lo[1].toFixed(2)}, -500.0]
 hi_nm = [${s.hi[0].toFixed(2)}, ${s.hi[1].toFixed(2)}, 1500.0]
 `;
     }
-    // Out-of-plane front-face anchor at z = 500 nm (500 nm away from the z = 0 beam plane)
-    // so CsgGeometry's default scene-front-center check passes when raised masks span x < 0.
     const centerY = 0.5 * (minY + maxY);
     solidsToml += `
 [[target.solids]]
@@ -720,10 +642,9 @@ function resetStage(stageIndex = state.stageIdx, showBanner = false) {
 
   state.stageIdx = Math.max(0, Math.min(STAGES.length - 1, stageIndex));
   const st = currentStage();
-  state.beamSpotNm = st.defaultSpotNm;
-  if (el["beam-spot-slider"]) {
-    el["beam-spot-slider"].value = String(st.defaultSpotNm);
-  }
+  state.launch.xNm = st.defaultLaunch.xNm;
+  state.launch.yNm = st.defaultLaunch.yNm;
+  state.launch.hoveringVacuum = false;
 
   const roster = state.sandbox ? ["H", "B", "P", "As", "Er"] : st.queue;
   state.birds = roster.map((sym) => ({ sym, spent: false }));
@@ -732,8 +653,10 @@ function resetStage(stageIndex = state.stageIdx, showBanner = false) {
 
   const firstSpec = currentBirdSpec();
   state.aim.dragging = false;
-  state.aim.draggingRail = false;
-  state.aim.angleDeg = 0;
+  state.aim.dragMode = null;
+  state.aim.pullDxPx = 0;
+  state.aim.pullDyPx = 0;
+  state.aim.angleDeg = st.defaultLaunch.angleDeg;
   state.aim.energyKev = firstSpec.defaultKev;
   state.aim.power01 =
     (firstSpec.defaultKev - firstSpec.minKev) /
@@ -793,7 +716,6 @@ function renderBirdQueue() {
   });
 }
 
-// Compute curling house metrics across all valid throws on the current End
 function computeHouseMetrics() {
   const st = currentStage();
   const pin = st.pin;
@@ -835,7 +757,6 @@ function computeHouseMetrics() {
     };
   }
 
-  // House ion points + centroid precision bonus + closest single boule bonus - oxide foul penalty
   const ringPoints =
     totalInButton * 40 +
     (totalInInner - totalInButton) * 18 +
@@ -921,7 +842,10 @@ function updateHud() {
   } else if (state.damagePct >= 50) {
     lamp.classList.add("warn");
     lamp.textContent = `FOULS ${state.damagePct.toFixed(0)}%`;
-  } else if (Number.isFinite(m.bestCentroidDist) && m.bestCentroidDist <= st.pin.buttonR + 0.5) {
+  } else if (
+    Number.isFinite(m.bestCentroidDist) &&
+    m.bestCentroidDist <= st.pin.buttonR + 0.5
+  ) {
     lamp.classList.add("clear");
     lamp.textContent = "ON THE BUTTON";
   } else {
@@ -930,7 +854,7 @@ function updateHud() {
   }
 }
 
-// Execute a real Monte Carlo BCA curling throw in lindhard-wasm
+// Execute a real Monte Carlo BCA throw from (state.launch.xNm, state.launch.yNm)
 function fireSlingshot() {
   if (!state.wasmReady || state.activeBurst || state.stageDone) return;
   const loaded = state.birds[state.loadedIdx];
@@ -942,9 +866,15 @@ function fireSlingshot() {
   const dx = Math.cos(angleRad);
   const dy = Math.sin(angleRad);
 
-  const hit = raycastFirstSolid(st, PERCH_X_NM, state.beamSpotNm, dx, dy);
+  const hit = raycastFirstSolid(
+    st,
+    state.launch.xNm,
+    state.launch.yNm,
+    dx,
+    dy
+  );
   if (!hit) {
-    showToast("Aim downward into the wafer");
+    showToast("Aim downward into the wafer surface");
     return;
   }
 
@@ -1007,7 +937,7 @@ function fireSlingshot() {
           );
         }
         const fullPts = [
-          [PERCH_X_NM, state.beamSpotNm],
+          [state.launch.xNm, state.launch.yNm],
           [hit.xHit, hit.yHit],
           ...renderPts,
         ];
@@ -1076,7 +1006,7 @@ function fireSlingshot() {
     newStopped,
     keepOutPenalty,
     startTime: performance.now(),
-    durationMs: 640,
+    durationMs: 620,
     tickPlayed: false,
   };
 
@@ -1157,7 +1087,6 @@ function finalizeBurst(burst) {
   });
   if (state.bursts.length > 6) state.bursts.shift();
 
-  // Advance to next stone in queue
   if (!state.sandbox) {
     const nextIdx = state.birds.findIndex((b) => !b.spent);
     if (nextIdx !== -1) {
@@ -1173,12 +1102,11 @@ function finalizeBurst(burst) {
   const outOfStones = !state.sandbox && state.birds.every((b) => b.spent);
   const oxideDestroyed = state.damagePct >= 100;
 
-  // Immediate curling callout for this throw
   let callout = "";
   if (fouled) {
-    callout = "FOUL — CLIPPED KEEP-OUT OXIDE";
+    callout = "FOUL — CLIPPED RED KEEP-OUT OXIDE";
   } else if (stoppedCount < 3) {
-    callout = "RICOCHET / ESCAPED — AIM INTO SILICON";
+    callout = "ESCAPED — AIM DOWN INTO WAFER";
   } else if (
     burst.hitIsCrystal &&
     Math.abs(burst.shotAngleDeg) < 3.5 &&
@@ -1197,20 +1125,20 @@ function finalizeBurst(burst) {
     if (Math.abs(dxErr) >= Math.abs(dyErr)) {
       callout =
         dxErr < 0
-          ? `SHORT ${Math.round(Math.abs(dxErr))} nm — PULL MORE keV`
-          : `HEAVY +${Math.round(dxErr)} nm — EASE OFF keV`;
+          ? `SHORT ${Math.round(Math.abs(dxErr))} nm — MORE keV`
+          : `DEEP +${Math.round(dxErr)} nm — LESS keV`;
     } else {
       callout =
         dyErr < 0
-          ? `LEFT ${Math.round(Math.abs(dyErr))} nm — ANGLE RIGHT`
-          : `RIGHT +${Math.round(dyErr)} nm — ANGLE LEFT`;
+          ? `LEFT ${Math.round(Math.abs(dyErr))} nm — SHIFT OR ANGLE RIGHT`
+          : `RIGHT +${Math.round(dyErr)} nm — SHIFT OR ANGLE LEFT`;
     }
   }
 
   if (oxideDestroyed) {
     setOwlState("damaged");
     audio.playOxideDamaged();
-    openResultModal(false, "GATE OXIDE DAMAGED");
+    openResultModal(false, "OXIDE DAMAGED");
   } else if (outOfStones) {
     if (state.stars >= 3) {
       audio.playFlawless();
@@ -1289,16 +1217,30 @@ function advanceOrRetryFromModal() {
 }
 
 // ============================================================================
-// 60 FPS OSCILLOSCOPE WAFER, CURLING HOUSE & SLINGSHOT RENDERER
+// 60 FPS SHADED WAFER STRATA, 1:1 CIRCULAR HOUSE & FREE-LAUNCH RENDERER
 // ============================================================================
+function drawDiagonalFoulHatch(ctx, rx, ry, rw, rh) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(rx, ry, rw, rh);
+  ctx.clip();
+  ctx.strokeStyle = "rgba(255, 102, 102, 0.24)";
+  ctx.lineWidth = 1.2;
+  const step = 12;
+  for (let d = -rh; d < rw + rh; d += step) {
+    ctx.beginPath();
+    ctx.moveTo(rx + d, ry);
+    ctx.lineTo(rx + d - rh, ry + rh);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawHouseRings(ctx, vp, pin, metrics) {
   const [pinPx, pinPy] = vp.toPx(pin.x, pin.y);
-  const rxOuter = pin.outerR * vp.scaleHoriz;
-  const ryOuter = pin.outerR * vp.scaleVert;
-  const rxInner = pin.innerR * vp.scaleHoriz;
-  const ryInner = pin.innerR * vp.scaleVert;
-  const rxBtn = pin.buttonR * vp.scaleHoriz;
-  const ryBtn = pin.buttonR * vp.scaleVert;
+  const rOuter = pin.outerR * vp.scale;
+  const rInner = pin.innerR * vp.scale;
+  const rBtn = pin.buttonR * vp.scale;
 
   const onButton =
     Number.isFinite(metrics.bestCentroidDist) &&
@@ -1306,34 +1248,34 @@ function drawHouseRings(ctx, vp, pin, metrics) {
 
   ctx.save();
 
-  // Outer 32 nm House Ring ("12-foot")
+  // Outer 32 nm Circle ("12-foot")
   ctx.fillStyle = pin.isErbium
     ? "rgba(232, 121, 249, 0.06)"
     : "rgba(62, 224, 232, 0.06)";
   ctx.strokeStyle = pin.isErbium
-    ? "rgba(232, 121, 249, 0.42)"
-    : "rgba(62, 224, 232, 0.42)";
-  ctx.lineWidth = 1.3;
+    ? "rgba(232, 121, 249, 0.44)"
+    : "rgba(62, 224, 232, 0.44)";
+  ctx.lineWidth = 1.4;
   ctx.setLineDash([5, 4]);
   ctx.beginPath();
-  ctx.ellipse(pinPx, pinPy, rxOuter, ryOuter, 0, 0, Math.PI * 2);
+  ctx.arc(pinPx, pinPy, rOuter, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Inner 18 nm Ring ("4-foot")
-  ctx.fillStyle = "rgba(255, 160, 40, 0.11)";
-  ctx.strokeStyle = "rgba(255, 160, 40, 0.72)";
-  ctx.lineWidth = 1.4;
+  // Inner 18 nm Circle ("4-foot")
+  ctx.fillStyle = "rgba(255, 160, 40, 0.12)";
+  ctx.strokeStyle = "rgba(255, 160, 40, 0.78)";
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.ellipse(pinPx, pinPy, rxInner, ryInner, 0, 0, Math.PI * 2);
+  ctx.arc(pinPx, pinPy, rInner, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Center 8 nm Button ("Cochonnet")
+  // Center 8 nm Button Circle ("Cochonnet")
   ctx.fillStyle = pin.isErbium
-    ? "rgba(232, 121, 249, 0.28)"
-    : "rgba(62, 224, 232, 0.25)";
+    ? "rgba(232, 121, 249, 0.30)"
+    : "rgba(62, 224, 232, 0.28)";
   ctx.strokeStyle = onButton ? "#ffffff" : pin.accent;
   ctx.lineWidth = onButton ? 2.4 : 1.9;
   if (onButton) {
@@ -1341,14 +1283,14 @@ function drawHouseRings(ctx, vp, pin, metrics) {
     ctx.shadowBlur = 16;
   }
   ctx.beginPath();
-  ctx.ellipse(pinPx, pinPy, rxBtn, ryBtn, 0, 0, Math.PI * 2);
+  ctx.arc(pinPx, pinPy, rBtn, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Crisp center Cochonnet crosshair '+'
+  // Center Cochonnet crosshair '+'
   ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(pinPx - 6, pinPy);
   ctx.lineTo(pinPx + 6, pinPy);
@@ -1356,15 +1298,15 @@ function drawHouseRings(ctx, vp, pin, metrics) {
   ctx.lineTo(pinPx, pinPy + 6);
   ctx.stroke();
 
-  // Pin coordinate caption
+  // Pin coordinate caption below outer ring
   const ySign = pin.y > 0 ? "+" : "";
   ctx.font = `700 10px ${MONO}`;
   ctx.fillStyle = pin.accent;
   ctx.textAlign = "center";
   ctx.fillText(
-    `${pin.label} (${pin.x}, ${ySign}${pin.y}) nm`,
+    `${pin.label} · ${pin.x} nm DEEP${pin.y !== 0 ? `, ${ySign}${pin.y} nm` : ""}`,
     pinPx,
-    pinPy + ryOuter + 13
+    pinPy + rOuter + 14
   );
   ctx.textAlign = "left";
 
@@ -1374,7 +1316,6 @@ function drawHouseRings(ctx, vp, pin, metrics) {
 function drawParkedMarkersAndCaliper(ctx, vp, pin, metrics) {
   const [pinPx, pinPy] = vp.toPx(pin.x, pin.y);
 
-  // Highlight single closest stopped ion ("point boule / shot stone")
   if (metrics.bestIon) {
     const [ix, iy] = vp.toPx(metrics.bestIon.x, metrics.bestIon.y);
     ctx.save();
@@ -1386,10 +1327,10 @@ function drawParkedMarkersAndCaliper(ctx, vp, pin, metrics) {
     ctx.restore();
   }
 
-  // Laser caliper line from Cochonnet (+) to the best valid throw centroid
   if (metrics.bestThrow) {
     const bt = metrics.bestThrow;
-    const [bx, by] = vp.toPx(bt.cx, bt.cy);
+    const clampedX = Math.min(X_MAX - 6, bt.cx);
+    const [bx, by] = vp.toPx(clampedX, bt.cy);
     ctx.save();
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 1.4;
@@ -1405,7 +1346,7 @@ function drawParkedMarkersAndCaliper(ctx, vp, pin, metrics) {
     const tag = `Δ ${bt.centroidDist.toFixed(1)} nm`;
     ctx.font = `700 10px ${MONO}`;
     const tw = ctx.measureText(tag).width + 12;
-    ctx.fillStyle = "rgba(11, 14, 19, 0.9)";
+    ctx.fillStyle = "rgba(7, 10, 14, 0.92)";
     ctx.strokeStyle = bt.bird.color;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -1420,18 +1361,16 @@ function drawParkedMarkersAndCaliper(ctx, vp, pin, metrics) {
     ctx.restore();
   }
 
-  // Draw numbered centroid stone badges (①, ②, ③) for each completed throw
   for (const t of state.throws) {
     if (t.stoppedCount === 0) continue;
-    // Clamp displayed badge inside plot bounds if a 0° channeled throw stopped at >188 nm depth!
-    const clampedX = Math.max(X_MIN + 8, Math.min(X_MAX - 8, t.cx));
-    const clampedY = Math.max(Y_MIN + 8, Math.min(Y_MAX - 8, t.cy));
+    const clampedX = Math.max(2, Math.min(X_MAX - 7, t.cx));
+    const clampedY = Math.max(vp.yMin + 10, Math.min(vp.yMax - 38, t.cy));
     const [cxPx, cyPx] = vp.toPx(clampedX, clampedY);
     const isBest = metrics.bestThrow === t;
-    const offBottom = t.cx > X_MAX - 6;
+    const offBottom = t.cx > X_MAX - 5;
 
     ctx.save();
-    ctx.fillStyle = "#0b0e13";
+    ctx.fillStyle = "#080b10";
     ctx.strokeStyle = t.fouled ? "#ff4d4d" : t.bird.color;
     ctx.lineWidth = isBest ? 2.2 : 1.5;
     if (isBest) {
@@ -1471,105 +1410,167 @@ function drawGameCanvas(now) {
   const st = currentStage();
   const metrics = computeHouseMetrics();
 
-  ctx.fillStyle = "#0b0e13";
+  // 1. PURE DARK VACUUM BACKGROUND (no grid in vacuum!)
+  ctx.fillStyle = "#05070a";
   ctx.fillRect(0, 0, W, H);
 
-  // Graticule grid every 25 nm
-  ctx.strokeStyle = "rgba(35, 42, 54, 0.5)";
-  ctx.lineWidth = 1;
-  for (let yNm = -150; yNm <= 150; yNm += 25) {
-    const [sx] = vp.toPx(0, yNm);
-    ctx.beginPath();
-    ctx.moveTo(sx, vp.padT);
-    ctx.lineTo(sx, H - vp.padB);
-    ctx.stroke();
-  }
-  for (let xNm = -100; xNm <= 175; xNm += 25) {
-    const [, sy] = vp.toPx(xNm, 0);
-    ctx.beginPath();
-    ctx.moveTo(vp.padL, sy);
-    ctx.lineTo(W - vp.padR, sy);
-    ctx.stroke();
-  }
+  const [, surfY] = vp.toPx(0, 0);
+  const waferBottomY = H - vp.padB;
 
-  // Depth ruler labels along left margin
   ctx.font = `600 10px ${MONO}`;
-  ctx.fillStyle = "#8d97a5";
-  ctx.textAlign = "right";
-  for (const dNm of [0, 50, 100, 150]) {
-    const [, sy] = vp.toPx(dNm, 0);
-    ctx.fillText(`${dNm}`, vp.padL - 7, sy + 3);
-  }
-  ctx.textAlign = "left";
-  ctx.fillText("DEPTH (nm)", 6, vp.padT - 10);
+  ctx.fillStyle = "rgba(141, 151, 165, 0.72)";
   ctx.fillText(
-    `VACUUM BEAMLINE // ${st.shortTitle}`,
-    vp.padL + 8,
-    vp.padT - 10
+    "VACUUM  ·  CLICK & DRAG ANYWHERE ABOVE WAFER SURFACE TO IMPLANT",
+    vp.padL + 4,
+    22
   );
 
-  // Wafer surface x = 0 reference line
-  const [, surfY] = vp.toPx(0, 0);
+  // 2. CLIPPED WAFER SLAB REGION (x >= 0): simple shaded horizontal material strata
   ctx.save();
-  ctx.strokeStyle = "rgba(62, 224, 232, 0.28)";
-  ctx.setLineDash([4, 4]);
   ctx.beginPath();
-  ctx.moveTo(vp.padL, surfY);
-  ctx.lineTo(W - vp.padR, surfY);
-  ctx.stroke();
-  ctx.restore();
+  ctx.rect(vp.padL, surfY, vp.plotW, waferBottomY - surfY);
+  ctx.clip();
 
-  // Draw CSG Solids (reverse order so high-priority masks draw ON TOP of substrate)
+  // Draw shaded solids from lowest priority (substrate) to highest priority (surface foul zones)
   for (let i = st.solids.length - 1; i >= 0; i -= 1) {
     const s = st.solids[i];
     const [x0, y0] = vp.toPx(s.lo[0], s.lo[1]);
     const [x1, y1] = vp.toPx(s.hi[0], s.hi[1]);
-    const rx = Math.min(x0, x1);
-    const ry = Math.min(y0, y1);
-    const rw = Math.abs(x1 - x0);
-    const rh = Math.abs(y1 - y0);
+    const rx = Math.max(vp.padL, Math.min(x0, x1));
+    const ry = Math.max(surfY, Math.min(y0, y1));
+    const rw = Math.min(vp.padL + vp.plotW, Math.max(x0, x1)) - rx;
+    const rh = Math.min(waferBottomY, Math.max(y0, y1)) - ry;
+    if (rw <= 0 || rh <= 0) continue;
 
     ctx.fillStyle = s.fill;
     ctx.fillRect(rx, ry, rw, rh);
 
-    // Subtle vertical <100> crystal lattice channel lines when crystalline Si is active
+    // Subtle vertical <100> crystal lattice shading columns inside crystalline Si
     if (s.isCrystal) {
-      ctx.save();
       ctx.strokeStyle = "rgba(62, 224, 232, 0.085)";
       ctx.lineWidth = 1;
-      for (let cy = -150; cy <= 150; cy += 6) {
+      for (let cy = -180; cy <= 180; cy += 5) {
         const [cxPx] = vp.toPx(0, cy);
         ctx.beginPath();
         ctx.moveTo(cxPx, ry);
         ctx.lineTo(cxPx, ry + rh);
         ctx.stroke();
       }
-      ctx.restore();
     }
 
-    ctx.strokeStyle = s.stroke;
-    ctx.lineWidth = s.keepOut ? 1.8 : 1.2;
-    ctx.strokeRect(rx, ry, rw, rh);
+    if (s.keepOut) {
+      drawDiagonalFoulHatch(ctx, rx, ry, rw, rh);
+      ctx.strokeStyle = "rgba(255, 92, 92, 0.55)";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+    } else if (s.bandBorderBottom) {
+      ctx.strokeStyle = s.bandBorderBottom;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry + rh);
+      ctx.lineTo(rx + rw, ry + rh);
+      ctx.stroke();
+    }
 
-    if (rw > 46 && rh > 13) {
+    if (s.label) {
       ctx.font = `700 10px ${MONO}`;
-      ctx.fillStyle = s.keepOut ? "#ff6b6b" : "rgba(198, 205, 214, 0.72)";
-      ctx.fillText(s.label, rx + 6, ry + Math.min(rh - 4, 14));
-    } else if (s.keepOut) {
-      ctx.font = `700 9px ${MONO}`;
-      ctx.fillStyle = "#ff4d4d";
-      ctx.fillText(s.label, rx + 4, ry - 4);
+      ctx.fillStyle = s.keepOut
+        ? "#ff8080"
+        : "rgba(232, 121, 249, 0.72)";
+      ctx.textAlign = "center";
+      const labelY = s.keepOut && rh < 34 ? ry + rh * 0.5 + 3.5 : ry + 15;
+      ctx.fillText(s.label, rx + rw * 0.5, labelY);
+      ctx.textAlign = "left";
     }
   }
 
-  // Draw Curling House Rings & Cochonnet Pin
+  // Soft polished subsurface sheen right beneath the x = 0 wafer surface
+  const sheen = ctx.createLinearGradient(0, surfY, 0, surfY + 22);
+  sheen.addColorStop(0, "rgba(145, 195, 255, 0.14)");
+  sheen.addColorStop(1, "rgba(145, 195, 255, 0.0)");
+  ctx.fillStyle = sheen;
+  ctx.fillRect(vp.padL, surfY, vp.plotW, 22);
+
+  // Subtle internal wafer graticule ONLY inside the solid substrate (every 25 nm)
+  ctx.strokeStyle = "rgba(148, 175, 210, 0.08)";
+  ctx.lineWidth = 1;
+  for (let dNm = 25; dNm <= 100; dNm += 25) {
+    const [, dy] = vp.toPx(dNm, 0);
+    ctx.beginPath();
+    ctx.moveTo(vp.padL, dy);
+    ctx.lineTo(vp.padL + vp.plotW, dy);
+    ctx.stroke();
+  }
+  for (let yNm = -150; yNm <= 150; yNm += 50) {
+    const [yx] = vp.toPx(0, yNm);
+    ctx.beginPath();
+    ctx.moveTo(yx, surfY);
+    ctx.lineTo(yx, waferBottomY);
+    ctx.stroke();
+  }
+
+  // Calm right-edge horizontal layer legend tags inside the wafer
+  if (st.rightLegend) {
+    ctx.font = `700 10px ${MONO}`;
+    ctx.fillStyle = "rgba(182, 198, 220, 0.55)";
+    ctx.textAlign = "right";
+    for (const item of st.rightLegend) {
+      const [, ly] = vp.toPx(item.xMid, 0);
+      ctx.fillText(item.label, vp.padL + vp.plotW - 10, ly + 4);
+    }
+    ctx.textAlign = "left";
+  }
+
+  ctx.restore();
+
+  // 3. CRISP POLISHED WAFER SURFACE HORIZON LINE (x = 0) & DEPTH RULER
+  ctx.strokeStyle = "#6c8db8";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(vp.padL, surfY);
+  ctx.lineTo(vp.padL + vp.plotW, surfY);
+  ctx.stroke();
+
+  // Highlight any surface keep-out foul bands directly along x = 0 in bright red
+  for (const s of st.solids) {
+    if (s.keepOut && s.lo[0] <= 0.5) {
+      const [fx0] = vp.toPx(0, s.lo[1]);
+      const [fx1] = vp.toPx(0, s.hi[1]);
+      const a = Math.max(vp.padL, Math.min(fx0, fx1));
+      const b = Math.min(vp.padL + vp.plotW, Math.max(fx0, fx1));
+      if (b > a) {
+        ctx.strokeStyle = "#ff5252";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(a, surfY);
+        ctx.lineTo(b, surfY);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Wafer slab border & left depth scale (0, 50, 100 nm)
+  ctx.strokeStyle = "#293648";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(vp.padL, surfY, vp.plotW, waferBottomY - surfY);
+
+  ctx.font = `600 10px ${MONO}`;
+  ctx.fillStyle = "#8d97a5";
+  ctx.textAlign = "right";
+  for (const dNm of [0, 50, 100]) {
+    const [, sy] = vp.toPx(dNm, 0);
+    ctx.fillText(`${dNm}nm`, vp.padL - 6, sy + 3);
+  }
+  ctx.textAlign = "left";
+
+  // 4. 1:1 CIRCULAR CURLING HOUSE RINGS & PIN
   drawHouseRings(ctx, vp, st.pin, metrics);
 
-  // Faded historical ion trajectories from earlier throws in this End
+  // 5. HISTORICAL TRAJECTORY TRAILS & STOPPED ION BOULES
   for (const b of state.bursts) {
     ctx.save();
     ctx.strokeStyle = b.color;
-    ctx.globalAlpha = 0.15;
+    ctx.globalAlpha = 0.16;
     ctx.lineWidth = 1.1;
     for (const tr of b.primaryTracks) {
       ctx.beginPath();
@@ -1583,19 +1584,18 @@ function drawGameCanvas(now) {
     ctx.restore();
   }
 
-  // Implanted stopped-ion boules inside wafer
   for (const dot of state.stoppedDots) {
+    if (dot.x > X_MAX + 2) continue;
     const [px, py] = vp.toPx(dot.x, dot.y);
     ctx.fillStyle = dot.fouled ? "rgba(255, 77, 77, 0.55)" : dot.color;
     ctx.beginPath();
-    ctx.arc(px, py, 2.3, 0, Math.PI * 2);
+    ctx.arc(px, py, 2.4, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Parked throw centroid markers (①, ②, ③) + laser caliper distance to pin
   drawParkedMarkersAndCaliper(ctx, vp, st.pin, metrics);
 
-  // Live animated BCA volley in flight
+  // 6. LIVE ANIMATED BCA VOLLEY IN FLIGHT
   if (state.activeBurst) {
     const b = state.activeBurst;
     const prog = Math.min(1, (now - b.startTime) / b.durationMs);
@@ -1607,7 +1607,7 @@ function drawGameCanvas(now) {
     if (prog > 0.22) {
       const rProg = Math.min(1, (prog - 0.22) / 0.65);
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 110, 77, 0.5)";
+      ctx.strokeStyle = "rgba(255, 110, 77, 0.48)";
       ctx.lineWidth = 1.0;
       for (const rPts of b.recoilTracks) {
         const lim = Math.max(2, Math.ceil(rPts.length * rProg));
@@ -1627,7 +1627,7 @@ function drawGameCanvas(now) {
     ctx.shadowColor = b.bird.glow;
     ctx.shadowBlur = 8;
     ctx.lineWidth = 1.6;
-    ctx.globalAlpha = 0.84;
+    ctx.globalAlpha = 0.85;
     for (const tr of b.primaryTracks) {
       const lim = Math.max(2, Math.ceil(tr.pts.length * prog));
       ctx.beginPath();
@@ -1654,45 +1654,7 @@ function drawGameCanvas(now) {
     }
   }
 
-  // ==========================================================================
-  // ELECTROSTATIC ION SLINGSHOT CARRIAGE & VACUUM LINE-OF-SIGHT AIM
-  // ==========================================================================
-  const [perchPx, perchPy] = vp.toPx(PERCH_X_NM, state.beamSpotNm);
-  const [railLeftPx] = vp.toPx(PERCH_X_NM, -125);
-  const [railRightPx] = vp.toPx(PERCH_X_NM, 115);
-
-  // Horizontal vacuum beamline rail
-  ctx.strokeStyle = "#232a36";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(railLeftPx, perchPy - 18);
-  ctx.lineTo(railRightPx, perchPy - 18);
-  ctx.stroke();
-
-  // Slingshot fork posts
-  ctx.strokeStyle = "#3ee0e8";
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(perchPx - 14, perchPy - 18);
-  ctx.lineTo(perchPx - 12, perchPy + 4);
-  ctx.moveTo(perchPx + 14, perchPy - 18);
-  ctx.lineTo(perchPx + 12, perchPy + 4);
-  ctx.stroke();
-
-  // Draggable rail carriage handle
-  ctx.fillStyle = "#161b24";
-  ctx.strokeStyle = state.aim.draggingRail ? "#ffa028" : "#3ee0e8";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(perchPx - 20, perchPy - 27, 40, 12, 3);
-  ctx.fill();
-  ctx.stroke();
-  ctx.font = `700 8px ${MONO}`;
-  ctx.fillStyle = "#8d97a5";
-  ctx.textAlign = "center";
-  ctx.fillText("⇄ SPOT", perchPx, perchPy - 18);
-  ctx.textAlign = "left";
-
+  // 7. CLICK-ANYWHERE FREE VACUUM LAUNCHER & VACUUM BEAMLINE RAY
   const hasLiveBird =
     !state.stageDone &&
     !state.activeBurst &&
@@ -1701,99 +1663,131 @@ function drawGameCanvas(now) {
 
   if (hasLiveBird) {
     const bird = currentBirdSpec();
-    const birdPx = state.aim.dragging ? perchPx + state.aim.pullDxPx : perchPx;
-    const birdPy = state.aim.dragging ? perchPy + state.aim.pullDyPx : perchPy;
 
-    if (state.aim.dragging) {
+    // Subtle hover ghost ring in vacuum when moving cursor before pressing
+    if (
+      state.started &&
+      !state.aim.dragging &&
+      state.launch.hoveringVacuum
+    ) {
+      const [gx, gy] = vp.toPx(state.launch.hoverXNm, state.launch.hoverYNm);
       ctx.save();
-      ctx.strokeStyle = "rgba(62, 224, 232, 0.18)";
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(62, 224, 232, 0.28)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.arc(perchPx, perchPy, MAX_PULL_PX, 0, Math.PI * 2);
+      ctx.arc(gx, gy, bird.radiusPx + 3, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Draw ONLY the vacuum direction ray to the wafer entry point (no underground cheat dot!)
+    const [anchorPx, anchorPy] = vp.toPx(state.launch.xNm, state.launch.yNm);
+    const isPullback =
+      state.aim.dragging && state.aim.dragMode !== "direct";
+    const orbPx = isPullback ? anchorPx + state.aim.pullDxPx : anchorPx;
+    const orbPy = isPullback ? anchorPy + state.aim.pullDyPx : anchorPy;
+
+    if (state.aim.dragging) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(62, 224, 232, 0.16)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(anchorPx, anchorPy, MAX_PULL_PX, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Vacuum line-of-sight ray from launch anchor to wafer surface entry point
     const angleRad = (state.aim.angleDeg * Math.PI) / 180;
     const dx = Math.cos(angleRad);
     const dy = Math.sin(angleRad);
-    const hit = raycastFirstSolid(st, PERCH_X_NM, state.beamSpotNm, dx, dy);
+    const hit = raycastFirstSolid(
+      st,
+      state.launch.xNm,
+      state.launch.yNm,
+      dx,
+      dy
+    );
     if (hit && (state.aim.dragging || state.started)) {
       const [hx, hy] = vp.toPx(hit.xHit, hit.yHit);
       ctx.save();
-      ctx.strokeStyle = state.aim.dragging
-        ? bird.color
-        : "rgba(198, 205, 214, 0.24)";
-      ctx.lineWidth = state.aim.dragging ? 1.8 : 1.1;
+      ctx.strokeStyle = hit.solid.keepOut
+        ? "#ff5252"
+        : state.aim.dragging
+          ? bird.color
+          : "rgba(198, 205, 214, 0.34)";
+      ctx.lineWidth = state.aim.dragging ? 2.0 : 1.2;
       ctx.setLineDash([5, 5]);
       ctx.beginPath();
-      ctx.moveTo(perchPx, perchPy);
+      ctx.moveTo(anchorPx, anchorPy);
       ctx.lineTo(hx, hy);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Small entry spot ring on the wafer surface
-      ctx.strokeStyle = hit.solid.keepOut ? "#ff4d4d" : bird.color;
-      ctx.lineWidth = 1.5;
+      // Glowing entry spot dot right on the wafer surface
+      ctx.fillStyle = hit.solid.keepOut ? "#ff5252" : bird.color;
       ctx.beginPath();
-      ctx.arc(hx, hy, 3.5, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.arc(hx, hy, 3.6, 0, Math.PI * 2);
+      ctx.fill();
 
       if (state.aim.dragging) {
         const sign = state.aim.angleDeg > 0.05 ? "+" : "";
+        const tag = `${bird.label}  ${state.aim.energyKev.toFixed(0)} keV  ${sign}${state.aim.angleDeg.toFixed(1)}°${hit.solid.keepOut ? "  [FOUL!]" : ""}`;
         ctx.font = `700 11px ${MONO}`;
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(
-          `${bird.label}  ${state.aim.energyKev.toFixed(0)} keV  ${sign}${state.aim.angleDeg.toFixed(1)}°`,
-          perchPx + 24,
-          perchPy - 6
-        );
+        ctx.fillStyle = hit.solid.keepOut ? "#ff6b6b" : "#ffffff";
+        const labelX = Math.min(W - 210, Math.max(vp.padL + 8, anchorPx + 20));
+        const labelY = Math.max(22, anchorPy - 8);
+        ctx.fillText(tag, labelX, labelY);
       }
       ctx.restore();
     }
 
-    // Glowing slingshot electrostatic bands
-    ctx.save();
-    ctx.strokeStyle = state.aim.dragging ? "#ffa028" : "#3ee0e8";
-    ctx.shadowColor = state.aim.dragging
-      ? "rgba(255, 160, 40, 0.8)"
-      : "rgba(62, 224, 232, 0.6)";
-    ctx.shadowBlur = 10;
-    ctx.lineWidth = state.aim.dragging ? 2.6 : 1.8;
-    ctx.beginPath();
-    ctx.moveTo(perchPx - 12, perchPy + 2);
-    ctx.lineTo(birdPx, birdPy);
-    ctx.lineTo(perchPx + 12, perchPy + 2);
-    ctx.stroke();
-    ctx.restore();
+    // Slingshot anchor & elastic tether while dragging
+    if (state.aim.dragging) {
+      ctx.save();
+      ctx.strokeStyle = "#ffa028";
+      ctx.shadowColor = "rgba(255, 160, 40, 0.75)";
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      if (isPullback) {
+        ctx.moveTo(anchorPx - 9, anchorPy);
+        ctx.lineTo(orbPx, orbPy);
+        ctx.lineTo(anchorPx + 9, anchorPy);
+      } else {
+        ctx.moveTo(anchorPx, anchorPy);
+        ctx.lineTo(anchorPx + state.aim.pullDxPx, anchorPy + state.aim.pullDyPx);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
 
-    // Ion Stone orb
+    // Draw the Ion Stone orb
     ctx.save();
     ctx.fillStyle = bird.color;
     ctx.shadowColor = bird.glow;
-    ctx.shadowBlur = 18;
+    ctx.shadowBlur = 16;
     ctx.beginPath();
-    ctx.arc(birdPx, birdPy, bird.radiusPx, 0, Math.PI * 2);
+    ctx.arc(orbPx, orbPy, bird.radiusPx, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#0b0e13";
+    ctx.fillStyle = "#080b10";
     ctx.font = `800 10px ${MONO}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(bird.sym, birdPx, birdPy + 0.5);
+    ctx.fillText(bird.sym, orbPx, orbPy + 0.5);
     ctx.restore();
 
     if (state.started && state.shotCounter === 0 && !state.aim.dragging) {
       ctx.font = `700 10px ${MONO}`;
-      ctx.fillStyle = "rgba(62, 224, 232, 0.82)";
-      ctx.fillText("↖ PULL BACK TO SET keV & LINE", perchPx + 22, perchPy + 5);
+      ctx.fillStyle = "rgba(62, 224, 232, 0.85)";
+      ctx.fillText("← CLICK & DRAG ANYWHERE IN VACUUM", orbPx + 19, orbPy + 4);
     }
   }
 }
 
 // ============================================================================
-// POINTER / TOUCH / KEYBOARD SLINGSHOT INTERACTION
+// CLICK-ANYWHERE VACUUM POINTER / TOUCH INTERACTION
 // ============================================================================
 function canvasPointFromEvent(e, canvas) {
   const rect = canvas.getBoundingClientRect();
@@ -1804,26 +1798,34 @@ function canvasPointFromEvent(e, canvas) {
 
 function updateAimFromPull(dxPx, dyPx) {
   const bird = currentBirdSpec();
-  const pullDist = Math.min(MAX_PULL_PX, Math.hypot(dxPx, dyPx));
-  const clampedScale = pullDist > 0 ? pullDist / Math.hypot(dxPx, dyPx) : 0;
+  const rawDist = Math.hypot(dxPx, dyPx);
+  const pullDist = Math.min(MAX_PULL_PX, rawDist);
+  const clampedScale = rawDist > 0 ? pullDist / rawDist : 0;
   state.aim.pullDxPx = dxPx * clampedScale;
   state.aim.pullDyPx = dyPx * clampedScale;
 
+  // Lock gesture mode once dragged >= 8 px so left/right never flips mid-drag:
+  // - Dragging upward (dyPx < 0) = slingshot pull-back (shoots opposite pull into wafer)
+  // - Dragging downward (dyPx >= 0) = direct beam aim into wafer toward pointer
+  if (!state.aim.dragMode && rawDist >= 8) {
+    state.aim.dragMode = dyPx < 2 ? "pullback" : "direct";
+  }
+
   let launchVx;
   let launchVy;
-  if (dyPx <= 10) {
-    launchVx = -dxPx;
-    launchVy = Math.max(12, -dyPx);
-  } else {
+  if (state.aim.dragMode === "direct") {
     launchVx = dxPx;
-    launchVy = Math.max(12, dyPx);
+    launchVy = Math.max(10, dyPx);
+  } else {
+    launchVx = -dxPx;
+    launchVy = Math.max(10, -dyPx);
   }
 
   const rawAngleDeg = (Math.atan2(launchVx, launchVy) * 180) / Math.PI;
   state.aim.angleDeg = Math.max(-72, Math.min(72, rawAngleDeg));
   state.aim.power01 = Math.max(
     0.04,
-    Math.min(1, (pullDist - 6) / (MAX_PULL_PX - 6))
+    Math.min(1, (pullDist - 5) / (MAX_PULL_PX - 5))
   );
   state.aim.energyKev =
     bird.minKev + state.aim.power01 * (bird.maxKev - bird.minKev);
@@ -1849,52 +1851,57 @@ function wireCanvasSlingshot() {
 
     const [px, py] = canvasPointFromEvent(e, canvas);
     const vp = getViewport(canvas);
-    const [perchPx, perchPy] = vp.toPx(PERCH_X_NM, state.beamSpotNm);
+    const [clickXNm, clickYNm] = vp.toNm(px, py);
 
-    if (
-      Math.abs(px - perchPx) <= 26 &&
-      py >= perchPy - 34 &&
-      py <= perchPy - 12
-    ) {
-      state.aim.draggingRail = true;
-      canvas.setPointerCapture(e.pointerId);
-      return;
-    }
+    // Move launch point wherever the player clicks (clamped cleanly into the vacuum band above x = 0)
+    state.launch.yNm = Math.max(
+      vp.yMin + 14,
+      Math.min(vp.yMax - 14, clickYNm)
+    );
+    state.launch.xNm = Math.max(-36, Math.min(-8, clickXNm));
 
     state.aim.dragging = true;
+    state.aim.dragMode = null;
+    state.aim.pullDxPx = 0;
+    state.aim.pullDyPx = 0;
     canvas.setPointerCapture(e.pointerId);
-    updateAimFromPull(px - perchPx, py - perchPy);
+
+    // If player pressed inside the wafer (below x = 0), treat initial press-to-anchor offset smoothly
+    const [anchorPx, anchorPy] = vp.toPx(state.launch.xNm, state.launch.yNm);
+    if (Math.hypot(px - anchorPx, py - anchorPy) >= 8) {
+      updateAimFromPull(px - anchorPx, py - anchorPy);
+    }
   });
 
   canvas.addEventListener("pointermove", (e) => {
-    if (!state.aim.dragging && !state.aim.draggingRail) return;
     const [px, py] = canvasPointFromEvent(e, canvas);
     const vp = getViewport(canvas);
 
-    if (state.aim.draggingRail) {
-      const [, yNm] = vp.toNm(px, py);
-      state.beamSpotNm = Math.max(-125, Math.min(115, Math.round(yNm)));
-      if (el["beam-spot-slider"]) {
-        el["beam-spot-slider"].value = String(state.beamSpotNm);
+    if (!state.aim.dragging) {
+      const [hxNm, hyNm] = vp.toNm(px, py);
+      if (hxNm < -4 && hyNm >= vp.yMin + 10 && hyNm <= vp.yMax - 10) {
+        state.launch.hoveringVacuum = true;
+        state.launch.hoverXNm = Math.max(-36, Math.min(-8, hxNm));
+        state.launch.hoverYNm = hyNm;
+      } else {
+        state.launch.hoveringVacuum = false;
       }
       return;
     }
 
-    const [perchPx, perchPy] = vp.toPx(PERCH_X_NM, state.beamSpotNm);
-    updateAimFromPull(px - perchPx, py - perchPy);
+    const [anchorPx, anchorPy] = vp.toPx(state.launch.xNm, state.launch.yNm);
+    updateAimFromPull(px - anchorPx, py - anchorPy);
+  });
+
+  canvas.addEventListener("pointerleave", () => {
+    state.launch.hoveringVacuum = false;
   });
 
   const finishDrag = (e) => {
-    if (state.aim.draggingRail) {
-      state.aim.draggingRail = false;
-      try {
-        canvas.releasePointerCapture(e.pointerId);
-      } catch (_) {}
-      return;
-    }
     if (!state.aim.dragging) return;
     const pullDist = Math.hypot(state.aim.pullDxPx, state.aim.pullDyPx);
     state.aim.dragging = false;
+    state.aim.dragMode = null;
     state.aim.pullDxPx = 0;
     state.aim.pullDyPx = 0;
     audio.endPull();
@@ -1910,7 +1917,7 @@ function wireCanvasSlingshot() {
   canvas.addEventListener("pointerup", finishDrag);
   canvas.addEventListener("pointercancel", () => {
     state.aim.dragging = false;
-    state.aim.draggingRail = false;
+    state.aim.dragMode = null;
     audio.endPull();
   });
 }
@@ -2027,7 +2034,6 @@ function drawLabCanvases(bird, primaries, rpNm, rep) {
   const maxDepth = Math.max(60, Math.min(320, rpNm * 2.2 + 30));
   const halfLat = maxDepth * 0.55;
 
-  // 1. 2D Trajectory Fan
   {
     const ctx = tc.getContext("2d");
     const W = tc.width;
@@ -2084,7 +2090,6 @@ function drawLabCanvases(bird, primaries, rpNm, rep) {
     }
   }
 
-  // 2. Depth Histogram from report_json()
   {
     const ctx = hc.getContext("2d");
     const W = hc.width;
@@ -2294,9 +2299,8 @@ function wireUiEvents() {
     }
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
-      const step = e.key === "ArrowLeft" ? -6 : 6;
-      state.beamSpotNm = Math.max(-125, Math.min(115, state.beamSpotNm + step));
-      el["beam-spot-slider"].value = String(state.beamSpotNm);
+      const step = e.key === "ArrowLeft" ? -8 : 8;
+      state.launch.yNm = Math.max(-165, Math.min(165, state.launch.yNm + step));
     }
   });
 
@@ -2311,11 +2315,6 @@ function wireUiEvents() {
   el["chk-sandbox"].addEventListener("change", () => {
     state.sandbox = el["chk-sandbox"].checked;
     resetStage(state.stageIdx, false);
-  });
-
-  el["beam-spot-slider"].addEventListener("input", () => {
-    if (state.stageDone) resetStage(state.stageIdx, false);
-    state.beamSpotNm = Number(el["beam-spot-slider"].value);
   });
 
   el["btn-copy-link"].addEventListener("click", copyShareLink);
@@ -2355,7 +2354,6 @@ async function bootstrap() {
   try {
     await init();
     state.wasmReady = true;
-    // Pre-warm the universal ZBL quadrature table during the Start screen so throw #1 is <15 ms.
     setTimeout(() => {
       try {
         const warm = new Simulation(

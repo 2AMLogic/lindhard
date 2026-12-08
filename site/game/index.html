@@ -78,9 +78,9 @@
         <div class="hud-cell">
           <span class="hud-label">END</span>
           <div class="hud-value-row">
-            <span id="hud-stage" class="hud-val cyan-text">01 // SPACER GUARD</span>
+            <span id="hud-stage" class="hud-val cyan-text">01 // GATE GUARD</span>
           </div>
-          <span id="hud-stage-sub" class="hud-sub">PIN (44, +12) nm</span>
+          <span id="hud-stage-sub" class="hud-sub">PIN (48, 0) nm</span>
         </div>
 
         <div class="hud-cell">
@@ -117,7 +117,7 @@
       <!-- MAIN WAFER CROSS-SECTION & SLINGSHOT CHAMBER -->
       <section class="scope-deck">
         <div class="scope-frame">
-          <canvas id="game-canvas" width="1160" height="540" aria-label="Interactive Ion Implantation Slingshot Wafer Cross-Section"></canvas>
+          <canvas id="game-canvas" width="1160" height="520" aria-label="Interactive Ion Implantation Wafer Cross-Section"></canvas>
 
           <div id="bench-owl" class="bench-owl-watermark" aria-hidden="true" data-owl-state="idle">
             <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
@@ -132,8 +132,8 @@
               <div class="overlay-eyebrow">ATOMIC PÉTANQUE &amp; CURLING · 3 ENDS</div>
               <h1 class="overlay-title">PARK ON THE PIN.</h1>
               <p class="overlay-copy">
-                Pull back to set implant energy (<code>keV</code>) and line (<code>θ</code>).
-                Judge stopping power so your ions come to rest on the glowing target rings — without clipping keep-out oxides.
+                Click and drag anywhere in the vacuum above the wafer to set entry spot, energy (<code>keV</code>), and angle (<code>θ</code>).
+                Park your stopped ions on the circular target pin without clipping red keep-out oxides.
               </p>
               <div class="control-pills">
                 <span class="pill">3 THROWS PER END</span>
@@ -222,8 +222,8 @@
         <div class="deck-group">
           <span class="deck-label">END</span>
           <div class="stage-selector" id="stage-buttons" role="group" aria-label="Select End">
-            <button class="stage-btn active" data-stage="0" type="button">01 SPACER GUARD <span>B⁺ / P⁺</span></button>
-            <button class="stage-btn" data-stage="1" type="button">02 &lt;100&gt; FAST ICE <span>7° TILT</span></button>
+            <button class="stage-btn active" data-stage="0" type="button">01 GATE GUARD <span>CURL</span></button>
+            <button class="stage-btn" data-stage="1" type="button">02 &lt;100&gt; FAST ICE <span>TILT</span></button>
             <button class="stage-btn" data-stage="2" type="button">03 Er BUTTON <span>1.54 µm</span></button>
           </div>
         </div>
@@ -240,12 +240,8 @@
         </div>
 
         <div class="deck-group">
-          <span class="deck-label">BEAM SPOT &amp; SHARE</span>
+          <span class="deck-label">CONTROLS &amp; SHARE</span>
           <div class="seed-controls">
-            <label class="spot-slider-box" title="Slide the ion slingshot carriage laterally along the vacuum rail">
-              <span>SPOT</span>
-              <input id="beam-spot-slider" type="range" min="-125" max="115" step="1" value="-56" aria-label="Lateral beam slingshot position in nanometers">
-            </label>
             <button id="btn-reset-stage" class="btn btn-small" type="button">↻ RESET</button>
             <button id="btn-copy-link" class="btn btn-small btn-cyan" type="button">COPY LINK</button>
             <button id="btn-download-png" class="btn btn-small btn-orange-outline" type="button">SCORECARD PNG</button>
