@@ -47,6 +47,22 @@ impl WasmSimulation {
             .map_err(|e| JsError::new(&e))
     }
 
+    /// Resolve `input_toml` and start primaries at `(x_nm, y_nm, z_nm)` inside
+    /// a target solid.
+    #[wasm_bindgen(js_name = withEntryNm)]
+    pub fn with_entry_nm(
+        input_toml: &str,
+        x_nm: f64,
+        y_nm: f64,
+        z_nm: f64,
+        record_histories: u32,
+        max_points: u32,
+    ) -> Result<WasmSimulation, JsError> {
+        Simulation::new_at_entry_nm(input_toml, [x_nm, y_nm, z_nm], record_histories, max_points)
+            .map(WasmSimulation)
+            .map_err(|e| JsError::new(&e))
+    }
+
     /// Run the next `count` histories; returns the histories done so far.
     pub fn step(&mut self, count: u32) -> Result<u32, JsError> {
         self.0.step(count).map_err(|e| JsError::new(&e))

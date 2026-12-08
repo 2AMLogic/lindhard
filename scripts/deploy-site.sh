@@ -59,8 +59,14 @@ build() {
   sed "s/__BUILD_ID__/$build_id/" "$web/sw.js" > "$calc/sw.js"
   mdbook build book
   cargo doc -p lindhard --no-deps
+  local target_dir
+  target_dir="$(cargo metadata --format-version 1 --no-deps |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
   mkdir -p book/book/api
-  cp -r target/doc/. book/book/api/
+  cp -r "$target_dir/doc/." book/book/api/
+  rm -rf book/book/game
+  mkdir -p book/book/game
+  cp -r site/game/. book/book/game/
   python3 validation/assemble_site.py book/book
   python3 validation/check_site_links.py book/book
   rm -rf "$dist"

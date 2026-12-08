@@ -14,6 +14,7 @@ const PAGES = [
   ["about.html", /./],
   ["calculator/index.html", /range calculator/i],
   ["calculator/simulator.html", /simulator/i],
+  ["game/index.html", /lindhard/i],
   ["api/lindhard/index.html", /lindhard/],
 ];
 

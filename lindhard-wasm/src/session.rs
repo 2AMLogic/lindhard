@@ -39,12 +39,37 @@
 
 use lindhard::input::{Input, Resolved};
 use lindhard::ion::bca::BcaTally;
-use lindhard::ion::scattering::ScatteringTable;
+use lindhard::ion::potential::{Screening, ScreeningLength};
+use lindhard::ion::scattering::{ScatteringTable, TableSpec};
 use lindhard::ion::stopping::ElectronicStopping;
 use lindhard::tally::{
     History, IonTally, Recorded, TrackEnd, TrajectoryConfig, TrajectoryRecorder,
 };
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex, OnceLock};
+
+type TableKey = (Screening, ScreeningLength, TableSpec);
+type TableCache = Vec<(TableKey, Arc<ScatteringTable>)>;
+
+fn cached_scattering_table(resolved: &Resolved) -> Arc<ScatteringTable> {
+    static CACHE: OnceLock<Mutex<TableCache>> = OnceLock::new();
+    let key = (
+        resolved.screening,
+        resolved.screening_length,
+        resolved.table_spec,
+    );
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((_, t)) = guard.iter().find(|(k, _)| *k == key) {
+            return Arc::clone(t);
+        }
+    }
+    let built = Arc::new(resolved.scattering_table());
+    if let Ok(mut guard) = cache.lock() {
+        guard.push((key, Arc::clone(&built)));
+    }
+    built
+}
 
 /// Largest run a session accepts (`run.ions` of the input).
 pub const MAX_IONS: u32 = 1_000_000;
@@ -52,7 +77,7 @@ pub const MAX_IONS: u32 = 1_000_000;
 /// A run in progress. See the module documentation.
 pub struct Simulation {
     resolved: Resolved,
-    table: ScatteringTable,
+    table: Arc<ScatteringTable>,
     stopping: Box<dyn ElectronicStopping + Send + Sync>,
     /// An empty tally with the recorder's caps: what each engine chunk starts
     /// from.
@@ -63,6 +88,8 @@ pub struct Simulation {
     done: u64,
     /// `run.ions`.
     total: u64,
+    /// Optional explicit entry position in metres (see [`Bca::with_entry_point`]).
+    entry_pos_m: Option<[f64; 3]>,
 }
 
 impl std::fmt::Debug for Simulation {
@@ -82,6 +109,30 @@ impl Simulation {
     /// input (bad TOML, unknown element, energy out of range, an unsupported
     /// section) is returned as text.
     pub fn new(input_toml: &str, record_histories: u32, max_points: u32) -> Result<Self, String> {
+        Self::build(input_toml, None, record_histories, max_points)
+    }
+
+    /// Resolve `input_toml` and prepare a run entering at `entry_nm` (`[x, y, z]`
+    /// in nanometres), which must lie inside a target solid.
+    pub fn new_at_entry_nm(
+        input_toml: &str,
+        entry_nm: [f64; 3],
+        record_histories: u32,
+        max_points: u32,
+    ) -> Result<Self, String> {
+        if !entry_nm.iter().all(|c| c.is_finite()) {
+            return Err("entry_nm coordinates must be finite".into());
+        }
+        let pos_m = [entry_nm[0] * 1e-9, entry_nm[1] * 1e-9, entry_nm[2] * 1e-9];
+        Self::build(input_toml, Some(pos_m), record_histories, max_points)
+    }
+
+    fn build(
+        input_toml: &str,
+        entry_pos_m: Option<[f64; 3]>,
+        record_histories: u32,
+        max_points: u32,
+    ) -> Result<Self, String> {
         let input = Input::from_toml_str(input_toml).map_err(|e| e.to_string())?;
         if input.dynamic.is_some() {
             return Err("[dynamic] composition is not supported by the session".into());
@@ -92,7 +143,7 @@ impl Simulation {
             return Err(format!("run.ions must be between 1 and {MAX_IONS}"));
         }
 
-        let table = resolved.scattering_table();
+        let table = cached_scattering_table(&resolved);
         let stopping = resolved.stopping_model();
 
         // A trial engine validates the beam, the configuration, the
@@ -100,9 +151,12 @@ impl Simulation {
         // cannot fail on the input. `Bca` borrows the target, the stopping
         // model and the table, so each step rebuilds it with the same call
         // rather than storing it next to the data it borrows.
-        let bca = resolved
+        let mut bca = resolved
             .bca(&*stopping, &table)
             .map_err(|e| e.to_string())?;
+        if let Some(pos) = entry_pos_m {
+            bca = bca.with_entry_point(pos).map_err(|e| e.to_string())?;
+        }
         let proto = IonTally::new(
             resolved.geometry(),
             &bca.species_z(),
@@ -124,6 +178,7 @@ impl Simulation {
             acc,
             done: 0,
             total,
+            entry_pos_m,
         })
     }
 
@@ -138,10 +193,13 @@ impl Simulation {
         let chunk = self.resolved.config.chunk_size.max(1);
         let want = self.done + u64::from(count);
         let end = want.div_ceil(chunk).saturating_mul(chunk).min(self.total);
-        let bca = self
+        let mut bca = self
             .resolved
             .bca(&*self.stopping, &self.table)
             .map_err(|e| e.to_string())?;
+        if let Some(pos) = self.entry_pos_m {
+            bca = bca.with_entry_point(pos).map_err(|e| e.to_string())?;
+        }
         // One engine chunk per call, merged in index order. All chunks are
         // run before any is merged, so a failure changes nothing.
         let mut parts = Vec::new();

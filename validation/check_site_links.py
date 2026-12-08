@@ -51,8 +51,8 @@ def parse(path: Path) -> Collector:
     return c
 
 
-# One page per surface: landing, book, range calculator, simulator.
-SURFACES = ["index.html", "introduction.html", "calculator/index.html", "calculator/simulator.html"]
+# One page per surface: landing, book, range calculator, simulator, implant game.
+SURFACES = ["index.html", "introduction.html", "calculator/index.html", "calculator/simulator.html", "game/index.html"]
 # Tool pages whose own CSS and script must hold no colour literal (tokens only).
 TOOL_SOURCES = ["lindhard-wasm/web/simulator.html"]
 HEX_COLOUR = re.compile(r"(?<![\w&\"'=/-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b(?![-\w])")
