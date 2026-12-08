@@ -1016,6 +1016,27 @@ body {
   color: var(--neon-cyan);
 }
 
+.about-tribute-box {
+  background: var(--night-900);
+  border: 1px solid var(--night-700);
+  border-left: 3px solid var(--neon-orange);
+  border-radius: 5px;
+  padding: 12px;
+  margin-bottom: 12px;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.about-tribute-box p {
+  margin: 0;
+}
+
+.about-subtitle {
+  margin: 2px 0 6px;
+  font-size: 1rem;
+  color: #fff;
+}
+
 .about-engine-box {
   background: var(--night-900);
   border: 1px solid var(--night-700);

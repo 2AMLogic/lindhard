@@ -446,9 +446,9 @@ function seedHex() {
 function getViewport(canvas) {
   const W = canvas.width;
   const H = canvas.height;
-  const padL = 44;
-  const padR = 14;
-  const padT = 10;
+  const padL = 56;
+  const padR = 16;
+  const padT = 14;
   const padB = 14;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
@@ -1342,7 +1342,10 @@ function drawParkedMarkersAndCaliper(ctx, vp, pin, metrics) {
     ctx.setLineDash([]);
 
     const mx = (pinPx + bx) * 0.5;
-    const my = (pinPy + by) * 0.5 - 10;
+    const my =
+      bt.centroidDist < 18
+        ? Math.min(pinPy, by) - 24
+        : (pinPy + by) * 0.5 - 13;
     const tag = `Δ ${bt.centroidDist.toFixed(1)} nm`;
     ctx.font = `700 10px ${MONO}`;
     const tw = ctx.measureText(tag).width + 12;
@@ -1418,12 +1421,8 @@ function drawGameCanvas(now) {
   const waferBottomY = H - vp.padB;
 
   ctx.font = `600 10px ${MONO}`;
-  ctx.fillStyle = "rgba(141, 151, 165, 0.72)";
-  ctx.fillText(
-    "VACUUM  ·  CLICK & DRAG ANYWHERE ABOVE WAFER SURFACE TO IMPLANT",
-    vp.padL + 4,
-    22
-  );
+  ctx.fillStyle = "rgba(141, 151, 165, 0.68)";
+  ctx.fillText("VACUUM", vp.padL + 4, 24);
 
   // 2. CLIPPED WAFER SLAB REGION (x >= 0): simple shaded horizontal material strata
   ctx.save();
@@ -1559,7 +1558,7 @@ function drawGameCanvas(now) {
   ctx.textAlign = "right";
   for (const dNm of [0, 50, 100]) {
     const [, sy] = vp.toPx(dNm, 0);
-    ctx.fillText(`${dNm}nm`, vp.padL - 6, sy + 3);
+    ctx.fillText(`${dNm} nm`, vp.padL - 8, sy + 3);
   }
   ctx.textAlign = "left";
 
@@ -1781,7 +1780,7 @@ function drawGameCanvas(now) {
     if (state.started && state.shotCounter === 0 && !state.aim.dragging) {
       ctx.font = `700 10px ${MONO}`;
       ctx.fillStyle = "rgba(62, 224, 232, 0.85)";
-      ctx.fillText("← CLICK & DRAG ANYWHERE IN VACUUM", orbPx + 19, orbPy + 4);
+      ctx.fillText("← CLICK & DRAG TO AIM", orbPx + 20, orbPy + 4);
     }
   }
 }
@@ -2041,23 +2040,28 @@ function drawLabCanvases(bird, primaries, rpNm, rep) {
     ctx.fillStyle = "#0b0e13";
     ctx.fillRect(0, 0, W, H);
 
-    const pad = 36;
-    const pw = W - pad * 2;
-    const ph = H - pad * 2;
-    const toX = (yNm) => pad + ((yNm + halfLat) / (2 * halfLat)) * pw;
-    const toY = (xNm) => pad + (xNm / maxDepth) * ph;
+    const padL = 50;
+    const padR = 24;
+    const padT = 26;
+    const padB = 28;
+    const pw = W - padL - padR;
+    const ph = H - padT - padB;
+    const toX = (yNm) => padL + ((yNm + halfLat) / (2 * halfLat)) * pw;
+    const toY = (xNm) => padT + (xNm / maxDepth) * ph;
 
     ctx.strokeStyle = "rgba(35, 42, 54, 0.55)";
+    ctx.textAlign = "right";
     for (let g = 0; g <= 4; g += 1) {
-      const yy = pad + (g / 4) * ph;
+      const yy = padT + (g / 4) * ph;
       ctx.beginPath();
-      ctx.moveTo(pad, yy);
-      ctx.lineTo(W - pad, yy);
+      ctx.moveTo(padL, yy);
+      ctx.lineTo(W - padR, yy);
       ctx.stroke();
       ctx.font = `600 10px ${MONO}`;
       ctx.fillStyle = "#8d97a5";
-      ctx.fillText(`${Math.round((g / 4) * maxDepth)}nm`, 4, yy + 3);
+      ctx.fillText(`${Math.round((g / 4) * maxDepth)} nm`, padL - 7, yy + 3);
     }
+    ctx.textAlign = "left";
 
     ctx.save();
     ctx.strokeStyle = bird.color;
@@ -2076,17 +2080,17 @@ function drawLabCanvases(bird, primaries, rpNm, rep) {
     ctx.restore();
 
     const rpY = toY(rpNm);
-    if (rpY >= pad && rpY <= H - pad) {
+    if (rpY >= padT && rpY <= H - padB) {
       ctx.strokeStyle = "#ffa028";
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.moveTo(pad, rpY);
-      ctx.lineTo(W - pad, rpY);
+      ctx.moveTo(padL, rpY);
+      ctx.lineTo(W - padR, rpY);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.font = `700 10px ${MONO}`;
       ctx.fillStyle = "#ffa028";
-      ctx.fillText(`R_p = ${rpNm.toFixed(1)} nm`, W - pad - 104, rpY - 5);
+      ctx.fillText(`R_p = ${rpNm.toFixed(1)} nm`, W - padR - 106, rpY - 6);
     }
   }
 
