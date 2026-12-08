@@ -1,11 +1,14 @@
-/game/*.js
+/game/app.js
   Cache-Control: public, max-age=0, must-revalidate
 
-/game/*.css
+/game/audio.js
   Cache-Control: public, max-age=0, must-revalidate
 
-/calculator/*.js
+/game/scorecard.js
   Cache-Control: public, max-age=0, must-revalidate
 
-/calculator/pkg/*.js
+/game/style.css
+  Cache-Control: public, max-age=0, must-revalidate
+
+/calculator/pkg/lindhard_wasm.js
   Cache-Control: public, max-age=0, must-revalidate
