@@ -5,6 +5,12 @@ import init, { Simulation } from "../calculator/pkg/lindhard_wasm.js";
 import { LindhardAudioEngine } from "./audio.js";
 import { preloadScorecardOwl, renderScorecardPng } from "./scorecard.js";
 
+const WASM_BINARY_URL = new URL(
+  "../calculator/pkg/lindhard_wasm_bg.wasm",
+  import.meta.url
+);
+let wasmInitPromise = null;
+
 const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
 
 // Isotropic 1:1 nanometer viewport (1 nm horizontal === 1 nm vertical on 1160x520 canvas):
@@ -14,10 +20,10 @@ const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
 const X_MIN = -44.0;
 const X_MAX = 118.6;
 const MAX_PULL_PX = 102;
-const MIN_PULL_PX = 14;
+const MIN_PULL_PX = 12;
 const VOLLEY_IONS = 32;
 const RECORDED_HISTORIES = 32;
-const FOUL_THROW_THRESHOLD = 18;
+const FOUL_THROW_THRESHOLD = 28;
 
 // 5-Ion "Stone / Boule" Roster (Z = 1 -> Z = 68, 167x mass span)
 const ION_BIRDS = {
@@ -279,6 +285,7 @@ const audio = new LindhardAudioEngine();
 
 const state = {
   wasmReady: false,
+  wasmError: null,
   mode: "game",
   started: false,
   stageIdx: 0,
@@ -299,7 +306,8 @@ const state = {
   // Current drag / aim state
   aim: {
     dragging: false,
-    dragMode: null, // "pullback" (dragged upward) | "direct" (dragged downward into wafer)
+    dragMode: null, // "pullback" | "direct" | "wafer_target"
+    wasOnOrb: false,
     pullDxPx: 0,
     pullDyPx: 0,
     angleDeg: 38,
@@ -373,6 +381,7 @@ function bindDom() {
     "stage-buttons",
     "bird-queue",
     "chk-sandbox",
+    "btn-fire-shot",
     "btn-reset-stage",
     "btn-copy-link",
     "btn-download-png",
@@ -654,6 +663,7 @@ function resetStage(stageIndex = state.stageIdx, showBanner = false) {
   const firstSpec = currentBirdSpec();
   state.aim.dragging = false;
   state.aim.dragMode = null;
+  state.aim.wasOnOrb = false;
   state.aim.pullDxPx = 0;
   state.aim.pullDyPx = 0;
   state.aim.angleDeg = st.defaultLaunch.angleDeg;
@@ -829,8 +839,15 @@ function updateHud() {
   el["hud-pocket-bar"].style.width = `${Math.round(prox01 * 100)}%`;
 
   const lamp = el["hud-fault-lamp"];
+  if (!lamp) return;
   lamp.className = "fault-lamp";
-  if (state.stageDone) {
+  if (state.wasmError) {
+    lamp.classList.add("fault");
+    lamp.textContent = "WASM ERROR";
+  } else if (!state.wasmReady) {
+    lamp.classList.add("warn");
+    lamp.textContent = "LOADING WASM…";
+  } else if (state.stageDone) {
     if (state.stageCleared) {
       lamp.classList.add("clear");
       lamp.textContent =
@@ -840,23 +857,39 @@ function updateHud() {
       lamp.textContent = "↻ RETRY";
     }
   } else if (state.damagePct >= 50) {
-    lamp.classList.add("warn");
-    lamp.textContent = `FOULS ${state.damagePct.toFixed(0)}%`;
+    lamp.classList.add("warn", "armed");
+    lamp.textContent = `FOULS ${state.damagePct.toFixed(0)}% // ▶ THROW`;
   } else if (
     Number.isFinite(m.bestCentroidDist) &&
     m.bestCentroidDist <= st.pin.buttonR + 0.5
   ) {
-    lamp.classList.add("clear");
-    lamp.textContent = "ON THE BUTTON";
+    lamp.classList.add("clear", "armed");
+    lamp.textContent = "ON BUTTON // ▶ THROW";
   } else {
     lamp.classList.add("armed");
-    lamp.textContent = "READY // THROW";
+    lamp.textContent = "READY // ▶ THROW";
   }
 }
 
 // Execute a real Monte Carlo BCA throw from (state.launch.xNm, state.launch.yNm)
-function fireSlingshot() {
-  if (!state.wasmReady || state.activeBurst || state.stageDone) return;
+async function fireSlingshot() {
+  if (state.activeBurst || state.stageDone) return;
+  if (!state.wasmReady) {
+    if (state.wasmError) {
+      showToast("WASM engine failed to load — please refresh");
+      return;
+    }
+    if (wasmInitPromise) {
+      try {
+        await wasmInitPromise;
+      } catch (_) {}
+    }
+    if (!state.wasmReady) {
+      showToast("Loading WebAssembly engine…");
+      return;
+    }
+  }
+  if (state.activeBurst || state.stageDone) return;
   const loaded = state.birds[state.loadedIdx];
   if (!loaded || loaded.spent) return;
 
@@ -1682,7 +1715,7 @@ function drawGameCanvas(now) {
 
     const [anchorPx, anchorPy] = vp.toPx(state.launch.xNm, state.launch.yNm);
     const isPullback =
-      state.aim.dragging && state.aim.dragMode !== "direct";
+      state.aim.dragging && state.aim.dragMode === "pullback";
     const orbPx = isPullback ? anchorPx + state.aim.pullDxPx : anchorPx;
     const orbPy = isPullback ? anchorPy + state.aim.pullDyPx : anchorPy;
 
@@ -1803,21 +1836,21 @@ function updateAimFromPull(dxPx, dyPx) {
   state.aim.pullDxPx = dxPx * clampedScale;
   state.aim.pullDyPx = dyPx * clampedScale;
 
-  // Lock gesture mode once dragged >= 8 px so left/right never flips mid-drag:
-  // - Dragging upward (dyPx < 0) = slingshot pull-back (shoots opposite pull into wafer)
-  // - Dragging downward (dyPx >= 0) = direct beam aim into wafer toward pointer
-  if (!state.aim.dragMode && rawDist >= 8) {
-    state.aim.dragMode = dyPx < 2 ? "pullback" : "direct";
+  // Lock gesture mode once dragged >= 6 px so left/right never flips mid-drag:
+  // - Dragging upward (dyPx < -4) = slingshot pull-back (shoots opposite pull into wafer)
+  // - Dragging downward/sideways (dyPx >= -4) = direct beam aim into wafer toward pointer
+  if (!state.aim.dragMode && rawDist >= 6) {
+    state.aim.dragMode = dyPx < -4 ? "pullback" : "direct";
   }
 
   let launchVx;
   let launchVy;
-  if (state.aim.dragMode === "direct") {
-    launchVx = dxPx;
-    launchVy = Math.max(10, dyPx);
-  } else {
+  if (state.aim.dragMode === "pullback") {
     launchVx = -dxPx;
     launchVy = Math.max(10, -dyPx);
+  } else {
+    launchVx = dxPx;
+    launchVy = Math.max(10, dyPx);
   }
 
   const rawAngleDeg = (Math.atan2(launchVx, launchVy) * 180) / Math.PI;
@@ -1833,15 +1866,43 @@ function updateAimFromPull(dxPx, dyPx) {
   updateHud();
 }
 
+function updateAimTowardWaferPoint(vp, targetXNm, targetYNm, px, py) {
+  const bird = currentBirdSpec();
+  const [anchorPx, anchorPy] = vp.toPx(state.launch.xNm, state.launch.yNm);
+  const dxPx = px - anchorPx;
+  const dyPx = py - anchorPy;
+  const rawDist = Math.hypot(dxPx, dyPx);
+  const pullDist = Math.min(MAX_PULL_PX, rawDist);
+  const clampedScale = rawDist > 0 ? pullDist / rawDist : 0;
+  state.aim.pullDxPx = dxPx * clampedScale;
+  state.aim.pullDyPx = dyPx * clampedScale;
+
+  const dxNm = Math.max(4, targetXNm - state.launch.xNm);
+  const dyNm = targetYNm - state.launch.yNm;
+  const rawAngleDeg = (Math.atan2(dyNm, dxNm) * 180) / Math.PI;
+  state.aim.angleDeg = Math.max(-72, Math.min(72, rawAngleDeg));
+
+  const tSurf = Math.max(0, -state.launch.xNm / dxNm);
+  const ySurf = state.launch.yNm + tSurf * dyNm;
+  const inWaferNm = Math.hypot(Math.max(4, targetXNm), targetYNm - ySurf);
+  state.aim.power01 = Math.max(0.06, Math.min(1, (inWaferNm - 10) / 115));
+  state.aim.energyKev =
+    bird.minKev + state.aim.power01 * (bird.maxKev - bird.minKev);
+
+  audio.updatePull(state.aim.power01);
+  updateHud();
+}
+
 function wireCanvasSlingshot() {
   const canvas = el["game-canvas"];
   if (!canvas) return;
 
   canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     audio.arm();
     if (!state.started) {
       state.started = true;
-      el["start-overlay"].classList.add("hidden");
+      el["start-overlay"]?.classList.add("hidden");
     }
     if (state.stageDone) {
       resetStage(state.stageIdx, false);
@@ -1852,27 +1913,44 @@ function wireCanvasSlingshot() {
     const vp = getViewport(canvas);
     const [clickXNm, clickYNm] = vp.toNm(px, py);
 
-    // Move launch point wherever the player clicks (clamped cleanly into the vacuum band above x = 0)
-    state.launch.yNm = Math.max(
-      vp.yMin + 14,
-      Math.min(vp.yMax - 14, clickYNm)
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch (_) {}
+
+    if (clickXNm > 4) {
+      // Pressing inside the wafer aims directly from the current vacuum stone toward the clicked wafer target
+      state.aim.dragging = true;
+      state.aim.dragMode = "wafer_target";
+      state.aim.wasOnOrb = false;
+      updateAimTowardWaferPoint(vp, clickXNm, clickYNm, px, py);
+      return;
+    }
+
+    const [prevAnchorPx, prevAnchorPy] = vp.toPx(
+      state.launch.xNm,
+      state.launch.yNm
     );
-    state.launch.xNm = Math.max(-36, Math.min(-8, clickXNm));
+    const bird = currentBirdSpec();
+    const wasOnOrb =
+      Math.hypot(px - prevAnchorPx, py - prevAnchorPy) <= bird.radiusPx + 10;
+
+    if (!wasOnOrb) {
+      // Move launch point wherever the player clicks in vacuum (clamped cleanly above x = 0)
+      state.launch.yNm = Math.max(
+        vp.yMin + 14,
+        Math.min(vp.yMax - 14, clickYNm)
+      );
+      state.launch.xNm = Math.max(-36, Math.min(-8, clickXNm));
+    }
 
     state.aim.dragging = true;
     state.aim.dragMode = null;
+    state.aim.wasOnOrb = wasOnOrb;
     state.aim.pullDxPx = 0;
     state.aim.pullDyPx = 0;
-    canvas.setPointerCapture(e.pointerId);
-
-    // If player pressed inside the wafer (below x = 0), treat initial press-to-anchor offset smoothly
-    const [anchorPx, anchorPy] = vp.toPx(state.launch.xNm, state.launch.yNm);
-    if (Math.hypot(px - anchorPx, py - anchorPy) >= 8) {
-      updateAimFromPull(px - anchorPx, py - anchorPy);
-    }
   });
 
-  canvas.addEventListener("pointermove", (e) => {
+  const handlePointerMove = (e) => {
     const [px, py] = canvasPointFromEvent(e, canvas);
     const vp = getViewport(canvas);
 
@@ -1888,8 +1966,19 @@ function wireCanvasSlingshot() {
       return;
     }
 
+    if (state.aim.dragMode === "wafer_target") {
+      const [txNm, tyNm] = vp.toNm(px, py);
+      updateAimTowardWaferPoint(vp, Math.max(4, txNm), tyNm, px, py);
+      return;
+    }
+
     const [anchorPx, anchorPy] = vp.toPx(state.launch.xNm, state.launch.yNm);
     updateAimFromPull(px - anchorPx, py - anchorPy);
+  };
+
+  canvas.addEventListener("pointermove", handlePointerMove);
+  window.addEventListener("pointermove", (e) => {
+    if (state.aim.dragging) handlePointerMove(e);
   });
 
   canvas.addEventListener("pointerleave", () => {
@@ -1898,25 +1987,41 @@ function wireCanvasSlingshot() {
 
   const finishDrag = (e) => {
     if (!state.aim.dragging) return;
+    const dragMode = state.aim.dragMode;
+    const wasOnOrb = state.aim.wasOnOrb;
     const pullDist = Math.hypot(state.aim.pullDxPx, state.aim.pullDyPx);
     state.aim.dragging = false;
     state.aim.dragMode = null;
+    state.aim.wasOnOrb = false;
     state.aim.pullDxPx = 0;
     state.aim.pullDyPx = 0;
     audio.endPull();
     try {
-      canvas.releasePointerCapture(e.pointerId);
+      if (e && e.pointerId !== undefined) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
     } catch (_) {}
 
-    if (pullDist >= MIN_PULL_PX) {
+    if (
+      dragMode === "wafer_target" ||
+      pullDist >= MIN_PULL_PX ||
+      wasOnOrb
+    ) {
       fireSlingshot();
+    } else {
+      updateHud();
+      showStageToast(
+        "SPOT SET — DRAG TO AIM & RELEASE, OR CLICK ▶ THROW / SPACE"
+      );
     }
   };
 
   canvas.addEventListener("pointerup", finishDrag);
+  window.addEventListener("pointerup", finishDrag);
   canvas.addEventListener("pointercancel", () => {
     state.aim.dragging = false;
     state.aim.dragMode = null;
+    state.aim.wasOnOrb = false;
     audio.endPull();
   });
 }
@@ -2244,38 +2349,65 @@ function setMode(mode) {
 
 function wireUiEvents() {
   for (const m of ["game", "lab", "about"]) {
-    el[`tab-${m}`].addEventListener("click", () => setMode(m));
+    el[`tab-${m}`]?.addEventListener("click", () => setMode(m));
   }
 
-  el["btn-audio-toggle"].addEventListener("click", () => {
+  el["btn-audio-toggle"]?.addEventListener("click", () => {
     const on = audio.toggle();
     el["btn-audio-toggle"].textContent = on ? "🔊 SOUND ON" : "🔇 MUTED";
     el["btn-audio-toggle"].classList.toggle("muted", !on);
   });
 
-  el["btn-start-game"].addEventListener("click", () => {
+  const startGame = () => {
     audio.arm();
     state.started = true;
-    el["start-overlay"].classList.add("hidden");
+    el["start-overlay"]?.classList.add("hidden");
     showStageToast(`${currentStage().shortTitle} — ${currentStage().hint}`);
+  };
+
+  el["btn-start-game"]?.addEventListener("click", startGame);
+  el["start-overlay"]?.addEventListener("click", (e) => {
+    if (e.target === el["start-overlay"]) startGame();
   });
 
-  el["btn-next-or-retry"].addEventListener("click", advanceOrRetryFromModal);
-  el["btn-retry-stage"].addEventListener("click", () =>
+  el["btn-fire-shot"]?.addEventListener("click", () => {
+    audio.arm();
+    if (!state.started) {
+      state.started = true;
+      el["start-overlay"]?.classList.add("hidden");
+    }
+    if (state.stageDone) {
+      advanceOrRetryFromModal();
+      return;
+    }
+    fireSlingshot();
+  });
+
+  el["btn-next-or-retry"]?.addEventListener("click", advanceOrRetryFromModal);
+  el["btn-retry-stage"]?.addEventListener("click", () =>
     resetStage(state.stageIdx, false)
   );
-  el["btn-reset-stage"].addEventListener("click", () =>
+  el["btn-reset-stage"]?.addEventListener("click", () =>
     resetStage(state.stageIdx, false)
   );
 
-  el["result-overlay"].addEventListener("click", (e) => {
+  el["result-overlay"]?.addEventListener("click", (e) => {
     if (e.target === el["result-overlay"]) {
       advanceOrRetryFromModal();
     }
   });
 
-  el["hud-fault-lamp"].addEventListener("click", () => {
-    if (state.stageDone) advanceOrRetryFromModal();
+  el["hud-fault-lamp"]?.addEventListener("click", () => {
+    audio.arm();
+    if (!state.started) {
+      state.started = true;
+      el["start-overlay"]?.classList.add("hidden");
+    }
+    if (state.stageDone) {
+      advanceOrRetryFromModal();
+    } else {
+      fireSlingshot();
+    }
   });
 
   window.addEventListener("keydown", (e) => {
@@ -2288,12 +2420,22 @@ function wireUiEvents() {
     }
     if (!state.started && (e.code === "Space" || e.code === "Enter")) {
       e.preventDefault();
-      el["btn-start-game"].click();
+      startGame();
       return;
     }
     if (state.stageDone && (e.code === "Space" || e.code === "Enter")) {
       e.preventDefault();
       advanceOrRetryFromModal();
+      return;
+    }
+    if (
+      state.started &&
+      !state.stageDone &&
+      (e.code === "Space" || e.code === "Enter") &&
+      e.target.tagName !== "BUTTON"
+    ) {
+      e.preventDefault();
+      fireSlingshot();
       return;
     }
     if (e.key === "r" || e.key === "R") {
@@ -2303,46 +2445,68 @@ function wireUiEvents() {
     }
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
-      const step = e.key === "ArrowLeft" ? -8 : 8;
-      state.launch.yNm = Math.max(-165, Math.min(165, state.launch.yNm + step));
+      if (e.shiftKey) {
+        const dDeg = e.key === "ArrowLeft" ? -2 : 2;
+        state.aim.angleDeg = Math.max(-72, Math.min(72, state.aim.angleDeg + dDeg));
+      } else {
+        const step = e.key === "ArrowLeft" ? -8 : 8;
+        state.launch.yNm = Math.max(-165, Math.min(165, state.launch.yNm + step));
+      }
+      updateHud();
+      return;
+    }
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const bird = currentBirdSpec();
+      const dPow = e.key === "ArrowUp" ? 0.06 : -0.06;
+      state.aim.power01 = Math.max(0.04, Math.min(1, state.aim.power01 + dPow));
+      state.aim.energyKev =
+        bird.minKev + state.aim.power01 * (bird.maxKev - bird.minKev);
+      updateHud();
     }
   });
 
   document.querySelectorAll("#stage-buttons .stage-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.started = true;
-      el["start-overlay"].classList.add("hidden");
+      el["start-overlay"]?.classList.add("hidden");
       resetStage(Number(btn.dataset.stage), true);
     });
   });
 
-  el["chk-sandbox"].addEventListener("change", () => {
+  el["chk-sandbox"]?.addEventListener("change", () => {
     state.sandbox = el["chk-sandbox"].checked;
     resetStage(state.stageIdx, false);
   });
 
-  el["btn-copy-link"].addEventListener("click", copyShareLink);
-  el["btn-share-link-overlay"].addEventListener("click", copyShareLink);
-  el["btn-download-png"].addEventListener("click", exportScorecard);
-  el["btn-share-png-overlay"].addEventListener("click", exportScorecard);
+  el["btn-copy-link"]?.addEventListener("click", copyShareLink);
+  el["btn-share-link-overlay"]?.addEventListener("click", copyShareLink);
+  el["btn-download-png"]?.addEventListener("click", exportScorecard);
+  el["btn-share-png-overlay"]?.addEventListener("click", exportScorecard);
 
   const syncLabLabels = () => {
-    el["val-lab-energy"].textContent = `${el["lab-energy"].value} keV`;
-    el["val-lab-tilt"].textContent = `${Number(el["lab-tilt"].value).toFixed(1)}°`;
-    el["val-lab-ions"].textContent = el["lab-ions"].value;
+    if (el["val-lab-energy"] && el["lab-energy"]) {
+      el["val-lab-energy"].textContent = `${el["lab-energy"].value} keV`;
+    }
+    if (el["val-lab-tilt"] && el["lab-tilt"]) {
+      el["val-lab-tilt"].textContent = `${Number(el["lab-tilt"].value).toFixed(1)}°`;
+    }
+    if (el["val-lab-ions"] && el["lab-ions"]) {
+      el["val-lab-ions"].textContent = el["lab-ions"].value;
+    }
   };
   for (const k of ["lab-energy", "lab-tilt", "lab-ions"]) {
-    el[k].addEventListener("input", syncLabLabels);
-    el[k].addEventListener("change", runRangeLab);
+    el[k]?.addEventListener("input", syncLabLabels);
+    el[k]?.addEventListener("change", runRangeLab);
   }
   for (const k of ["lab-ion", "lab-target"]) {
-    el[k].addEventListener("change", runRangeLab);
+    el[k]?.addEventListener("change", runRangeLab);
   }
-  el["btn-run-lab"].addEventListener("click", runRangeLab);
+  el["btn-run-lab"]?.addEventListener("click", runRangeLab);
 
-  el["btn-about-play"].addEventListener("click", () => setMode("game"));
-  el["btn-about-lab"].addEventListener("click", () => setMode("lab"));
-  el["btn-footer-about"].addEventListener("click", () => setMode("about"));
+  el["btn-about-play"]?.addEventListener("click", () => setMode("game"));
+  el["btn-about-lab"]?.addEventListener("click", () => setMode("lab"));
+  el["btn-footer-about"]?.addEventListener("click", () => setMode("about"));
 }
 
 async function bootstrap() {
@@ -2355,9 +2519,12 @@ async function bootstrap() {
   wireCanvasSlingshot();
   resetStage(state.stageIdx, false);
 
+  wasmInitPromise = init({ module_or_path: WASM_BINARY_URL });
   try {
-    await init();
+    await wasmInitPromise;
     state.wasmReady = true;
+    state.wasmError = null;
+    updateHud();
     setTimeout(() => {
       try {
         const warm = new Simulation(
@@ -2369,7 +2536,9 @@ async function bootstrap() {
       } catch (_) {}
     }, 30);
   } catch (err) {
-    showToast(`WASM load failed: ${err.message || err}`);
+    state.wasmError = String(err?.message || err);
+    updateHud();
+    showToast(`WASM load failed: ${state.wasmError}`);
   }
 
   function frame(now) {
