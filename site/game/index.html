@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0b0e13">
+  <title>lindhard — 2AM Logic</title>
+  <meta name="description" content="Aim an ion beam slingshot into CMOS and photonic wafer cross-sections. Real-time Monte Carlo BCA ion transport in Rust + WebAssembly.">
+  <meta property="og:title" content="lindhard — Ion Implantation Slingshot">
+  <meta property="og:description" content="Dope CMOS halo pockets, beat <100> crystal channeling with the 7° tilt, and implant 1.54 µm Erbium waveguides. Rust → WebAssembly.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://lindhard.org/game/">
+  <meta property="og:image" content="https://lindhard.org/game/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@2amlogicinc">
+  <meta name="twitter:image" content="https://lindhard.org/game/og.png">
+  <link rel="icon" type="image/webp" href="./brand/2am.webp">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="chassis">
+    <!-- TOP INSTRUMENT HEADER -->
+    <header class="topbar">
+      <div class="brand-cluster">
+        <a id="topbar-owl" class="owl-sign" href="https://2amlogic.com" target="_blank" rel="noopener" aria-label="2AM Logic" data-owl-state="idle">
+          <span class="owl-stack" aria-hidden="true">
+            <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
+            <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
+          </span>
+        </a>
+        <div class="brand-titles">
+          <div class="brand-row">
+            <a class="wordmark neon-orange" href="https://2amlogic.com" target="_blank" rel="noopener">2AM LOGIC</a>
+            <span class="sep">//</span>
+            <span class="instrument-id">lindhard</span>
+          </div>
+          <div class="instrument-sub">ION IMPLANTATION · RUST → WASM</div>
+        </div>
+      </div>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Instrument Modes">
+        <button id="tab-game" class="mode-tab active" role="tab" aria-selected="true" data-mode="game" type="button">
+          <span class="tab-num">01</span> GAME
+        </button>
+        <button id="tab-lab" class="mode-tab" role="tab" aria-selected="false" data-mode="lab" type="button">
+          <span class="tab-num">02</span> RANGE LAB
+        </button>
+        <button id="tab-about" class="mode-tab" role="tab" aria-selected="false" data-mode="about" type="button">
+          <span class="tab-num">03</span> ABOUT
+        </button>
+      </nav>
+
+      <div class="ext-links">
+        <button id="btn-audio-toggle" class="chip-link audio-btn" type="button" aria-pressed="false" title="Toggle audio">
+          🔊 SOUND ON
+        </button>
+        <a href="../index.html" class="chip-link">MANUAL</a>
+        <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noopener" class="chip-link">GITHUB</a>
+        <a href="https://2amlogic.com" target="_blank" rel="noopener" class="chip-link">2AMLOGIC.COM</a>
+      </div>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- MODE 01 // ION IMPLANTATION SLINGSHOT GAME                          -->
+    <!-- =================================================================== -->
+    <main id="panel-game" class="mode-panel active" role="tabpanel" aria-labelledby="tab-game">
+      <section class="hud-strip" aria-label="Live Implant Telemetry">
+        <div class="hud-cell hud-score-cell">
+          <span class="hud-label">YIELD SCORE</span>
+          <div class="hud-value-row">
+            <span id="hud-score" class="hud-big neon-orange">0</span>
+            <span id="hud-stars" class="mult-badge">☆☆☆</span>
+          </div>
+        </div>
+
+        <div class="hud-cell">
+          <span class="hud-label">STAGE</span>
+          <div class="hud-value-row">
+            <span id="hud-stage" class="hud-val cyan-text">01 // CMOS HALO</span>
+          </div>
+          <span id="hud-stage-sub" class="hud-sub">2 POCKETS · AMORPHOUS Si</span>
+        </div>
+
+        <div class="hud-cell">
+          <span class="hud-label">LOADED ION</span>
+          <div class="hud-value-row">
+            <span id="hud-ion" class="hud-val">⁷⁵As⁺</span>
+            <span id="hud-ion-mass" class="hud-sub">75 u · Z=33</span>
+          </div>
+        </div>
+
+        <div class="hud-cell">
+          <span class="hud-label">BEAM ENERGY &amp; TILT</span>
+          <div class="hud-value-row">
+            <span id="hud-beam" class="hud-val">36 keV</span>
+            <span id="hud-angle" class="hud-sub">0.0°</span>
+          </div>
+        </div>
+
+        <div class="hud-cell">
+          <span class="hud-label">POCKETS DOPED</span>
+          <div class="hud-value-row">
+            <span id="hud-pockets" class="hud-val cyan-text">0 / 2</span>
+            <span id="hud-shots-left" class="hud-sub">3 SHOTS LEFT</span>
+          </div>
+          <div class="stage-bar-track"><div id="hud-pocket-bar" class="stage-bar-fill"></div></div>
+        </div>
+
+        <div class="hud-cell hud-lamp-cell">
+          <span class="hud-label">OXIDE INTEGRITY</span>
+          <div id="hud-fault-lamp" class="fault-lamp armed">READY // AIM</div>
+        </div>
+      </section>
+
+      <!-- MAIN WAFER CROSS-SECTION & SLINGSHOT CHAMBER -->
+      <section class="scope-deck">
+        <div class="scope-frame">
+          <canvas id="game-canvas" width="1160" height="540" aria-label="Interactive Ion Implantation Slingshot Wafer Cross-Section"></canvas>
+
+          <div id="bench-owl" class="bench-owl-watermark" aria-hidden="true" data-owl-state="idle">
+            <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
+            <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
+          </div>
+
+          <div id="stage-toast" class="stage-toast hidden" aria-live="polite"></div>
+
+          <!-- START OVERLAY -->
+          <div id="start-overlay" class="scope-overlay">
+            <div class="overlay-card">
+              <div class="overlay-eyebrow">MONTE CARLO BCA · 3 STAGES</div>
+              <h1 class="overlay-title">AIM THE BEAM.</h1>
+              <p class="overlay-copy">
+                Pull back the ion in the slingshot to set energy (<code>keV</code>) and tilt (<code>θ</code>).
+                Dope the glowing pockets without damaging keep-out oxides.
+              </p>
+              <div class="control-pills">
+                <span class="pill">PULL &amp; RELEASE ION</span>
+                <span class="pill">CLICK QUEUE TO SWAP SPECIES</span>
+              </div>
+              <div class="overlay-actions">
+                <button id="btn-start-game" class="btn btn-primary" type="button">▶ START</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- COMPACT ZERO-SCROLL STAGE RESULT OVERLAY -->
+          <div id="result-overlay" class="scope-overlay hidden">
+            <div class="overlay-card zap-card">
+              <div class="zap-top-row">
+                <div class="zap-title-stack">
+                  <div id="res-banner" class="mk-breakdown-banner">STAGE CLEARED</div>
+                  <div class="zap-score-inline">
+                    <div class="zap-score-left">
+                      <span class="hud-label">YIELD</span>
+                      <span id="res-score" class="zap-big-score neon-orange">0</span>
+                    </div>
+                    <div class="zap-stage-box">
+                      <div id="res-stars" class="zap-stage-val">★★★ FLAWLESS</div>
+                      <div class="hud-sub"><span id="res-stage-name">01 // CMOS HALO</span> · <span id="res-seed-tag">SEED 0x1963</span></div>
+                    </div>
+                  </div>
+                </div>
+                <div id="res-owl" class="zap-owl-sign" aria-hidden="true" data-owl-state="idle">
+                  <span class="owl-stack">
+                    <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
+                    <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
+                  </span>
+                </div>
+              </div>
+
+              <!-- HERO TOP ACTION BAR (ZERO SCROLL) -->
+              <div class="zap-replay-bar">
+                <button id="btn-next-or-retry" class="btn btn-primary btn-replay-hero" type="button">
+                  <span id="btn-next-label">▶ NEXT STAGE</span>
+                  <span class="replay-kbd">SPACE / TAP</span>
+                </button>
+                <button id="btn-retry-stage" class="btn btn-cyan btn-replay-seed" type="button">
+                  ↻ RETRY
+                </button>
+              </div>
+              <div class="zap-replay-hint"><code>SPACE</code> · <code>ENTER</code> · <code>R</code> · OR TAP OUTSIDE</div>
+
+              <div class="zap-specs">
+                <div class="spec-item">
+                  <span class="spec-k">POCKETS DOPED</span>
+                  <span id="res-pockets" class="spec-v">2 / 2</span>
+                </div>
+                <div class="spec-item">
+                  <span class="spec-k">MEAN DEPTH R<sub>p</sub></span>
+                  <span id="res-rp" class="spec-v">24.2 nm</span>
+                </div>
+                <div class="spec-item">
+                  <span class="spec-k">BACKSCATTER η</span>
+                  <span id="res-backscatter" class="spec-v">4.1%</span>
+                </div>
+                <div class="spec-item">
+                  <span class="spec-k">OXIDE DAMAGE</span>
+                  <span id="res-damage" class="spec-v">0%</span>
+                </div>
+              </div>
+
+              <div class="zap-bottom-row">
+                <div class="zap-share-actions">
+                  <button id="btn-share-link-overlay" class="btn btn-small btn-cyan" type="button">SHARE LINK</button>
+                  <button id="btn-share-png-overlay" class="btn btn-small btn-ghost" type="button">SCORECARD PNG</button>
+                </div>
+                <div class="zap-brand-minimal">
+                  <a href="https://2amlogic.com" target="_blank" rel="noopener">2amlogic.com</a>
+                  <span class="sep">·</span>
+                  <a href="https://x.com/2amlogicinc" target="_blank" rel="noopener">@2amlogicinc</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONTROL DECK -->
+      <section class="control-deck">
+        <div class="deck-group">
+          <span class="deck-label">STAGE</span>
+          <div class="stage-selector" id="stage-buttons" role="group" aria-label="Select Stage">
+            <button class="stage-btn active" data-stage="0" type="button">01 CMOS HALO <span>As⁺ / B⁺</span></button>
+            <button class="stage-btn" data-stage="1" type="button">02 7° CRYSTAL <span>&lt;100&gt; Si</span></button>
+            <button class="stage-btn" data-stage="2" type="button">03 Er WAVEGUIDE <span>1.54 µm</span></button>
+          </div>
+        </div>
+
+        <div class="deck-group">
+          <span class="deck-label">ION QUEUE (CLICK TO LOAD)</span>
+          <div class="queue-row">
+            <div id="bird-queue" class="bird-queue" role="group" aria-label="Available Ions"></div>
+            <label class="toggle-chip" title="Unlock all 5 ion species with unlimited shots">
+              <input id="chk-sandbox" type="checkbox">
+              <span>FREE PLAY</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="deck-group">
+          <span class="deck-label">BEAM SPOT &amp; SHARE</span>
+          <div class="seed-controls">
+            <label class="spot-slider-box" title="Slide the ion slingshot carriage laterally along the vacuum rail">
+              <span>SPOT</span>
+              <input id="beam-spot-slider" type="range" min="-125" max="115" step="1" value="-56" aria-label="Lateral beam slingshot position in nanometers">
+            </label>
+            <button id="btn-reset-stage" class="btn btn-small" type="button">↻ RESET</button>
+            <button id="btn-copy-link" class="btn btn-small btn-cyan" type="button">COPY LINK</button>
+            <button id="btn-download-png" class="btn btn-small btn-orange-outline" type="button">SCORECARD PNG</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- MODE 02 // RANGE & STRAGGLE LAB (COMPARE ALL 5 IONS IN WASM)        -->
+    <!-- =================================================================== -->
+    <section id="panel-lab" class="mode-panel" role="tabpanel" aria-labelledby="tab-lab">
+      <div class="lab-grid">
+        <aside class="lab-controls">
+          <div class="lab-section-title">BEAM &amp; TARGET</div>
+          <div class="lab-field">
+            <label for="lab-ion">Implant Species</label>
+            <select id="lab-ion">
+              <option value="H">¹H⁺ — Proton (1.01 u, Z = 1)</option>
+              <option value="B" selected>¹¹B⁺ — Boron (10.81 u, Z = 5)</option>
+              <option value="P">³¹P⁺ — Phosphorus (30.97 u, Z = 15)</option>
+              <option value="As">⁷⁵As⁺ — Arsenic (74.92 u, Z = 33)</option>
+              <option value="Er">¹⁶⁷Er⁺ — Erbium (167.26 u, Z = 68)</option>
+            </select>
+          </div>
+
+          <div class="lab-field">
+            <label for="lab-target">Target Stack</label>
+            <select id="lab-target">
+              <option value="si_amorphous">Amorphous Si</option>
+              <option value="si_crystal" selected>Crystalline &lt;100&gt; Si</option>
+              <option value="screen_sio2">10 nm SiO₂ Screen on &lt;100&gt; Si</option>
+              <option value="sio2_waveguide">SiO₂ / Si₃N₄ Waveguide Stack</option>
+              <option value="tungsten">Tungsten Hard Mask (W, Z = 74)</option>
+            </select>
+          </div>
+
+          <div class="lab-field">
+            <div class="slider-head">
+              <label for="lab-energy">Beam Energy</label>
+              <span id="val-lab-energy" class="mono-val">25 keV</span>
+            </div>
+            <input id="lab-energy" type="range" min="2" max="250" step="1" value="25">
+          </div>
+
+          <div class="lab-field">
+            <div class="slider-head">
+              <label for="lab-tilt">Wafer Tilt θ</label>
+              <span id="val-lab-tilt" class="mono-val">7.0°</span>
+            </div>
+            <input id="lab-tilt" type="range" min="0" max="60" step="0.5" value="7.0">
+          </div>
+
+          <div class="lab-field">
+            <div class="slider-head">
+              <label for="lab-ions">Monte Carlo Histories</label>
+              <span id="val-lab-ions" class="mono-val">256</span>
+            </div>
+            <input id="lab-ions" type="range" min="64" max="1024" step="64" value="256">
+          </div>
+
+          <div class="lab-actions">
+            <button id="btn-run-lab" class="btn btn-primary full-w" type="button">▶ RUN BCA SWEEP</button>
+            <a href="../calculator/simulator.html" class="btn btn-ghost full-w">OPEN FULL TOML SIMULATOR →</a>
+          </div>
+        </aside>
+
+        <div class="lab-stage">
+          <div class="lab-kpis">
+            <div class="kpi-box">
+              <span class="hud-label">PROJECTED RANGE R<sub>p</sub></span>
+              <span id="lab-kpi-rp" class="kpi-val neon-orange">—</span>
+              <span id="lab-kpi-drp" class="hud-sub">STRAGGLE ΔR_p: —</span>
+            </div>
+            <div class="kpi-box">
+              <span class="hud-label">LATERAL SPREAD Δy</span>
+              <span id="lab-kpi-lat" class="kpi-val cyan-text">—</span>
+              <span id="lab-kpi-stopped" class="hud-sub">STOPPED: —</span>
+            </div>
+            <div class="kpi-box">
+              <span class="hud-label">BACKSCATTER YIELD η</span>
+              <span id="lab-kpi-eta" class="kpi-val">—</span>
+              <span id="lab-kpi-sputter" class="hud-sub">RECOIL TRACKS: —</span>
+            </div>
+            <div class="kpi-box">
+              <span class="hud-label">MODELS</span>
+              <span class="kpi-val">ZBL + LS</span>
+              <span class="hud-sub">Binary Collision Approx.</span>
+            </div>
+          </div>
+
+          <div class="lab-canvases">
+            <div class="lab-canvas-card">
+              <div class="canvas-header">
+                <span>2D TRAJECTORY FAN // DEPTH x vs LATERAL y (nm)</span>
+                <span id="lab-status" class="status-pill">READY</span>
+              </div>
+              <canvas id="lab-traj-canvas" width="560" height="390"></canvas>
+            </div>
+
+            <div class="lab-canvas-card">
+              <div class="canvas-header">
+                <span>STOPPED DEPTH PROFILE // COUNTS vs DEPTH (nm)</span>
+                <span class="status-pill">HISTOGRAM</span>
+              </div>
+              <canvas id="lab-hist-canvas" width="520" height="390"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- MODE 03 // ABOUT JENS LINDHARD & ION IMPLANTATION PHYSICS           -->
+    <!-- =================================================================== -->
+    <section id="panel-about" class="mode-panel" role="tabpanel" aria-labelledby="tab-about">
+      <div class="about-layout">
+        <article class="about-card">
+          <div class="about-eyebrow">01 // NAMESAKE · AARHUS UNIVERSITY</div>
+          <h2 class="about-title">Jens Lindhard <span class="about-dates">(1922–1997)</span></h2>
+          <p class="about-lead">
+            Danish theoretical physicist whose unified treatment of screened nuclear collisions, electron-gas stopping, and crystal channeling underpins modern semiconductor ion implantation.
+          </p>
+
+          <div class="about-milestones">
+            <div class="milestone-row">
+              <span class="ms-year">1954</span>
+              <div>
+                <strong>Lindhard Dielectric Function</strong> — Derived the linear-response permittivity <code class="formula-chip">ε(q, ω)</code> of a degenerate Fermi electron gas, governing screening and collective plasmon losses.
+              </div>
+            </div>
+            <div class="milestone-row">
+              <span class="ms-year">1963</span>
+              <div>
+                <strong>LSS Range Theory</strong> (<em>Lindhard, Scharff &amp; Schiøtt</em>) — Nondimensionalized ion stopping into universal reduced energy <code>ε</code> and range <code>ρ</code> variables, predicting projected range <code>R_p</code> and straggle <code>ΔR_p</code> for any ion–target pair.
+              </div>
+            </div>
+            <div class="milestone-row">
+              <span class="ms-year">1965</span>
+              <div>
+                <strong>Crystal Channeling</strong> — Replaced discrete lattice rows by continuum string potentials and derived the critical channeling angle <code class="formula-chip">ψ_c ≈ √(2 Z₁ Z₂ e² / E d)</code> explaining deep channeling tails along <code>&lt;100&gt;</code> and <code>&lt;110&gt;</code> axes.
+              </div>
+            </div>
+          </div>
+
+          <div class="about-engine-box">
+            <div class="about-eyebrow">03 // ENGINE · 2AMLogic/lindhard (MIT)</div>
+            <p>
+              Every shot runs the clean-room Rust <strong>lindhard</strong> Monte Carlo BCA engine client-side in WebAssembly — ZBL screened Coulomb scattering, Lindhard–Scharff electronic stopping, 3D CSG masks, and <code>&lt;100&gt;</code> crystal lattice transport — built by <a href="https://2amlogic.com" target="_blank" rel="noopener" class="inline-cyan">2AM Logic</a>.
+            </p>
+            <div class="about-cta-row">
+              <button id="btn-about-play" class="btn btn-primary" type="button">← PLAY</button>
+              <button id="btn-about-lab" class="btn btn-cyan" type="button">RANGE LAB</button>
+              <a href="../index.html" class="btn btn-ghost">PHYSICS MANUAL</a>
+              <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noopener" class="btn btn-ghost">GITHUB</a>
+            </div>
+          </div>
+
+          <div class="instrument-rack" aria-label="2AM Logic Instruments">
+            <div class="about-eyebrow">04 // MORE INSTRUMENTS</div>
+            <div class="rack-grid">
+              <a href="https://frenkel.2amlogic.com" target="_blank" rel="noopener" class="rack-chip">
+                <code>frenkel.2amlogic.com</code>
+                <span>Oxide Breakdown Game</span>
+              </a>
+              <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener" class="rack-chip">
+                <code>klayout-tools.org</code>
+                <span>Open-PDK IC Layout</span>
+              </a>
+              <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener" class="rack-chip">
+                <code>kicad-tools.org</code>
+                <span>3D Routed Boards</span>
+              </a>
+              <a href="https://fasterhenry.org" target="_blank" rel="noopener" class="rack-chip">
+                <code>fasterhenry.org</code>
+                <span>3D PEEC Inductance</span>
+              </a>
+            </div>
+          </div>
+        </article>
+
+        <article class="about-card">
+          <div class="about-eyebrow">02 // IMPLANTATION PHYSICS</div>
+          <h2 class="about-title">Why Every Ion Flies Differently</h2>
+
+          <div class="physics-cards">
+            <div class="phys-item">
+              <div class="phys-head">
+                <span class="phys-tag">S_e(E) vs S_n(E)</span>
+                <strong>Protons vs. Heavy Dopants</strong>
+              </div>
+              <p>
+                Fast, light <code>¹H⁺</code> ions lose energy almost purely to electron drag (<code>S_e ∝ √E</code>), flying straight until a sharp end-of-range Bragg stop. Heavy <code>⁷⁵As⁺</code> and <code>¹⁶⁷Er⁺</code> ions lose energy in violent ZBL nuclear collisions (<code>S_n</code>), stopping shallow and kicking out branching recoil cascades.
+              </p>
+            </div>
+
+            <div class="phys-item">
+              <div class="phys-head">
+                <span class="phys-tag">M₁ &lt; M₂ vs M₁ ≫ M₂</span>
+                <strong>Lateral Straggle &amp; Tungsten Bank Shots</strong>
+              </div>
+              <p>
+                Light <code>¹¹B⁺</code> (<code>11 u</code>) hitting heavier <code>²⁸Si</code> deflects through wide lab angles — letting angled halo implants scatter laterally under gate spacers, and letting <code>B⁺</code> ricochet (<code>η &gt; 40%</code>) off high-Z <code>¹⁸⁴W</code> walls.
+              </p>
+            </div>
+
+            <div class="phys-item">
+              <div class="phys-head">
+                <span class="phys-tag">ψ &lt; ψ_c</span>
+                <strong>Why Fabs Tilt Wafers by 7°</strong>
+              </div>
+              <p>
+                Shooting at <code>0°</code> down open <code>&lt;100&gt;</code> silicon crystal rows steers ions away from atomic cores, extending depth <code>2–3×</code> into uncontrollable channeling tails. Tilting the wafer <code>~7°</code> (or shooting through a thin amorphous <code>SiO₂</code> screen oxide) collapses the channel.
+              </p>
+            </div>
+
+            <div class="phys-item">
+              <div class="phys-head">
+                <span class="phys-tag">Er³⁺ @ 1.54 µm</span>
+                <strong>Rare-Earth Photonics Implantation</strong>
+              </div>
+              <p>
+                Implanting rare-earth <code>¹⁶⁷Er⁺</code> (<code>Z = 68</code>) into <code>Si₃N₄</code> / <code>SiO₂</code> optical waveguides places intra-4f emitters (<code>⁴I₁₃/₂ → ⁴I₁₅/₂</code> at <code>1.54 µm</code>, telecom C-band) directly on the optical mode peak with nanometer lateral accuracy.
+              </p>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <footer class="footer">
+      <div class="footer-left">
+        <strong>lindhard</strong> · MIT Rust → WASM
+        <button id="btn-footer-about" class="footer-link-btn" type="button">Jens Lindhard &amp; physics →</button>
+      </div>
+      <nav class="footer-rack" aria-label="Sibling Instruments">
+        <a href="https://frenkel.2amlogic.com" target="_blank" rel="noopener">frenkel.2amlogic.com</a>
+        <span>·</span>
+        <a href="../index.html">manual</a>
+        <span>·</span>
+        <a href="../calculator/simulator.html">simulator</a>
+        <span>·</span>
+        <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener">klayout-tools.org</a>
+        <span>·</span>
+        <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener">kicad-tools.org</a>
+        <span>·</span>
+        <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noopener">github</a>
+        <span>·</span>
+        <a href="https://2amlogic.com" target="_blank" rel="noopener" class="footer-brand-link">2amlogic.com</a>
+      </nav>
+    </footer>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

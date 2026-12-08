@@ -200,6 +200,48 @@ fn native_session_matches_the_golden_record() {
     assert!((stopped - want("stopped")).abs() <= sigma);
 }
 
+#[test]
+fn new_at_entry_nm_starts_at_requested_solid_point() {
+    let csg = r#"
+[beam]
+ion = "B"
+energy_ev = 5000.0
+tilt_deg = 12.0
+
+[[target.solids]]
+shape = "cuboid"
+material = "Si"
+lo_nm = [0.0, -200.0, -200.0]
+hi_nm = [200.0, 200.0, 200.0]
+
+[physics]
+potential = "zbl"
+stopping = "lindhard-scharff"
+free_path = "constant"
+primary_cutoff_ev = 5.0
+recoil_cutoff_ev = 10.0
+
+[physics.energies.Si]
+e_d_ev = 15.0
+
+[run]
+ions = 8
+seed = 7
+
+[tally]
+depth_bin_nm = 2.0
+depth_bins = 100
+"#;
+    let mut sim = Simulation::new_at_entry_nm(csg, [0.05, 42.0, 0.0], 4, 64).unwrap();
+    sim.step(8).unwrap();
+    let traj: serde_json::Value = serde_json::from_str(&sim.take_trajectories_json()).unwrap();
+    let p0 = &traj["histories"][0]["tracks"][0]["points"][0];
+    // First collision lies one free flight (~0.27 nm in Si) inside the requested entry point.
+    assert!((p0[0].as_f64().unwrap() - 0.05e-9).abs() < 2.0e-9);
+    assert!((p0[1].as_f64().unwrap() - 42.0e-9).abs() < 2.0e-9);
+    assert!(Simulation::new_at_entry_nm(csg, [-10.0, 0.0, 0.0], 1, 16).is_err());
+}
+
 /// Prints the numbers for the golden file: `cargo test -p lindhard-wasm --test
 /// session record -- --ignored --nocapture`.
 #[test]
