@@ -67,6 +67,39 @@ build() {
   rm -rf book/book/game
   mkdir -p book/book/game
   cp -r site/game/. book/book/game/
+  if [ -f site/_headers ]; then
+    cp site/_headers book/book/_headers
+  fi
+  # Stamp a content hash onto unhashed game JS/CSS/WASM imports so browsers do
+  # not pair a fresh max-age=0 game/index.html with a cached app.js or wasm glue.
+  local game_build_id
+  game_build_id="$(cat site/game/*.html site/game/*.js site/game/*.css \
+     "$calc"/pkg/lindhard_wasm.js "$calc"/pkg/lindhard_wasm_bg.wasm | sha256sum | cut -c1-16)"
+  python3 - "$game_build_id" <<'PY'
+import pathlib, sys
+
+vid = sys.argv[1]
+idx = pathlib.Path("book/book/game/index.html")
+idx_txt = idx.read_text(encoding="utf-8")
+for asset in ("./style.css", "./app.js"):
+    if f'"{asset}"' not in idx_txt:
+        raise SystemExit(f"error: expected {asset} in game/index.html")
+    idx_txt = idx_txt.replace(f'"{asset}"', f'"{asset}?v={vid}"')
+idx.write_text(idx_txt, encoding="utf-8")
+
+app = pathlib.Path("book/book/game/app.js")
+app_txt = app.read_text(encoding="utf-8")
+for asset in (
+    "../calculator/pkg/lindhard_wasm.js",
+    "../calculator/pkg/lindhard_wasm_bg.wasm",
+    "./audio.js",
+    "./scorecard.js",
+):
+    if f'"{asset}"' not in app_txt:
+        raise SystemExit(f"error: expected {asset} in game/app.js")
+    app_txt = app_txt.replace(f'"{asset}"', f'"{asset}?v={vid}"')
+app.write_text(app_txt, encoding="utf-8")
+PY
   python3 validation/assemble_site.py book/book
   python3 validation/check_site_links.py book/book
   rm -rf "$dist"

@@ -1,0 +1,11 @@
+/game/*.js
+  Cache-Control: public, max-age=0, must-revalidate
+
+/game/*.css
+  Cache-Control: public, max-age=0, must-revalidate
+
+/calculator/*.js
+  Cache-Control: public, max-age=0, must-revalidate
+
+/calculator/pkg/*.js
+  Cache-Control: public, max-age=0, must-revalidate

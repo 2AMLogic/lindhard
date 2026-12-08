@@ -324,6 +324,7 @@ body {
 }
 
 .fault-lamp {
+  width: 100%;
   font-family: var(--mono);
   font-size: 0.72rem;
   font-weight: 700;
@@ -333,6 +334,15 @@ body {
   background: var(--night-950);
   border: 1px solid var(--neon-cyan-dim);
   color: var(--neon-cyan);
+}
+
+.fault-lamp.armed {
+  cursor: pointer;
+}
+
+.fault-lamp.armed:hover {
+  border-color: var(--neon-orange);
+  color: #fff;
 }
 
 .fault-lamp.warn {
