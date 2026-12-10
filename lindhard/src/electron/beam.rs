@@ -76,7 +76,7 @@ pub enum BeamProfile {
 /// module name, the beam enum (in scope where the macro is invoked) and its
 /// four size fields:
 ///
-/// ```ignore
+/// ```text
 /// beam_serde_module!(beam_serde, BeamProfile, sigma_m, radius_m, width_y_m, width_z_m);
 /// ```
 macro_rules! beam_serde_module {
