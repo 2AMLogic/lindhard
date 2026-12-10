@@ -8,6 +8,17 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-10
+
+- **PR #1032**: refactor(site): hash and stamp game assets from one list
+- **Issue #1030** (closed): Use one game asset list for cache hashing and URL versioning
+- **PR #1031**: docs(electron): mark internal beam_serde_module sketch as text fence
+
+### 2026-12-08
+
+- **PR #1029**: fix(game): bust stale JS/WASM caches and support click, button, and keyboard ion launch
+- **PR #1028**: feat(site): add 3-end ion implantation curling game and lindhard.2amlogic.com routing
+
 ### 2026-12-07
 
 - **PR #1026**: Bump the cargo-minor-patch group across 1 directory with 3 updates
