@@ -99,6 +99,7 @@ directory holds measurements only.
   by `digitize/joy_se_yield_ingest.py` (#149); one file per original
   measurement, never merged. The compilation states no angle of incidence
   and no per-set secondary-energy cutoff; see the schema below.
+- **Thick-target bremsstrahlung yields, Al, Ti, Zr, Mo, W:** `bremsstrahlung/ttb_yield_an2018.json`, one dataset of 25 points (5 to 25 keV electrons at 45 degrees, photons read at 45 degrees from the surface normal; 18 points lie in windows free of characteristic lines, and for Al at 15 to 25 keV the window leaves out 7 to 9 keV, a peak at the position of Cu K alpha that is not a line of the target; 7 points carry a line group of the target or have no window), derived by `bremsstrahlung/ingest_an2018.py` from the published spectra of An et al. (2018), Mendeley Data (CC BY 4.0) (#566). Compared for Al only, the one target with optical data in the tree; not reproduced (`docs/validation.md`).
 - **P and As in amorphous Si:** open gaps (#51). What was searched, and why
   the one source found could not be used, is in
   [`docs/data-provenance.md`](../../docs/data-provenance.md).
@@ -120,6 +121,8 @@ validation/data/sputtering/<id>.json  one measured sputter-yield set: metadata +
 validation/data/backscatter/<id>.json one measured electron backscatter set: metadata + points
 validation/data/optical/<id>.toml     measured optical energy-loss functions (ELF)
                                       and the scripts that ingested them
+validation/data/bremsstrahlung/<id>.json  one measured thick-target bremsstrahlung set: metadata + points
+                                      and the script that derived it
 validation/data/alloys/              cited alloy source tables and interpretation notes
 validation/data/digitize/             scripts that digitized a figure (not run
                                       by the harness; may need numpy/Pillow/scipy),
@@ -132,6 +135,61 @@ validation/data/digitize/             scripts that digitized a figure (not run
 and writes
 `validation/experiments/results.json`; `validation/run.sh` turns that into the
 level-3 table in `docs/validation.md`.
+
+## Thick-target bremsstrahlung yield schema (`bremsstrahlung/<id>.json`)
+
+One file per original measurement campaign, holding every (target, energy)
+point. `id` is the file name, e.g. `ttb_yield_an2018`.
+
+```json
+{
+  "kind": "thick_target_bremsstrahlung_yield",
+  "id": "ttb_yield_an2018",
+  "targets": ["Al"],
+  "target_state": "as stated by the source",
+  "incidence_deg": 45.0,
+  "incidence_note": "what the source says about the beam, target and detector geometry",
+  "observable": "what was measured, in which units, and what is integrated",
+  "uncertainty_note": "the uncertainty the source states",
+  "points": [
+    { "target": "Al", "z": 13, "energy_ev": 25000.0, "line_free": true,
+      "window_kev": [2.0, 25.0], "exclude_kev": [[7.0, 9.0]],
+      "excluded_note": "what the excluded interval holds",
+      "photons_per_sr_electron": 8.8892e-5, "energy_kev_per_sr_electron": 5.8041e-4,
+      "unc_rel": 0.09, "second_read_rel_diff": [0.0, 1.0e-5] }
+  ],
+  "original_reference": "...", "original_doi": "...", "data_reference": "...", "data_doi": "...",
+  "dataset_doi": "...", "url": "https://...", "dataset_sha256": "...",
+  "extraction": "...", "terms": "...", "added": "YYYY-MM-DD"
+}
+```
+
+Rules:
+
+- Each point is the integral of a measured spectrum over a photon-energy
+  window `[lo, electron energy]` in keV, less the intervals of
+  `exclude_kev` (absent when there are none): `photons_per_sr_electron` and
+  `energy_kev_per_sr_electron` (keV per sr per incident electron), per
+  steradian in the detector direction.
+- `line_free` is `false`, with `lines_inside` naming them, when a
+  characteristic line group of the target lies inside the window; such a
+  point carries no bremsstrahlung-only yield and is never compared.
+  `window` is `null` when no line-free window exists below the electron
+  energy.
+- `exclude_kev` lists intervals of the window left out because the measured
+  spectrum carries a line that is not the target's (today the peak at the
+  position of Cu K alpha in the aluminium spectra at 15 to 25 keV);
+  `excluded_note` says what it is. Each interval lies inside the window and
+  its edges are multiples of 500 eV, so the simulated photon energy histogram
+  of the comparison (0.5 keV bins) can leave out the same interval.
+- `unc_rel` is the source's stated uncertainty (never zero);
+  `second_read_rel_diff` is the relative difference between the two
+  integration rules the ingest script applies to the same channels.
+- The numbers come from the authors' published data files through the ingest
+  script in the same directory; a value typed by hand is entered twice and
+  diffed.
+- Every dataset gets a row in [`docs/data-provenance.md`](../../docs/data-provenance.md)
+  naming its `id`.
 
 ## Dataset schema (`ranges/<id>.json`)
 

@@ -1,0 +1,472 @@
+{
+ "kind": "thick_target_bremsstrahlung_yield",
+ "id": "ttb_yield_an2018",
+ "targets": [
+  "Al",
+  "Ti",
+  "Zr",
+  "Mo",
+  "W"
+ ],
+ "target_state": "polished thick metallic targets (thick for the electrons), mounted in a Faraday cup in vacuum",
+ "incidence_deg": 45.0,
+ "incidence_note": "The electron beam entered vertically through the top hole of the Faraday cup and the targets were tilted by 45 degrees, so the beam met the surface at 45 degrees from its normal. Photons were counted at 90 degrees from the incident beam direction, that is at 45 degrees from the surface normal on the specular side, by an ORTEC Si(Li) detector (SLP-04160; 4 mm active diameter, 12.7 um Be window, 160 eV FWHM at 5.9 keV, 31.01 eV per channel) about 6.12 cm from the target (solid angle 0.00335 sr).",
+ "observable": "Absolute double-differential yield d^2N/(dk dOmega) of photons leaving the front face, per incident electron, in the detector direction: what escapes the target (not what is generated in it), target self-absorption included, charge collected on the Faraday cup and corrected for electrons escaping its apertures. Per point the photon yield and the energy yield are its integrals over the stated photon-energy window, less any `exclude_kev` interval.",
+ "uncertainty_note": "The data article states a total uncertainty of 5 to 9 % at every energy except around the bremsstrahlung end points (statistics 2 to 8 %, efficiency calibration 5 %); 9 % is stored. No uncertainty is stated for the end-point region itself.",
+ "points": [
+  {
+   "target": "Al",
+   "z": 13,
+   "energy_ev": 5000.0,
+   "line_free": true,
+   "window_kev": [
+    2.0,
+    5.0
+   ],
+   "photons_per_sr_electron": 5.412966615510005e-06,
+   "energy_kev_per_sr_electron": 1.535930804440386e-05,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    8.929054922591531e-05
+   ]
+  },
+  {
+   "target": "Al",
+   "z": 13,
+   "energy_ev": 10000.0,
+   "line_free": true,
+   "window_kev": [
+    2.0,
+    10.0
+   ],
+   "photons_per_sr_electron": 2.51435426273877e-05,
+   "energy_kev_per_sr_electron": 9.86328552871415e-05,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    3.369285007801838e-05
+   ]
+  },
+  {
+   "target": "Al",
+   "z": 13,
+   "energy_ev": 15000.0,
+   "line_free": true,
+   "window_kev": [
+    2.0,
+    15.0
+   ],
+   "exclude_kev": [
+    [
+     7.0,
+     9.0
+    ]
+   ],
+   "excluded_note": "the spectrum carries a peak at the position of Cu K alpha (7.5 to 8.5 keV channels), which is not a line of the target; the interval is left out",
+   "photons_per_sr_electron": 4.382870781524353e-05,
+   "energy_kev_per_sr_electron": 0.00019978150917815147,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    2.2888778951482928e-05
+   ]
+  },
+  {
+   "target": "Al",
+   "z": 13,
+   "energy_ev": 20000.0,
+   "line_free": true,
+   "window_kev": [
+    2.0,
+    20.0
+   ],
+   "exclude_kev": [
+    [
+     7.0,
+     9.0
+    ]
+   ],
+   "excluded_note": "the spectrum carries a peak at the position of Cu K alpha (7.5 to 8.5 keV channels), which is not a line of the target; the interval is left out",
+   "photons_per_sr_electron": 6.603028692259849e-05,
+   "energy_kev_per_sr_electron": 0.0003665913947768239,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    1.4723069822652755e-05
+   ]
+  },
+  {
+   "target": "Al",
+   "z": 13,
+   "energy_ev": 25000.0,
+   "line_free": true,
+   "window_kev": [
+    2.0,
+    25.0
+   ],
+   "exclude_kev": [
+    [
+     7.0,
+     9.0
+    ]
+   ],
+   "excluded_note": "the spectrum carries a peak at the position of Cu K alpha (7.5 to 8.5 keV channels), which is not a line of the target; the interval is left out",
+   "photons_per_sr_electron": 8.889208279042908e-05,
+   "energy_kev_per_sr_electron": 0.0005804139150436229,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    9.96725111408627e-06
+   ]
+  },
+  {
+   "target": "Ti",
+   "z": 22,
+   "energy_ev": 5000.0,
+   "line_free": true,
+   "window": null,
+   "note": "no line-free window: the K lines of the target lie at the bremsstrahlung end point"
+  },
+  {
+   "target": "Ti",
+   "z": 22,
+   "energy_ev": 10000.0,
+   "line_free": true,
+   "window_kev": [
+    5.5,
+    10.0
+   ],
+   "photons_per_sr_electron": 6.987322052253485e-06,
+   "energy_kev_per_sr_electron": 4.848050187081305e-05,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    2.0530604344904983e-05
+   ]
+  },
+  {
+   "target": "Ti",
+   "z": 22,
+   "energy_ev": 15000.0,
+   "line_free": true,
+   "window_kev": [
+    5.5,
+    15.0
+   ],
+   "photons_per_sr_electron": 2.371584229525185e-05,
+   "energy_kev_per_sr_electron": 0.00019534208358038555,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    9.209489928961962e-06
+   ]
+  },
+  {
+   "target": "Ti",
+   "z": 22,
+   "energy_ev": 20000.0,
+   "line_free": true,
+   "window_kev": [
+    5.5,
+    20.0
+   ],
+   "photons_per_sr_electron": 4.5821680331521886e-05,
+   "energy_kev_per_sr_electron": 0.0004282217256387683,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    6.118553973204089e-06
+   ]
+  },
+  {
+   "target": "Ti",
+   "z": 22,
+   "energy_ev": 25000.0,
+   "line_free": true,
+   "window_kev": [
+    5.5,
+    25.0
+   ],
+   "photons_per_sr_electron": 7.138677616051354e-05,
+   "energy_kev_per_sr_electron": 0.0007454078286896236,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    4.418709048839992e-06
+   ]
+  },
+  {
+   "target": "Zr",
+   "z": 40,
+   "energy_ev": 5000.0,
+   "line_free": true,
+   "window_kev": [
+    2.6,
+    5.0
+   ],
+   "photons_per_sr_electron": 6.906349101885077e-06,
+   "energy_kev_per_sr_electron": 2.3395302661285075e-05,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    7.134248177958488e-05
+   ]
+  },
+  {
+   "target": "Zr",
+   "z": 40,
+   "energy_ev": 10000.0,
+   "line_free": true,
+   "window_kev": [
+    2.6,
+    10.0
+   ],
+   "photons_per_sr_electron": 4.2325451298811234e-05,
+   "energy_kev_per_sr_electron": 0.00019919989455642487,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    2.5980646043947124e-05
+   ]
+  },
+  {
+   "target": "Zr",
+   "z": 40,
+   "energy_ev": 15000.0,
+   "line_free": true,
+   "window_kev": [
+    2.6,
+    15.0
+   ],
+   "photons_per_sr_electron": 9.078203054420844e-05,
+   "energy_kev_per_sr_electron": 0.0005334808179925898,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    1.4151694012280047e-05
+   ]
+  },
+  {
+   "target": "Zr",
+   "z": 40,
+   "energy_ev": 20000.0,
+   "line_free": false,
+   "lines_inside": "Zr K",
+   "window_kev": [
+    2.6,
+    20.0
+   ],
+   "photons_per_sr_electron": 0.00014609396849568412,
+   "energy_kev_per_sr_electron": 0.0010381896324275215,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    8.695987237380527e-06
+   ]
+  },
+  {
+   "target": "Zr",
+   "z": 40,
+   "energy_ev": 25000.0,
+   "line_free": false,
+   "lines_inside": "Zr K",
+   "window_kev": [
+    2.6,
+    25.0
+   ],
+   "photons_per_sr_electron": 0.00021274243320669212,
+   "energy_kev_per_sr_electron": 0.001837541608377466,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    5.096484173989279e-06
+   ]
+  },
+  {
+   "target": "Mo",
+   "z": 42,
+   "energy_ev": 5000.0,
+   "line_free": true,
+   "window_kev": [
+    3.0,
+    5.0
+   ],
+   "photons_per_sr_electron": 4.6460494548915844e-06,
+   "energy_kev_per_sr_electron": 1.68766716528472e-05,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    8.578358645057833e-05
+   ]
+  },
+  {
+   "target": "Mo",
+   "z": 42,
+   "energy_ev": 10000.0,
+   "line_free": true,
+   "window_kev": [
+    3.0,
+    10.0
+   ],
+   "photons_per_sr_electron": 3.726377438024966e-05,
+   "energy_kev_per_sr_electron": 0.00018916912590646377,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    2.043434931503873e-05
+   ]
+  },
+  {
+   "target": "Mo",
+   "z": 42,
+   "energy_ev": 15000.0,
+   "line_free": true,
+   "window_kev": [
+    3.0,
+    15.0
+   ],
+   "photons_per_sr_electron": 8.276934718850298e-05,
+   "energy_kev_per_sr_electron": 0.0005200852320838875,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    1.0866476476785679e-05
+   ]
+  },
+  {
+   "target": "Mo",
+   "z": 42,
+   "energy_ev": 20000.0,
+   "line_free": true,
+   "window_kev": [
+    3.0,
+    20.0
+   ],
+   "photons_per_sr_electron": 0.0001349175239390946,
+   "energy_kev_per_sr_electron": 0.0010068866217227183,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    6.607087474008949e-06
+   ]
+  },
+  {
+   "target": "Mo",
+   "z": 42,
+   "energy_ev": 25000.0,
+   "line_free": false,
+   "lines_inside": "Mo K",
+   "window_kev": [
+    3.0,
+    25.0
+   ],
+   "photons_per_sr_electron": 0.00019844298907732827,
+   "energy_kev_per_sr_electron": 0.0017782942418027297,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    4.093013224638605e-06
+   ]
+  },
+  {
+   "target": "W",
+   "z": 74,
+   "energy_ev": 5000.0,
+   "line_free": true,
+   "window_kev": [
+    2.6,
+    5.0
+   ],
+   "photons_per_sr_electron": 1.1812387476098051e-05,
+   "energy_kev_per_sr_electron": 3.987245508691714e-05,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    7.791917776498838e-05
+   ]
+  },
+  {
+   "target": "W",
+   "z": 74,
+   "energy_ev": 10000.0,
+   "line_free": true,
+   "window_kev": [
+    2.6,
+    10.0
+   ],
+   "photons_per_sr_electron": 6.665215431221331e-05,
+   "energy_kev_per_sr_electron": 0.0003206063363942594,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    2.046171474124746e-05
+   ]
+  },
+  {
+   "target": "W",
+   "z": 74,
+   "energy_ev": 15000.0,
+   "line_free": false,
+   "lines_inside": "W L",
+   "window_kev": [
+    2.6,
+    15.0
+   ],
+   "photons_per_sr_electron": 0.00015350383122005113,
+   "energy_kev_per_sr_electron": 0.0009883192407884739,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    9.396727972442636e-06
+   ]
+  },
+  {
+   "target": "W",
+   "z": 74,
+   "energy_ev": 20000.0,
+   "line_free": false,
+   "lines_inside": "W L",
+   "window_kev": [
+    2.6,
+    20.0
+   ],
+   "photons_per_sr_electron": 0.00027584101091803685,
+   "energy_kev_per_sr_electron": 0.002132353208480719,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    4.7350635705159654e-06
+   ]
+  },
+  {
+   "target": "W",
+   "z": 74,
+   "energy_ev": 25000.0,
+   "line_free": false,
+   "lines_inside": "W L",
+   "window_kev": [
+    2.6,
+    25.0
+   ],
+   "photons_per_sr_electron": 0.0004143300595422575,
+   "energy_kev_per_sr_electron": 0.003612356608412223,
+   "unc_rel": 0.09,
+   "second_read_rel_diff": [
+    0.0,
+    3.0006877293221573e-06
+   ]
+  }
+ ],
+ "original_reference": "L. Tian, J. Zhu, M. Liu, Z. An, Bremsstrahlung spectra produced by kilovolt electron impact on thick targets, Nucl. Instrum. Methods Phys. Res. B 267, 3495-3499 (2009), doi:10.1016/j.nimb.2009.08.009 (not read; the numbers come from the data article below)",
+ "original_doi": "10.1016/j.nimb.2009.08.009",
+ "data_reference": "Z. An, L. Tian, J. Zhu, M. Liu, Bremsstrahlung spectrum data for thick Al, Ti, Zr, Mo, and W targets by keV electron impact, Data in Brief 17, 744-746 (2018), doi:10.1016/j.dib.2018.01.111 (read in its PMC copy, PMC5988503)",
+ "data_doi": "10.1016/j.dib.2018.01.111",
+ "dataset_doi": "10.17632/5zx3459bj3.1",
+ "url": "https://data.mendeley.com/datasets/5zx3459bj3/1",
+ "dataset_file": "Tian's bremsstrahlung data.zip",
+ "dataset_sha256": "17f2a9c6aab41da72c7fc0a580ffe63d6e5b304e2d06e8788e74ef0130cabbd3",
+ "extraction": "Mechanical: the 25 spectra of the dataset (25 text files of two columns, photon energy in keV and intensity in 1/(eV sr electron) times the factor in each file header) were read by ingest_an2018.py; per point the photon and energy yields over the line-free window (minus any excluded interval) are trapezoid integrals of the stored channels, compared with the midpoint rule on the same channels (second_read_rel_diff). No figure was digitized and no value was typed.",
+ "terms": "CC BY 4.0 (the dataset's licence as recorded by Mendeley Data); facts, cited, credit to the authors",
+ "added": "2026-12-06"
+}

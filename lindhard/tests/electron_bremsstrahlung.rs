@@ -1,0 +1,507 @@
+//! The bremsstrahlung channel of the electron transport (issue #566): off by
+//! default and absent from the report, energy balance and photon bookkeeping
+//! with it on, bit-identical reports across thread counts, the hook contract,
+//! the refused configurations, and the Kramers energy integral against the
+//! radiative stopping power of NIST ESTAR.
+//!
+//! The electron cross-section tables are synthetic (constant mean free paths,
+//! isotropic angles, losses uniform on a fraction of the energy), not material
+//! data; the target is aluminium at a thousand times its density, so that a
+//! short run generates enough photons to test. The photon data are the
+//! committed table.
+
+use lindhard::electron::transport::{
+    BremsPhoton, ElectronState, ElectronTally, Primary, Transport, TransportConfig, TransportError,
+};
+use lindhard::geometry::Stack;
+use lindhard::material::Material;
+use lindhard::photon::{KramersBrems, PhotonOutcome, PhotonTable};
+use lindhard::tally::{
+    Binning, ElectronReport, ElectronTallyConfig, FullElectronTally, PhotonSpectrumConfig,
+};
+use serde::Deserialize;
+
+mod common;
+use common::{empty_layer, synthetic_scattering};
+
+const E0: f64 = 2.0e4;
+const CUTOFF: f64 = 1000.0;
+/// Thickness of the target, m.
+const THICK: f64 = 1.0e-6;
+/// Histories of the runs that need photons.
+const HISTORIES: u64 = 2000;
+
+fn aluminium(density_kg_m3: f64) -> Material {
+    Material::from_atom_fractions(&[(13, 1.0)], Some(density_kg_m3)).unwrap()
+}
+
+/// A slab of aluminium at a thousand times its density with synthetic tables:
+/// isotropic elastic scattering at 20 nm, inelastic losses uniform on
+/// `[0, 0.1 E]` at 30 nm.
+fn slab(density_kg_m3: f64) -> Stack {
+    Stack::new(vec![(aluminium(density_kg_m3), THICK)], None).unwrap()
+}
+
+fn transport(stack: Stack) -> Transport<Stack> {
+    Transport::new(
+        stack,
+        vec![synthetic_scattering(2.0e-8, 3.0e-8, 0.1)],
+        TransportConfig::new(50.0),
+    )
+    .unwrap()
+}
+
+fn with_brems(t: Transport<Stack>, cutoff: f64, table: &PhotonTable) -> Transport<Stack> {
+    t.with_bremsstrahlung(KramersBrems::new(cutoff).unwrap(), table)
+        .unwrap()
+}
+
+fn config() -> ElectronTallyConfig {
+    let mut c = ElectronTallyConfig::new(
+        Binning::new(0.0, E0, 40).unwrap(),
+        Binning::new(0.0, std::f64::consts::FRAC_PI_2, 9).unwrap(),
+    );
+    c.photon = Some(PhotonSpectrumConfig {
+        energy: Binning::new(0.0, E0, 50).unwrap(),
+        polar: Binning::new(0.0, std::f64::consts::FRAC_PI_2, 9).unwrap(),
+    });
+    c
+}
+
+fn run(t: &Transport<Stack>, energy: f64, threads: usize) -> ElectronReport {
+    let proto = FullElectronTally::new(t, config()).unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        t.run(11, HISTORIES, 16, &Primary::normal(energy), || {
+            proto.clone()
+        })
+        .unwrap()
+        .tally
+        .report()
+    })
+}
+
+/// Every photon the `bremsstrahlung` hook reported, with the flight it was
+/// emitted on.
+#[derive(Debug, Default)]
+struct Recorder {
+    segment: Option<([f64; 3], [f64; 3])>,
+    photons: Vec<Seen>,
+    histories: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Seen {
+    photon: BremsPhoton,
+    after: ElectronState,
+    from: [f64; 3],
+    end: [f64; 3],
+}
+
+impl ElectronTally for Recorder {
+    fn step(&mut self, from: [f64; 3], end: &ElectronState, _length_m: f64) {
+        self.segment = Some((from, end.pos));
+    }
+
+    fn bremsstrahlung(&mut self, after: &ElectronState, photon: &BremsPhoton) {
+        let (from, end) = self
+            .segment
+            .expect("a photon is reported after the step of its flight");
+        self.photons.push(Seen {
+            photon: photon.clone(),
+            after: *after,
+            from,
+            end,
+        });
+    }
+
+    fn end_history(&mut self, _index: u64, _fate: lindhard::electron::transport::Fate) {
+        self.histories += 1;
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.photons.extend(other.photons);
+        self.histories += other.histories;
+    }
+}
+
+fn record(t: &Transport<Stack>) -> Recorder {
+    t.run(11, HISTORIES, 16, &Primary::normal(E0), Recorder::default)
+        .unwrap()
+        .tally
+}
+
+#[test]
+fn channel_off_leaves_the_report_untouched() {
+    let t = transport(slab(2699.0e3));
+    assert!(t.bremsstrahlung().is_none());
+    let run = t
+        .run(11, HISTORIES, 16, &Primary::normal(E0), || {
+            FullElectronTally::new(&t, config()).unwrap()
+        })
+        .unwrap();
+    let report = run.tally.report();
+    assert!(report.photons.is_none());
+    assert_eq!(report.budget.bremsstrahlung_ev, 0.0);
+    let json = serde_json::to_value(&report).unwrap();
+    assert!(json.get("photons").is_none());
+    assert!(json["budget"].get("bremsstrahlung_ev").is_none());
+    let metadata = serde_json::to_value(&run.metadata).unwrap();
+    assert!(metadata.get("bremsstrahlung").is_none());
+    let recorded = record(&t);
+    assert!(recorded.photons.is_empty());
+    assert_eq!(recorded.histories, HISTORIES);
+}
+
+#[test]
+fn energy_closes_with_the_channel_on() {
+    let table = PhotonTable::standard();
+    let off = transport(slab(2699.0e3));
+    let on = with_brems(off.clone(), CUTOFF, &table);
+    let meta = on.bremsstrahlung().unwrap();
+    assert_eq!(meta.model, "kramers-born");
+    assert_eq!(meta.cutoff_ev, CUTOFF);
+    assert_eq!(meta.photon_table_min_ev, 1000.0);
+    assert_eq!(meta.photon_table_provenance, table.provenance());
+    let r_off = run(&off, E0, 2);
+    let r_on = run(&on, E0, 2);
+    let b = &r_on.budget;
+    assert!(b.relative_imbalance < 1e-9, "{}", b.relative_imbalance);
+    let p = r_on.photons.as_ref().expect("photons were generated");
+    assert!(p.generated > 200, "{} photons", p.generated);
+    assert_eq!(
+        p.generated_per_primary,
+        p.generated as f64 / r_on.histories as f64
+    );
+    assert!((p.radiated_ev - b.bremsstrahlung_ev).abs() < 1e-9 * p.radiated_ev);
+    assert!(
+        (p.radiated_ev - p.escaped_ev - p.deposited_ev - p.missed_ev).abs() < 1e-9 * p.radiated_ev
+    );
+    assert_eq!(p.missed_ev, 0.0);
+    assert_eq!(p.deposited_per_layer_ev.len(), 1);
+    assert!((p.deposited_per_layer_ev[0] - p.deposited_ev).abs() < 1e-9 * p.deposited_ev);
+    let channels: f64 = p.deposited_by_channel_ev.iter().sum();
+    assert!((channels - p.deposited_ev).abs() < 1e-9 * p.deposited_ev);
+    let faces = p
+        .front
+        .iter()
+        .chain(&p.back)
+        .chain(&p.side)
+        .map(|f| f.energy_ev)
+        .sum::<f64>();
+    assert!((faces - p.escaped_ev).abs() < 1e-9 * p.escaped_ev);
+    assert!(p.front.is_some() && p.back.is_some() && p.side.is_none());
+    for f in [p.front.as_ref().unwrap(), p.back.as_ref().unwrap()] {
+        let h = f.energy_histogram.as_ref().unwrap();
+        assert_eq!(h.total(), f.count);
+        assert_eq!(h.underflow, 0);
+        let polar = f.polar_energy_histogram.as_ref().unwrap();
+        assert!((polar.total() - f.energy_ev).abs() < 1e-9 * f.energy_ev);
+    }
+    // The same electrons: the incident energy and the electron side of the
+    // balance are unchanged in total.
+    assert!((r_on.budget.incident_ev - r_off.budget.incident_ev).abs() < 1e-9);
+    assert!(b.bremsstrahlung_ev > 0.0 && b.bremsstrahlung_ev < 0.5 * b.incident_ev);
+    let seen = record(&on);
+    assert_eq!(seen.photons.len() as u64, p.generated);
+    for s in &seen.photons {
+        assert!(s.photon.energy_ev >= CUTOFF && s.photon.energy_ev < E0);
+        assert_eq!(s.after.pos, s.end);
+        let d = [
+            s.end[0] - s.from[0],
+            s.end[1] - s.from[1],
+            s.end[2] - s.from[2],
+        ];
+        let r = [
+            s.photon.position[0] - s.from[0],
+            s.photon.position[1] - s.from[1],
+            s.photon.position[2] - s.from[2],
+        ];
+        let f =
+            (r[0] * d[0] + r[1] * d[1] + r[2] * d[2]) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        assert!((0.0..=1.0).contains(&f), "fraction {f}");
+        for k in 0..3 {
+            assert!((r[k] - f * d[k]).abs() <= 1e-9 * THICK);
+        }
+        assert!(s.after.energy_ev >= 0.0);
+        let n = s.photon.direction[0].powi(2)
+            + s.photon.direction[1].powi(2)
+            + s.photon.direction[2].powi(2);
+        assert!((n - 1.0).abs() < 1e-12);
+        match &s.photon.outcome {
+            PhotonOutcome::Escaped {
+                energy_ev,
+                face,
+                direction,
+                cos_exit,
+                deposits,
+            } => {
+                // The escape closes the photon's balance with the recoil
+                // deposits made before it left.
+                let dep: f64 = deposits.iter().map(|d| d.energy_ev).sum();
+                assert!((energy_ev + dep - s.photon.energy_ev).abs() < 1e-9 * s.photon.energy_ev);
+                assert!(*cos_exit > 0.0 && *cos_exit <= 1.0);
+                assert!((cos_exit - direction[0].abs()).abs() < 1e-12);
+                assert!(matches!(
+                    face,
+                    lindhard::geometry::Face::Front | lindhard::geometry::Face::Back
+                ));
+                assert!(direction[0].abs() > 0.0);
+            }
+            PhotonOutcome::Absorbed { deposits } => {
+                assert!(!deposits.is_empty());
+                let sum: f64 = deposits.iter().map(|d| d.energy_ev).sum();
+                assert!((sum - s.photon.energy_ev).abs() < 1e-9 * s.photon.energy_ev);
+                assert!(deposits.iter().all(|d| d.region == 0));
+            }
+            PhotonOutcome::Missed => panic!("a photon emitted inside the target cannot miss it"),
+        }
+    }
+}
+
+#[test]
+fn report_is_bit_identical_across_thread_counts() {
+    let on = with_brems(transport(slab(2699.0e3)), CUTOFF, &PhotonTable::standard());
+    let one = run(&on, E0, 1);
+    assert!(one.photons.as_ref().unwrap().generated > 200);
+    // The energy per polar-angle bin is an `f64` sum: compare its bits too.
+    let bits = |r: &ElectronReport| -> Vec<Vec<u64>> {
+        let p = r.photons.as_ref().unwrap();
+        [&p.front, &p.back]
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                f.polar_energy_histogram
+                    .as_ref()
+                    .unwrap()
+                    .sums
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect()
+            })
+            .collect()
+    };
+    let one_bits = bits(&one);
+    assert_eq!(one_bits.len(), 2);
+    for threads in [2, 8] {
+        let r = run(&on, E0, threads);
+        assert_eq!(r, one, "{threads} threads");
+        assert_eq!(bits(&r), one_bits, "{threads} threads");
+    }
+}
+
+#[test]
+fn electrons_below_the_cutoff_change_nothing() {
+    let table = PhotonTable::standard();
+    let off = transport(slab(2699.0));
+    let on = with_brems(transport(slab(2699.0)), CUTOFF, &table);
+    let e = 900.0;
+    let a = run(&off, e, 2);
+    let b = run(&on, e, 2);
+    assert!(a.photons.is_none() && b.photons.is_none());
+    assert_eq!(a, b);
+    assert!(record(&on).photons.is_empty());
+    // Just above the cutoff the dense target does generate photons.
+    let dense = with_brems(transport(slab(2699.0e3)), CUTOFF, &table);
+    let run = dense
+        .run(11, 20_000, 16, &Primary::normal(1200.0), || {
+            FullElectronTally::new(&dense, config()).unwrap()
+        })
+        .unwrap();
+    let report = run.tally.report();
+    let p = report.photons.as_ref().expect("photons above the cutoff");
+    assert!(p.generated > 0);
+    assert!(p.front.is_some());
+}
+
+#[test]
+fn refused_configurations() {
+    let table = PhotonTable::standard();
+    let err = |r: Result<Transport<Stack>, TransportError>| match r {
+        Err(TransportError::Invalid { what, why }) => (what, why),
+        other => panic!("expected an invalid-configuration error, got {other:?}"),
+    };
+    let (what, why) =
+        err(transport(slab(2699.0)).with_bremsstrahlung(KramersBrems::new(999.0).unwrap(), &table));
+    assert_eq!(what, "bremsstrahlung cutoff");
+    assert!(why.contains("999 eV"), "{why}");
+    assert!(transport(slab(2699.0))
+        .with_bremsstrahlung(KramersBrems::new(1000.0).unwrap(), &table)
+        .is_ok());
+
+    // A photon table without aluminium.
+    let cu = table.atom(29).unwrap().clone();
+    let partial = PhotonTable::new("aluminium missing", vec![cu]).unwrap();
+    let (what, why) =
+        err(transport(slab(2699.0))
+            .with_bremsstrahlung(KramersBrems::new(1000.0).unwrap(), &partial));
+    assert_eq!(what, "bremsstrahlung");
+    assert!(why.contains("Z = 13"), "{why}");
+
+    // Above the photon table's highest energy the photons could not be followed.
+    let on = with_brems(transport(slab(2699.0)), CUTOFF, &table);
+    let err = on.run(1, 4, 16, &Primary::normal(1.1e6), || {
+        FullElectronTally::new(&on, config()).unwrap()
+    });
+    let why = match err {
+        Err(TransportError::Invalid { what, why }) => {
+            assert_eq!(what, "primary energy");
+            why
+        }
+        other => panic!("expected an invalid-primary error, got {other:?}"),
+    };
+    assert!(why.contains("1000000 eV"), "{why}");
+}
+
+#[test]
+fn photons_leave_through_the_entrance_face() {
+    let on = with_brems(transport(slab(2699.0e3)), CUTOFF, &PhotonTable::standard());
+    let r = run(&on, E0, 2);
+    let front = r.photons.unwrap().front.unwrap();
+    assert!(
+        front.count > 5,
+        "{} photons left through the front face",
+        front.count
+    );
+    assert_eq!(front.per_primary, front.count as f64 / r.histories as f64);
+    assert!(
+        front
+            .energy_histogram
+            .as_ref()
+            .unwrap()
+            .counts
+            .iter()
+            .sum::<u64>()
+            == front.count
+    );
+}
+
+#[derive(Deserialize)]
+struct Fixture {
+    provenance: String,
+    element: Vec<Element>,
+}
+
+#[derive(Deserialize)]
+struct Element {
+    symbol: String,
+    z: u8,
+    rows: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+struct Row {
+    energy_ev: f64,
+    radiative_stopping_mev_cm2_g: f64,
+    radiation_yield: f64,
+}
+
+#[test]
+fn kramers_energy_integral_against_estar() {
+    let fixture: Fixture =
+        toml::from_str(include_str!("data/estar_radiative_stopping.toml")).unwrap();
+    assert!(fixture.provenance.contains("ESTAR"));
+    let model = KramersBrems::new(1000.0).unwrap();
+    let mut lines = Vec::new();
+    for element in &fixture.element {
+        let weight = lindhard::elements::element(element.z)
+            .unwrap()
+            .atomic_weight;
+        let atoms_per_g = lindhard::constants::AVOGADRO / weight;
+        // barns·eV -> cm²·eV -> MeV·cm²/g.
+        let kramers = model.energy_cross_section(element.z) * 1.0e-24 * atoms_per_g * 1.0e-6;
+        for row in &element.rows {
+            assert!(row.radiation_yield > 0.0 && row.radiation_yield < 0.02);
+            let ratio = kramers / row.radiative_stopping_mev_cm2_g;
+            lines.push(format!(
+                "{} {} keV: {:.4} (ESTAR yield {})",
+                element.symbol,
+                row.energy_ev / 1.0e3,
+                ratio,
+                row.radiation_yield
+            ));
+            assert!(
+                (0.78..=1.55).contains(&ratio),
+                "{} at {} eV: Kramers/ESTAR = {ratio:.4}",
+                element.symbol,
+                row.energy_ev
+            );
+        }
+    }
+    println!("{}", lines.join("\n"));
+}
+
+#[test]
+fn an_escaping_photon_carries_its_earlier_compton_deposits() {
+    use lindhard::photon::{PhotonMaterials, PhotonSource};
+    use lindhard::rng::stream;
+    let table = PhotonTable::standard();
+    let geometry = Stack::new(vec![(aluminium(2699.0), 2.0e-3)], None).unwrap();
+    let materials = PhotonMaterials::new(&geometry, &table).unwrap();
+    let e0 = 40_000.0;
+    let source = PhotonSource {
+        energy_ev: e0,
+        position: Some([1.0e-3, 0.0, 0.0]),
+        direction: [1.0, 0.0, 0.0],
+    };
+    let mut scattered_escapes = 0;
+    for i in 0..400 {
+        let mut rng = stream(1, i);
+        match materials.trace(&geometry, &source, &mut rng, None) {
+            PhotonOutcome::Escaped {
+                energy_ev,
+                deposits,
+                cos_exit,
+                ..
+            } => {
+                let dep: f64 = deposits.iter().map(|d| d.energy_ev).sum();
+                assert!((energy_ev + dep - e0).abs() < 1e-9 * e0);
+                assert!((0.0..=1.0).contains(&cos_exit));
+                if !deposits.is_empty() {
+                    scattered_escapes += 1;
+                }
+            }
+            PhotonOutcome::Absorbed { deposits } => {
+                let dep: f64 = deposits.iter().map(|d| d.energy_ev).sum();
+                assert!((dep - e0).abs() < 1e-9 * e0);
+            }
+            PhotonOutcome::Missed => panic!("started inside"),
+        }
+    }
+    assert!(scattered_escapes > 0, "no scattering followed by escape");
+}
+
+/// A semi-infinite silicon substrate with no collision channel, only
+/// radiation.
+fn radiation_only() -> Transport<Stack> {
+    let si = Material::from_atom_fractions(&[(14, 1.0)], Some(2329.0)).unwrap();
+    let t = Transport::new(
+        Stack::semi_infinite(si),
+        vec![empty_layer()],
+        TransportConfig::new(50.0),
+    )
+    .unwrap();
+    with_brems(t, CUTOFF, &PhotonTable::standard())
+}
+
+#[test]
+fn radiation_alone_still_ends_the_flight_and_the_summary_books_it() {
+    use lindhard::electron::transport::SummaryTally;
+    let t = radiation_only();
+    let n = 32u64;
+    let run = t
+        .run(23, n, 16, &Primary::normal(9000.0), SummaryTally::default)
+        .unwrap();
+    let s = run.tally;
+    assert!(s.radiated_ev > 0.0, "no photon was generated");
+    assert!(s.path_m > 0.0);
+    // Incident energy = radiated + what each electron kept when it ended.
+    let balance = s.radiated_ev + s.rest_energy_ev + s.escaped_energy_ev;
+    assert!(
+        (balance - 9000.0 * n as f64).abs() < 1e-9 * 9000.0 * n as f64,
+        "{balance}"
+    );
+}

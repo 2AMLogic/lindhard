@@ -57,9 +57,30 @@ pub struct ElectronSpec {
     /// Electron data of each material the target uses, by the name the
     /// target gives it (a `[materials]` key or an element symbol).
     pub materials: BTreeMap<String, ElectronMaterialSpec>,
+    /// Bremsstrahlung generation: off when the table is absent (the
+    /// default, and then no photon is generated and no result changes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bremsstrahlung: Option<BremsSpec>,
     /// What the run records.
     #[serde(default)]
     pub tally: ElectronTallySpec,
+}
+
+/// `[electron.bremsstrahlung]`: bremsstrahlung generation by the electrons
+/// ([`crate::photon::brems`], module docs of
+/// [`crate::electron::transport`], "Bremsstrahlung").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BremsSpec {
+    /// Photon-energy cutoff, eV: no photon is generated below it, and that
+    /// energy is not taken from the electron. Default: the lowest energy of
+    /// the photon interaction table (1000 eV), which is also the minimum.
+    #[serde(default = "default_brems_cutoff")]
+    pub cutoff_ev: f64,
+}
+
+fn default_brems_cutoff() -> f64 {
+    crate::photon::data::ENERGY_MIN_EV
 }
 
 /// `[electron.beam]`.
@@ -809,6 +830,44 @@ pub struct ElectronTallySpec {
     /// species axis, so the per-species defect columns are empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voxel: Option<VoxelTallySpec>,
+    /// Spectra of the emitted bremsstrahlung photons
+    /// ([`crate::tally::PhotonSpectrumConfig`]); the defaults when
+    /// `[electron.bremsstrahlung]` is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photon: Option<PhotonSpectrumSpec>,
+}
+
+/// `[electron.tally.photon]`: the spectra of the emitted bremsstrahlung
+/// photons by exit face (with `[electron.bremsstrahlung]` on).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhotonSpectrumSpec {
+    /// Upper edge of the photon energy spectra, eV (from 0). Default: the
+    /// beam energy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy_max_ev: Option<f64>,
+    /// Photon energy bins.
+    #[serde(default = "default_energy_bins")]
+    pub energy_bins: usize,
+    /// Upper edge of the polar-angle spectra, degrees from the outward
+    /// normal (from 0, at most 180). The content of a bin is the photon
+    /// energy carried out through it.
+    #[serde(default = "default_polar_max")]
+    pub polar_max_deg: f64,
+    /// Polar-angle bins.
+    #[serde(default = "default_polar_bins")]
+    pub polar_bins: usize,
+}
+
+impl Default for PhotonSpectrumSpec {
+    fn default() -> Self {
+        Self {
+            energy_max_ev: None,
+            energy_bins: default_energy_bins(),
+            polar_max_deg: default_polar_max(),
+            polar_bins: default_polar_bins(),
+        }
+    }
 }
 
 /// `[electron.tally.dose]`: dose in each layer per unit incident fluence
@@ -848,6 +907,7 @@ impl Default for ElectronTallySpec {
             dose: None,
             exposure: None,
             voxel: None,
+            photon: None,
         }
     }
 }

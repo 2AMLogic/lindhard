@@ -50,6 +50,43 @@ pub fn stream(seed: u64, index: u64) -> ParticleRng {
     rng
 }
 
+/// Largest Poisson mean [`poisson`] draws from: above about 745 `exp(-mean)`
+/// underflows to zero in `f64` and the loop below would run until its running
+/// product does.
+const MAX_POISSON_MEAN: f64 = 700.0;
+
+/// A draw from the Poisson distribution of mean `mean`: Knuth's multiplication
+/// method, which draws one uniform per step while the running product stays
+/// above `exp(-mean)` (so one uniform for the common case of no photon), and
+/// none for a non-positive mean. Means above 700 are drawn in parts of at
+/// most 700 (the sum of Poisson variates is Poisson), so any mean up to
+/// `u32::MAX` is supported; the count saturates at `u32::MAX`.
+pub fn poisson<R: Rng + ?Sized>(rng: &mut R, mean: f64) -> u32 {
+    if mean.is_nan() || mean <= 0.0 {
+        return 0;
+    }
+    // Poisson variates add: a mean above the underflow limit of `exp(-mean)`
+    // is drawn as a sum of independent draws of at most `MAX_POISSON_MEAN`.
+    let mut rest = mean.min(f64::from(u32::MAX));
+    let mut total = 0u32;
+    while rest > 0.0 {
+        let part = rest.min(MAX_POISSON_MEAN);
+        rest -= part;
+        let limit = (-part).exp();
+        let mut n = 0u32;
+        let mut p = 1.0;
+        loop {
+            p *= uniform(rng);
+            if p <= limit {
+                break;
+            }
+            n += 1;
+        }
+        total = total.saturating_add(n);
+    }
+    total
+}
+
 /// Run `n_particles` histories in parallel and return the merged tally.
 ///
 /// * `chunk_size` sets the unit of work and of summation order. It must not be
@@ -440,5 +477,37 @@ mod tests {
         assert_eq!(x, stream(1, 5).next_u64());
         assert_ne!(x, stream(1, 6).next_u64());
         assert_ne!(x, stream(2, 5).next_u64());
+    }
+
+    #[test]
+    fn poisson_supports_means_above_the_underflow_limit() {
+        let mut rng = stream(1, 2);
+        let n = 1000u32;
+        let mean = 1000.0;
+        let sum: f64 = (0..n).map(|_| f64::from(poisson(&mut rng, mean))).sum();
+        // The sample mean has a standard error of sqrt(1000/1000) = 1.
+        assert!(
+            (sum / f64::from(n) - mean).abs() < 5.0,
+            "{}",
+            sum / f64::from(n)
+        );
+    }
+
+    #[test]
+    fn poisson_has_the_right_mean() {
+        let mut rng = crate::rng::stream(3, 9);
+        let mut sum = 0u64;
+        let n = 100_000;
+        for _ in 0..n {
+            sum += u64::from(poisson(&mut rng, 3.0));
+        }
+        assert!((sum as f64 / n as f64 - 3.0).abs() < 0.05);
+        let mut rare = 0;
+        for _ in 0..n {
+            rare += u64::from(poisson(&mut rng, 1.0e-5));
+        }
+        assert!(rare <= 5);
+        assert_eq!(poisson(&mut rng, 0.0), 0);
+        assert_eq!(poisson(&mut rng, f64::NAN), 0);
     }
 }

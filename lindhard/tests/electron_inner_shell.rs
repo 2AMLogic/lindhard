@@ -591,3 +591,51 @@ fn incompatible_shell_channels_are_rejected() {
         .with_inner_shells(0, vec![shell("M1", 5.5, rows, 5.5, 6.0)])
         .is_ok());
 }
+
+// ---------------------------------------------------------------------------
+// Radiation lowering the energy below a shell edge (#566)
+// ---------------------------------------------------------------------------
+
+/// A shell rate that is positive at the primary's energy is re-evaluated after
+/// bremsstrahlung lowers it: with a 9 keV primary, a 1 keV photon cutoff and
+/// a synthetic 8.5 keV shell (open at 9 keV, closed once a photon of at least
+/// 1 keV has left), the collision is chosen among the channels open at the
+/// new energy. Nothing else interacts, so the shell is the only collision.
+#[test]
+fn radiation_closing_a_shell_leaves_it_unchosen() {
+    use lindhard::material::Material;
+    use lindhard::photon::{KramersBrems, PhotonTable};
+    let si = Material::from_atom_fractions(&[(14, 1.0)], Some(2329.0)).unwrap();
+    let r = 100.0;
+    for secondaries in [false, true] {
+        let mut cfg = if secondaries {
+            full_physics()
+        } else {
+            off(0.5)
+        };
+        cfg.boundary = lindhard::electron::transport::BoundaryModel::Transparent;
+        let none = |axis| table(axis, MATERIAL, [0.0; 5], |_, _| 0.0);
+        let t = Transport::with_band_structures(
+            Stack::semi_infinite(si.clone()),
+            vec![LayerTables {
+                elastic: none(SamplingAxis::ElasticPolarAngle),
+                inelastic: none(SamplingAxis::InelasticEnergyLoss),
+            }],
+            vec![insulator()],
+            cfg,
+        )
+        .unwrap()
+        .with_inner_shells(
+            0,
+            vec![shell("K", 8500.0, [0.0, 0.0, 0.0, 0.0, r], 8500.0, 9000.0)],
+        )
+        .unwrap()
+        .with_bremsstrahlung(KramersBrems::new(1000.0).unwrap(), &PhotonTable::standard())
+        .unwrap();
+        // Must not panic (debug assertion `w >= binding`) and must close.
+        let run = t
+            .run(23, 32, 16, &Primary::normal(9000.0), SummaryTally::default)
+            .unwrap();
+        assert!(run.tally.radiated_ev > 0.0);
+    }
+}
