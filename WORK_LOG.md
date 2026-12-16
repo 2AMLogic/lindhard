@@ -8,6 +8,10 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-14
+
+- **PR #1034**: build(deps): bump the cargo-minor-patch group across 1 directory with 2 updates
+
 ### 2026-12-10
 
 - **PR #1032**: refactor(site): hash and stamp game assets from one list
