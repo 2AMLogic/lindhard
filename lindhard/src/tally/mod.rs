@@ -64,6 +64,7 @@ pub use electron::{
     FullElectronTally, GenerationVolume, PrimaryStoppingPoints, StoppingPoints, Yields,
     SE_BSE_SPLIT_EV,
 };
+pub use electron::{PhotonEmission, PhotonFaceEmission, PhotonSpectrumConfig};
 pub use exposure::{
     Bracket, CompoundDistribution, CompoundPoisson, CompoundRequest, ExposureAccumulator,
     ExposureConfig, ExposureError, ExposureHistogram, ExposureReport, ExposureVolume,

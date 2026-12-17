@@ -38,6 +38,7 @@ pub const FORMAT_VERSION: u32 = 1;
 
 pub const SUMMARY_FILE: &str = "electron_summary.json";
 pub const SPECTRA_FILE: &str = "electron_escape_spectra.csv";
+pub const PHOTON_SPECTRA_FILE: &str = "electron_photon_spectra.csv";
 pub const CARTESIAN_FILE: &str = "electron_deposition_cartesian.csv";
 pub const CYLINDRICAL_FILE: &str = "electron_deposition_cylindrical.csv";
 pub const CHARGE_CARTESIAN_FILE: &str = "electron_charge_cartesian.csv";
@@ -393,6 +394,8 @@ struct Files {
     interface_transmission: Option<&'static str>,
     exposure_histogram: Option<&'static str>,
     damage_export: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    photon_spectra: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -453,6 +456,15 @@ fn results_json(
                 if let Some(o) = e.as_object_mut() {
                     o.remove("spectrum");
                 }
+            }
+        }
+    }
+    // The emitted-photon spectra go to their CSV; keep the totals.
+    if let Some(p) = v.get_mut("photons").and_then(|p| p.as_object_mut()) {
+        for face in ["front", "back", "side"] {
+            if let Some(f) = p.get_mut(face).and_then(|f| f.as_object_mut()) {
+                f.remove("energy_histogram");
+                f.remove("polar_energy_histogram");
             }
         }
     }
@@ -683,6 +695,7 @@ pub fn summary_json(r: &ResolvedElectron, sim: &ElectronSimulation) -> Result<St
         interface_transmission: transmission_csv(&sim.report).map(|_| TRANSMISSION_FILE),
         exposure_histogram: r.tally.exposure.as_ref().map(|_| EXPOSURE_FILE),
         damage_export: sim.voxel.as_ref().map(|_| DAMAGE_EXPORT_FILE),
+        photon_spectra: photon_spectra_csv(&sim.report).map(|_| PHOTON_SPECTRA_FILE),
     };
     let summary = Summary {
         format: Format {
@@ -769,6 +782,58 @@ pub fn spectra_csv(report: &ElectronReport) -> String {
         }
     }
     out
+}
+
+/// `electron_photon_spectra.csv` (with `[electron.bremsstrahlung]` and a
+/// photon spectrum configuration): per face, the energy spectrum of the
+/// bremsstrahlung photons leaving it (eV; `value` is photons) and the photon
+/// energy against the polar angle from the outward normal (degrees; `value`
+/// is eV). Densities are per primary per eV or per degree.
+pub fn photon_spectra_csv(report: &ElectronReport) -> Option<String> {
+    let photons = report.photons.as_ref()?;
+    let n = report.histories;
+    let deg = 180.0 / std::f64::consts::PI;
+    let mut out = String::from("face,spectrum,lo,hi,value,per_primary_per_unit\n");
+    for (name, face) in [
+        ("front", photons.front.as_ref()),
+        ("back", photons.back.as_ref()),
+        ("side", photons.side.as_ref()),
+    ] {
+        let Some(face) = face else {
+            continue;
+        };
+        if let Some(h) = &face.energy_histogram {
+            hist_rows(&mut out, &format!("{name},energy_ev,"), h, n, 1.0, 1.0);
+        }
+        if let Some(h) = &face.polar_energy_histogram {
+            let b = &h.binning;
+            let w = b.width() * deg;
+            for (i, &e) in h.sums.iter().enumerate() {
+                let (lo, hi) = (b.edge(i) * deg, b.edge(i + 1) * deg);
+                writeln!(
+                    out,
+                    "{name},polar_deg,{lo:?},{hi:?},{e:?},{:?}",
+                    e / (n.max(1) as f64 * w)
+                )
+                .unwrap();
+            }
+            writeln!(
+                out,
+                "{name},polar_deg,-inf,{:?},{:?},",
+                b.lo * deg,
+                h.underflow
+            )
+            .unwrap();
+            writeln!(
+                out,
+                "{name},polar_deg,{:?},inf,{:?},",
+                b.hi * deg,
+                h.overflow
+            )
+            .unwrap();
+        }
+    }
+    Some(out)
 }
 
 /// `electron_deposition_cartesian.csv`: deposited energy per voxel (eV, and

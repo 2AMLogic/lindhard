@@ -1,0 +1,183 @@
+{
+ "experiment": "thick-target bremsstrahlung yield at 90 degrees from a 45-degree electron beam (issue #566)",
+ "observable": "energy of bremsstrahlung photons leaving the front face per incident electron and per steradian in the 40 to 50 degree bin from the surface normal (all azimuths, which the polar spectrum does not resolve; solid angle divided out), over the photon-energy window of the dataset less its excluded intervals; the generation cutoff is the window's lower edge",
+ "physics": "salvat-dhfs elastic, penn-single-pole inelastic from the Hagemann (1975) optical ELF, 50 eV cutoff, transparent faces, no secondaries; kramers-born bremsstrahlung with the dipole emission pattern, photons followed with photon::PhotonTransport",
+ "reproduction_tolerance": 0.25,
+ "runs": [
+  {
+   "id": "al_5kev",
+   "target": "Al",
+   "energy_ev": 5000.0,
+   "window_kev": [
+    2.0,
+    5.0
+   ],
+   "exclude_kev": null,
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321802,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 16,
+   "measured_energy_kev_per_sr_electron": 1.535930804440386e-05,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 8.410870791690194e-06,
+   "stat_rel": 0.22107541701521727,
+   "ratio": 0.5476074031052903,
+   "photons_generated_per_primary": 3.44e-05,
+   "radiated_ev_per_primary": 0.09370089209438706,
+   "escaped_ev_per_primary": 0.047084422309840855,
+   "escaped_energy_ev_in_window": 65137.61244566167,
+   "escapes_front": 166,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.0.1-175-g33e0f0af"
+  },
+  {
+   "id": "al_10kev",
+   "target": "Al",
+   "energy_ev": 10000.0,
+   "window_kev": [
+    2.0,
+    10.0
+   ],
+   "exclude_kev": null,
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321802,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 16,
+   "measured_energy_kev_per_sr_electron": 9.86328552871415e-05,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 5.573024455785496e-05,
+   "stat_rel": 0.09934787635871589,
+   "ratio": 0.565027184862612,
+   "photons_generated_per_primary": 0.0001934,
+   "radiated_ev_per_primary": 0.691900021050744,
+   "escaped_ev_per_primary": 0.3126350061785713,
+   "escaped_energy_ev_in_window": 431600.3849563374,
+   "escapes_front": 822,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.0.1-175-g33e0f0af"
+  },
+  {
+   "id": "al_15kev",
+   "target": "Al",
+   "energy_ev": 15000.0,
+   "window_kev": [
+    2.0,
+    15.0
+   ],
+   "exclude_kev": [
+    [
+     7.0,
+     9.0
+    ]
+   ],
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321802,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 16,
+   "measured_energy_kev_per_sr_electron": 0.00019978150917815147,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 0.00013578861618798355,
+   "stat_rel": 0.06920505114183302,
+   "ratio": 0.6796856062734843,
+   "photons_generated_per_primary": 0.0004259,
+   "radiated_ev_per_primary": 1.805545486482603,
+   "escaped_ev_per_primary": 0.7793310605792928,
+   "escaped_energy_ev_in_window": 1051608.861299384,
+   "escapes_front": 1694,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.0.1-175-g33e0f0af"
+  },
+  {
+   "id": "al_20kev",
+   "target": "Al",
+   "energy_ev": 20000.0,
+   "window_kev": [
+    2.0,
+    20.0
+   ],
+   "exclude_kev": [
+    [
+     7.0,
+     9.0
+    ]
+   ],
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321802,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 16,
+   "measured_energy_kev_per_sr_electron": 0.0003665913947768239,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 0.00021023213506970718,
+   "stat_rel": 0.055394133268159916,
+   "ratio": 0.5734780959539265,
+   "photons_generated_per_primary": 0.0007147,
+   "radiated_ev_per_primary": 3.4401765062069023,
+   "escaped_ev_per_primary": 1.4300319465989284,
+   "escaped_energy_ev_in_window": 1628133.3618064916,
+   "escapes_front": 2644,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.0.1-175-g33e0f0af"
+  },
+  {
+   "id": "al_25kev",
+   "target": "Al",
+   "energy_ev": 25000.0,
+   "window_kev": [
+    2.0,
+    25.0
+   ],
+   "exclude_kev": [
+    [
+     7.0,
+     9.0
+    ]
+   ],
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321802,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 16,
+   "measured_energy_kev_per_sr_electron": 0.0005804139150436229,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 0.0003226195435529198,
+   "stat_rel": 0.04807739617732804,
+   "ratio": 0.5558439161967237,
+   "photons_generated_per_primary": 0.0010346,
+   "radiated_ev_per_primary": 5.538164414074424,
+   "escaped_ev_per_primary": 2.2246153367074717,
+   "escaped_energy_ev_in_window": 2498512.6172795943,
+   "escapes_front": 3510,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.0.1-175-g33e0f0af"
+  }
+ ]
+}

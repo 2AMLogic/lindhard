@@ -13,6 +13,7 @@ use crate::tally::hist::Histogram;
 use crate::tally::moments::MomentSummary;
 use crate::tally::psf::RadialProfile;
 use crate::tally::table_coverage::LayerTableCoverage;
+use crate::tally::WeightedHistogram;
 
 /// Everything a [`FullElectronTally`](super::FullElectronTally) measured, as
 /// plain data.
@@ -64,6 +65,72 @@ pub struct ElectronReport {
     /// Empty in reports written before it existed.
     #[serde(default)]
     pub table_coverage: Vec<LayerTableCoverage>,
+    /// The bremsstrahlung photons generated in the run, their spectrum by
+    /// exit face and the photon-borne energy they deposited: `None` when the
+    /// channel was off or no photon was generated (reports of runs without
+    /// the channel are unchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photons: Option<PhotonEmission>,
+}
+
+/// The bremsstrahlung photons generated in a run with the bremsstrahlung
+/// channel on (module docs of [`crate::electron::transport`],
+/// "Bremsstrahlung").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhotonEmission {
+    /// Photons generated.
+    pub generated: u64,
+    /// Photons generated per primary.
+    pub generated_per_primary: f64,
+    /// Energy carried away from the electrons, eV: the source term of the
+    /// budget's `bremsstrahlung_ev`.
+    pub radiated_ev: f64,
+    /// Energy that left the target as photons, through any face, eV.
+    pub escaped_ev: f64,
+    /// Photon-borne energy deposited in the target, eV (all layers, all
+    /// channels): not part of the electron-borne `deposited_ev`.
+    pub deposited_ev: f64,
+    /// Per layer: photon-borne energy deposited (photoelectric, Compton
+    /// recoil and below-table absorptions together), eV.
+    pub deposited_per_layer_ev: Vec<f64>,
+    /// Photon-borne energy deposited over all layers by each channel, eV:
+    /// `(photoelectric, Compton recoil, below the photon table's lowest
+    /// energy)`. Every deposit of a photon counts, also those of its earlier
+    /// scatterings.
+    pub deposited_by_channel_ev: [f64; 3],
+    /// Energy of photons that began outside the target, eV (an emission
+    /// inside the target never does).
+    pub missed_ev: f64,
+    /// Photons leaving the front face (`x = 0`); `None` when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<PhotonFaceEmission>,
+    /// Photons leaving the back face of a finite stack; `None` when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<PhotonFaceEmission>,
+    /// Photons leaving through a lateral face of a voxel target; `None` when
+    /// none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<PhotonFaceEmission>,
+}
+
+/// Bremsstrahlung photons that left the target through one face.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhotonFaceEmission {
+    /// Photons.
+    pub count: u64,
+    /// Photons per primary.
+    pub per_primary: f64,
+    /// Sum of their energies at exit, eV.
+    pub energy_ev: f64,
+    /// Energy spectrum at exit, eV; present only with a spectrum
+    /// configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy_histogram: Option<Histogram>,
+    /// Photon energy against the polar angle from the outward surface normal,
+    /// rad: the sum of the photons' energies per bin, eV. Present only with
+    /// a spectrum configuration that has polar bins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polar_energy_histogram: Option<WeightedHistogram>,
 }
 
 /// The settings and conventions a report was made with.
@@ -237,9 +304,20 @@ pub struct ElectronEnergyBudget {
     /// Lattice channel of `deposited_ev`: `phonon_emitted_ev + polaron_ev`.
     #[serde(default)]
     pub lattice_ev: f64,
-    /// `|deposited + escaped + trapped + barrier - incident - fermi_sea| /
-    /// (incident + fermi_sea)` (0 with no incident energy).
+    /// Energy the electrons gave to bremsstrahlung photons, eV (a sink: the
+    /// photons' own history then splits it into escapes and photon-borne
+    /// deposits, see [`super::PhotonEmission`]). Zero, and not serialized,
+    /// without the bremsstrahlung channel.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub bremsstrahlung_ev: f64,
+    /// `|deposited + escaped + trapped + barrier + bremsstrahlung, minus
+    /// incident, fermi_sea and phonon_absorbed| / (incident + fermi_sea +
+    /// phonon_absorbed)` (0 with no incident energy).
     pub relative_imbalance: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// Emission yields per primary.
