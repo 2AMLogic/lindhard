@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-16T22:12:51Z (snapshot; compare against live labels)_
+_Generated: 2026-12-17T19:13:54Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -194,7 +194,7 @@ Issues currently being built (`loom:building`).
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#1035**: Bump Repo Skills 0.27.8 -> 0.29.20
+_None._
 
 ## Approved (Awaiting Merge)
 
@@ -248,7 +248,7 @@ _None._
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
 | In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 14 |
-| PRs awaiting review | 1 |
+| PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 19 |
 | Architect / Hermit proposals | 0 |

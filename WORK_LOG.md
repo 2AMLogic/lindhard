@@ -8,6 +8,10 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-16
+
+- **PR #1035**: Bump Repo Skills 0.27.8 -> 0.29.20
+
 ### 2026-12-14
 
 - **PR #1034**: build(deps): bump the cargo-minor-patch group across 1 directory with 2 updates
