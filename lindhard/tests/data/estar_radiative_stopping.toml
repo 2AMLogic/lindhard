@@ -1,0 +1,123 @@
+provenance = "NIST ESTAR (M. J. Berger, J. S. Coursey, M. A. Zucker, J. Chang, ESTAR, PSTAR and ASTAR: Computer Programs for Calculating Stopping-Power and Range Tables for Electrons, Protons and Helium Ions, NISTIR 4999, 2005; https://physics.nist.gov/PhysRefData/Star/Text/ESTAR.html), radiative stopping power in MeV cm^2/g and CSDA radiation yield of the element, retrieved 2026-12-06 from the table form of each element (POST matno to https://physics.nist.gov/cgi-bin/Star/e_table.pl, data from edata.pl), extracted by estar_radiative_stopping.py. ESTAR's radiative stopping power is the Seltzer-Berger bremsstrahlung spectrum (electron-nucleus from partial waves, electron-electron from Haug's formula) integrated over photon energy: code output, admitted as data (CONTRIBUTING.md, Data). Summary values only; the full tables were not committed. A consistency check of the Kramers spectrum in lindhard/tests/electron_bremsstrahlung.rs, not an independent validation. Issue #566."
+
+# One table per element: `energy_ev`, `radiative_stopping_mev_cm2_g`, `radiation_yield`.
+
+[[element]]
+symbol = "C"
+z = 6
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 3.1500e-03, radiation_yield = 8.7400e-05 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 3.1760e-03, radiation_yield = 1.5180e-04 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 3.1840e-03, radiation_yield = 1.8090e-04 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 3.1940e-03, radiation_yield = 2.0880e-04 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 3.2150e-03, radiation_yield = 2.6140e-04 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 3.2410e-03, radiation_yield = 3.1100e-04 },
+]
+
+[[element]]
+symbol = "Al"
+z = 13
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 6.5590e-03, radiation_yield = 2.1320e-04 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 6.9260e-03, radiation_yield = 3.8400e-04 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 7.0040e-03, radiation_yield = 4.6160e-04 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 7.0590e-03, radiation_yield = 5.3530e-04 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 7.1330e-03, radiation_yield = 6.7360e-04 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 7.1910e-03, radiation_yield = 8.0220e-04 },
+]
+
+[[element]]
+symbol = "Ti"
+z = 22
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 9.8350e-03, radiation_yield = 3.5090e-04 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 1.0990e-02, radiation_yield = 6.6290e-04 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 1.1290e-02, radiation_yield = 8.0810e-04 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 1.1500e-02, radiation_yield = 9.4720e-04 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 1.1800e-02, radiation_yield = 1.2100e-03 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 1.2020e-02, radiation_yield = 1.4560e-03 },
+]
+
+[[element]]
+symbol = "Cu"
+z = 29
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 1.2130e-02, radiation_yield = 4.7010e-04 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 1.3990e-02, radiation_yield = 9.0190e-04 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 1.4490e-02, radiation_yield = 1.1050e-03 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 1.4880e-02, radiation_yield = 1.3010e-03 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 1.5430e-02, radiation_yield = 1.6740e-03 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 1.5830e-02, radiation_yield = 2.0250e-03 },
+]
+
+[[element]]
+symbol = "Zr"
+z = 40
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 1.4770e-02, radiation_yield = 6.1730e-04 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 1.7640e-02, radiation_yield = 1.2170e-03 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 1.8480e-02, radiation_yield = 1.5040e-03 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 1.9130e-02, radiation_yield = 1.7830e-03 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 2.0100e-02, radiation_yield = 2.3170e-03 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 2.0840e-02, radiation_yield = 2.8260e-03 },
+]
+
+[[element]]
+symbol = "Mo"
+z = 42
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 1.5240e-02, radiation_yield = 6.5280e-04 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 1.8320e-02, radiation_yield = 1.2880e-03 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 1.9220e-02, radiation_yield = 1.5930e-03 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 1.9920e-02, radiation_yield = 1.8890e-03 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 2.0990e-02, radiation_yield = 2.4580e-03 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 2.1810e-02, radiation_yield = 3.0000e-03 },
+]
+
+[[element]]
+symbol = "Ag"
+z = 47
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 1.6340e-02, radiation_yield = 7.2260e-04 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 1.9920e-02, radiation_yield = 1.4370e-03 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 2.0990e-02, radiation_yield = 1.7810e-03 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 2.1840e-02, radiation_yield = 2.1170e-03 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 2.3140e-02, radiation_yield = 2.7640e-03 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 2.4140e-02, radiation_yield = 3.3840e-03 },
+]
+
+[[element]]
+symbol = "W"
+z = 74
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 1.9770e-02, radiation_yield = 1.0760e-03 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 2.5630e-02, radiation_yield = 2.2000e-03 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 2.7520e-02, radiation_yield = 2.7560e-03 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 2.9080e-02, radiation_yield = 3.3050e-03 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 3.1600e-02, radiation_yield = 4.3810e-03 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 3.3640e-02, radiation_yield = 5.4300e-03 },
+]
+
+[[element]]
+symbol = "Au"
+z = 79
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 2.0360e-02, radiation_yield = 1.1500e-03 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 2.6660e-02, radiation_yield = 2.3490e-03 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 2.8720e-02, radiation_yield = 2.9450e-03 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 3.0430e-02, radiation_yield = 3.5340e-03 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 3.3210e-02, radiation_yield = 4.6940e-03 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 3.5470e-02, radiation_yield = 5.8280e-03 },
+]
+
+[[element]]
+symbol = "Pb"
+z = 82
+rows = [
+    { energy_ev = 10000.0, radiative_stopping_mev_cm2_g = 2.0450e-02, radiation_yield = 1.1910e-03 },
+    { energy_ev = 20000.0, radiative_stopping_mev_cm2_g = 2.6930e-02, radiation_yield = 2.4320e-03 },
+    { energy_ev = 25000.0, radiative_stopping_mev_cm2_g = 2.9080e-02, radiation_yield = 3.0510e-03 },
+    { energy_ev = 30000.0, radiative_stopping_mev_cm2_g = 3.0860e-02, radiation_yield = 3.6640e-03 },
+    { energy_ev = 40000.0, radiative_stopping_mev_cm2_g = 3.3760e-02, radiation_yield = 4.8720e-03 },
+    { energy_ev = 50000.0, radiative_stopping_mev_cm2_g = 3.6130e-02, radiation_yield = 6.0550e-03 },
+]

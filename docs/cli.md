@@ -939,6 +939,52 @@ subshells and the table under `physics.materials[].inner_shells`
 `physics.models`, and the channels per layer in `physics.transport`. The
 channel tables are built on every run and are not part of the table cache.
 
+**`[electron.bremsstrahlung]`** (`lindhard::photon::KramersBrems`; module
+docs of `lindhard::electron::transport`, "Bremsstrahlung") switches on
+bremsstrahlung generation. Absent (the default), no photon is generated and
+every output is that of a run without the channel, byte for byte.
+
+```toml
+[electron.bremsstrahlung]
+cutoff_ev = 1000.0
+
+[electron.tally.photon]
+energy_bins = 100
+polar_bins = 18
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `cutoff_ev` | 1000 | Photons below this energy, eV, are not generated and their energy stays with the electron; at least 1000, the lowest energy of the photon interaction table |
+
+Along every free flight of an electron above the cutoff, photons are generated
+from the Kramers spectrum of the elements of its layer (the nonrelativistic
+Born approximation for an unscreened nucleus; its energy integral is 0.80 to
+1.51 of the NIST ESTAR radiative stopping power from C to Pb at 10 to 50 keV,
+[`validation.md`](validation.md)), with a dipole pattern about the electron's
+direction, and each is followed through the target by the photon transport of
+`lindhard::photon` (the photoelectron rule of that module: a photoelectric
+absorption deposits its whole energy where it happens). The electron loses
+the energy of every photon it emits, so the energy balance closes:
+`results.budget.bremsstrahlung_ev` is their energy and `results.photons`
+splits it into what left the target and the photon-borne deposits. The
+summary records the model (`kramers-born`), the cutoff and the photon table
+under `physics.transport.bremsstrahlung`, and the models under
+`physics.models`. A beam energy at or below the cutoff generates nothing (a
+warning says so).
+
+**`[electron.tally.photon]`** (`lindhard::tally::PhotonSpectrumConfig`): the
+spectra of the emitted bremsstrahlung photons by exit face. The defaults apply
+whenever `[electron.bremsstrahlung]` is given; the table is refused without
+it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `energy_max_ev` | beam energy | Upper edge of the photon energy spectra (from 0), eV |
+| `energy_bins` | 100 | Photon energy bins |
+| `polar_max_deg` | 90 | Upper edge of the polar-angle spectra (from 0, at most 180), degrees from the outward normal; a bin holds the photon energy carried out through it |
+| `polar_bins` | 18 | Polar-angle bins |
+
 **`[electron.tally]`** (`lindhard::tally::ElectronTallyConfig`)
 
 | Key | Default | Meaning |
@@ -1225,6 +1271,7 @@ An electron run writes these instead of the ion files.
 - **`results.dose`**: Only with `tally.dose`: `layers`, one entry per layer with `index`, `name`, `thickness_m`, `areal_mass_kg_m2`, `energy_ev` and `dose_gy_m2` (each `{mean, std_err}` per primary; the dose is per unit incident fluence in Gy m², `null` with the thickness and areal mass for a semi-infinite layer), and `transmission`, four entries per interface (forward and back, primary and secondary) with `interface`, `from_layer`, `to_layer`, `secondary`, `count` and `energy_ev` (`{mean, std_err}` per primary) and `energy_fraction` (of the total incident energy). The per-bin depth profile and the spectra are in the CSV files, so `results.dose.depth` and each entry's `spectrum` are omitted
 - **`results.deposition.exposure`**: Only with `tally.exposure` (else `null`): `lambda`, `beam` and per volume the volume, `mean_ev`, `second_moment_ev2` with standard errors, `zero_fraction`, the histogram sums (`histories`, `zero_count`, `bin_width_ev`, `overflow_count`, `sum_x` to `sum_x4`; the per-bin counts are in `electron_exposure_histogram.csv`) and `compound` (`mean_ev`, `variance_ev2` with errors, `p_zero`, `k_max`, `truncated_mass`, `distribution` with `quantiles`, `below` and `above`, each value a `low` / `central` / `high` bracket). `electron_exposure_histogram.csv`: `volume,bin,lo_ev,hi_ev,count,fraction`, bin 0 being `X = 0`
 - **`results.psf`**: Only with `tally.psf`: the profile totals (`histories`, `depth_lo_m`, `depth_hi_m`, `bins`, `total_ev` and `total_std_err_ev` of the slab, `beyond_ev` outside `r_max_nm` with its error) and per fit `model`, `source`, `normalization`, `parameter_names`, `values`, `std_errors`, `reduced_chi2`, `dof` and `converged`. A fit that fails (for example on an empty profile) is listed in `fit_errors` with the error text and does not stop the run. With `tally.psf` the per-bin profile is not repeated in the summary: the `results.deposition.psf` key is omitted. Without `tally.psf` that key is present and `null`. The per-bin profile (bin edges and centre, area, energy and its error, areal density and its error, and the fitted energy of the bin for each fit that succeeded) is in `electron_psf_profile.csv`; the fitted parameters and the `chi2`, `dof`, `reduced_chi2`, `converged` and `iterations` of each fit are in `electron_psf_parameters.csv`. Residuals are not written; the residual of a bin is `energy_ev - model_<model>_ev`
+- **`results.photons`**: Only with `[electron.bremsstrahlung]` and photons generated (else the key is absent, as in every summary written before the channel): `generated` (photons) and `generated_per_primary`, `radiated_ev` (the energy the electrons gave to photons: the budget's `bremsstrahlung_ev`), `escaped_ev`, `deposited_ev` (photon-borne energy left in the target: not part of the electron-borne `deposited_ev`), `deposited_per_layer_ev`, `deposited_by_channel_ev` (`[photoelectric, Compton recoil, below the photon table's lowest energy]`), `missed_ev` (always 0), and per face with escaping photons (`front`, `back`, `side`): `count`, `per_primary`, `energy_ev` (the per-bin spectra are in `electron_photon_spectra.csv`). The budget gains `bremsstrahlung_ev` (absent when 0) and its balance is `incident + fermi_sea + phonon_absorbed = deposited + escaped + trapped + barrier + bremsstrahlung`
 - **`files`**: Names of the CSV files (`null` if not written)
 - **`run`**: `threads`, `table_build_s`, `transport_s`, `histories_per_s`
 
@@ -1297,6 +1344,14 @@ For each face (`front`, `back`): the energy spectrum of all escaping electrons
 each class (`polar_deg`, `slow` or `fast`, degrees from the outward normal).
 Each spectrum ends with `-inf` and `inf` rows for entries outside the grid,
 with empty densities. The density is per primary per eV or per degree.
+
+`electron_photon_spectra.csv` (with `[electron.bremsstrahlung]`):
+`face,spectrum,lo,hi,value,per_primary_per_unit`. For each face with
+escaping photons: the energy spectrum of the bremsstrahlung photons leaving
+it (`spectrum = energy_ev`; `value` is photons, the density per primary per
+eV) and the photon energy against the polar angle from the outward normal
+(`polar_deg`; `value` is eV, the density eV per primary per degree), each
+with `-inf` and `inf` rows for entries outside the grid.
 
 `electron_deposition_cylindrical.csv` (with `tally.cylindrical`):
 `ir,ix,r_lo_nm,r_hi_nm,depth_lo_nm,depth_hi_nm,energy_ev,ev_per_primary_per_nm3,ionisation_ev,lattice_ev`,
@@ -1776,7 +1831,8 @@ file the run did not produce is removed if present: `ions.csv` (without
 `electron_deposition_cylindrical.csv` (without the matching deposition grid),
 and `electron_psf_profile.csv` and `electron_psf_parameters.csv` (without
 `tally.psf`), `electron_exposure_histogram.csv` (without `tally.exposure`),
-`damage_export.csv` (without `electron.tally.voxel`), and
+`damage_export.csv` (without `electron.tally.voxel`), `electron_photon_spectra.csv`
+(without `[electron.bremsstrahlung]`), and
 `electron_depth_dose.csv` and `electron_interface_transmission.csv` (without the
 matching `tally.dose` part), and, for `lindhard exposure`,
 `exposure_contours.csv` and `exposure_features.csv` (without `--threshold` or

@@ -7,7 +7,9 @@
 //! [`crate::rng::run_particles`], so a tally whose `merge` is order-faithful
 //! is bit-identical at any thread count.
 
-use super::types::{Boundary, ElectronState, Fate, GridCoverage, PhononEvent, TableChannel};
+use super::types::{
+    Boundary, BremsPhoton, ElectronState, Fate, GridCoverage, PhononEvent, TableChannel,
+};
 use crate::electron::inelastic::InnerShell;
 use crate::electron::secondary::SecondaryEvent;
 use crate::geometry::Face;
@@ -48,6 +50,17 @@ pub trait ElectronTally: Send {
         _coverage: GridCoverage,
     ) {
     }
+
+    /// A bremsstrahlung photon left the electron with `photon.energy_ev`
+    /// (module docs, "Bremsstrahlung"); `after` is the electron **after**
+    /// losing that energy, at the end of the flight the photon was emitted
+    /// on, with the direction it had throughout that flight. The photon was
+    /// followed through the target and `photon.outcome` says how it ended.
+    /// Called once per photon, in the order they were sampled, after the
+    /// [`ElectronTally::step`] of that flight and before the collision or
+    /// face that ends it; only with the channel on
+    /// ([`Transport::with_bremsstrahlung`](super::Transport::with_bremsstrahlung)).
+    fn bremsstrahlung(&mut self, _after: &ElectronState, _photon: &BremsPhoton) {}
 
     /// An elastic collision deflected the electron by `theta` rad.
     fn elastic(&mut self, _after: &ElectronState, _theta: f64) {}
@@ -153,7 +166,7 @@ pub trait ElectronTally: Send {
 /// primary's fate; the event counts and energies cover every electron. With
 /// every electron ending stopped, trapped or escaped, the energies balance:
 /// incident energy plus `secondary_energy_ev` equals `inelastic_loss_ev +
-/// escaped_energy_ev + rest_energy_ev + barrier_ev`.
+/// escaped_energy_ev + rest_energy_ev + barrier_ev + radiated_ev`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SummaryTally {
     /// Histories run.
@@ -223,11 +236,17 @@ pub struct SummaryTally {
     /// Kinetic energy taken by potential steps, the sum of `-ΔU` over face
     /// transmissions, eV.
     pub barrier_ev: f64,
+    /// Energy carried off by bremsstrahlung photons, eV (zero with the
+    /// channel off).
+    pub radiated_ev: f64,
 }
 
 impl ElectronTally for SummaryTally {
     fn step(&mut self, _from: [f64; 3], _end: &ElectronState, length_m: f64) {
         self.path_m += length_m;
+    }
+    fn bremsstrahlung(&mut self, _after: &ElectronState, photon: &BremsPhoton) {
+        self.radiated_ev += photon.energy_ev;
     }
     fn elastic(&mut self, _after: &ElectronState, _theta: f64) {
         self.elastic_events += 1;
@@ -314,6 +333,7 @@ impl ElectronTally for SummaryTally {
         self.trapped += o.trapped;
         self.event_capped += o.event_capped;
         self.polaron_trapped += o.polaron_trapped;
+        self.radiated_ev += o.radiated_ev;
         self.secondaries += o.secondaries;
         self.secondaries_escaped += o.secondaries_escaped;
         self.secondaries_event_capped += o.secondaries_event_capped;

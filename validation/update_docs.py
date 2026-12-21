@@ -10,6 +10,7 @@ comments, so a rerun is idempotent:
     <!-- validation:level3-sputter-crosscheck:begin --> ... <!-- validation:level3-sputter-crosscheck:end -->
     <!-- validation:level3-sputter-summary:begin --> ... <!-- validation:level3-sputter-summary:end -->
     <!-- validation:level3-backscatter:begin --> ... <!-- validation:level3-backscatter:end -->
+    <!-- validation:level3-bremsstrahlung:begin --> ... <!-- validation:level3-bremsstrahlung:end -->
 
 Level 1 comes from the Markdown the harness writes (LINDHARD_VALIDATION_OUT),
 level 2 from the committed oracle summaries, level 3 from
@@ -46,6 +47,7 @@ SUMMARIES = ROOT / "validation" / "oracles" / "summaries"
 RESULTS = ROOT / "validation" / "experiments" / "results.json"
 SPUTTER_DATA = ROOT / "validation" / "data" / "sputtering"
 BACKSCATTER_RESULTS = ROOT / "validation" / "experiments" / "backscatter_results.json"
+BREMS_RESULTS = ROOT / "validation" / "experiments" / "bremsstrahlung_results.json"
 CUNI_RESULTS = ROOT / "validation" / "experiments" / "cuni_dynamic_results.json"
 SBSI_RESULTS = ROOT / "validation" / "experiments" / "sb_si_dynamic_results.json"
 SBSI_MARKERS = ROOT / "validation" / "data" / "implant" / "titze2021_fig3_5e16.csv"
@@ -53,6 +55,7 @@ SBSI_MARKERS = ROOT / "validation" / "data" / "implant" / "titze2021_fig3_5e16.c
 sys.path.insert(0, str(ROOT / "validation" / "experiments"))
 import run as experiments  # noqa: E402  (energy_groups: the one grouping rule of the level-3 sputter runs)
 import se_yield  # noqa: E402  (secondary-electron yield tables, #149)
+import bremsstrahlung  # noqa: E402  (thick-target bremsstrahlung yield table, #566)
 
 sys.path.append(str(ROOT / "validation" / "oracles"))
 import run_electron  # noqa: E402  (compare and tolerance: the one comparison rule of the electron oracles, #150)
@@ -1054,6 +1057,26 @@ def level3_backscatter() -> str:
     return "\n".join(lines)
 
 
+def level3_bremsstrahlung() -> str:
+    """The thick-target bremsstrahlung yield of Al (#566), from
+    validation/experiments/bremsstrahlung_results.json: the energy that escapes
+    in the detector bin against the measured energy yield per steradian. The
+    reproduction tolerance is discussed in the prose after the block and never
+    asserted here."""
+    if not BREMS_RESULTS.exists():
+        return "No committed results yet: run `validation/experiments/bremsstrahlung.py --run`."
+    return (
+        bremsstrahlung.table(bremsstrahlung.load_results(), bremsstrahlung.load_datasets())
+        + "\n\nEnergy of the bremsstrahlung photons leaving the front face per incident "
+        "electron and per steradian at 45 degrees from the surface normal (beam at 45 "
+        "degrees), over the photon-energy window less its excluded intervals. The "
+        "statistical error is that of the photons in the bin. Per-run values: "
+        "`validation/experiments/bremsstrahlung_results.json`; datasets: "
+        "`validation/data/bremsstrahlung/`; provenance: "
+        "[`data-provenance.md`](data-provenance.md)."
+    )
+
+
 def level3_cuni_dynamic() -> str:
     """The Cu-Ni fluence-dependent comparison (#448), from
     validation/experiments/cuni_dynamic_results.json. The verdicts are the ones
@@ -1445,6 +1468,7 @@ def main() -> int:
     text = splice(text, "level3-sputter-crosscheck", level3_sputter_crosscheck())
     text = splice(text, "level3-sputter-summary", level3_sputter_summary())
     text = splice(text, "level3-backscatter", level3_backscatter())
+    text = splice(text, "level3-bremsstrahlung", level3_bremsstrahlung())
     text = splice(text, "level3-cuni-dynamic", level3_cuni_dynamic())
     text = splice(text, "level3-sb-si-dynamic", level3_sb_si_dynamic())
     text = splice(text, "level3-se-yield", se_yield.markdown(se_yield.load_datasets(), se_yield.load_results()))
