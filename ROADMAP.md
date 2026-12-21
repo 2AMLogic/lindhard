@@ -28,10 +28,14 @@ Released: [v0.0.1](https://github.com/2AMLogic/lindhard/releases/tag/v0.0.1)
 (2026-11-19), on crates.io as `lindhard` and `lindhard-cli`
 ([`CHANGELOG.md`](CHANGELOG.md)). No Python wheel has been published (#959).
 
-The engine work of every phase filed so far has merged. What is open is almost
-entirely validation against published measurements and data entry from printed
-sources, and most of it waits on a readable source or an operator ruling, not
-on agent work.
+The table says, area by area, what is on `main` and what is open. Engine work
+is open in the photon channel: photon transport is on `main`, but
+bremsstrahlung (#566) is in the open PR #1016 and not on `main`, and
+characteristic x-rays and Auger electrons (#567) are filed and not built.
+Model work is also open where a source is missing (#111, #634, #638). The rest
+of what is open is almost entirely validation against published measurements
+and data entry from printed sources, and most of it waits on a readable source
+or an operator ruling, not on agent work.
 
 | Area | On `main` | Open |
 |---|---|---|
@@ -51,13 +55,22 @@ on agent work.
   item. PR #1016 delivers the channel and the Al comparison; it is parked on a
   full-statistics rerun of the Al yields, and the issue's two-element
   measured-yield criterion is still open.
-- **First PyPI release (#959).** Approved as v0.1.0 on 2026-12-06; the
-  operator's pypi.org trusted-publisher registration comes first, then the tag
-  and the three-platform `pip install` check. Releases are cut by the operator
-  ([`CONTRIBUTING.md`](CONTRIBUTING.md), "Releasing").
+- **First PyPI release (#959).** Approved as v0.1.0 on 2026-12-06. Two things
+  come before the tag: the operator's pypi.org trusted-publisher registration,
+  and a merged release-preparation change, which #959's steps do not list.
+  `main` is at version 0.0.1 and `CHANGELOG.md` has no 0.1.0 section, so a
+  `v0.1.0` tag pushed today fails the tag preflight of both `release.yml` and
+  `wheels.yml` and publishes nothing. The change sets the workspace version in
+  `Cargo.toml`, refreshes `Cargo.lock` and turns `## [Unreleased]` in
+  `CHANGELOG.md` into the 0.1.0 section ([`CONTRIBUTING.md`](CONTRIBUTING.md),
+  "Releasing", steps 1 to 3). Then come the tag and the three-platform
+  `pip install` check. Releases are cut by the operator. Whether 0.1.0 also
+  waits on the M1 gates is open (question 1 below).
 
-Nothing else open can be started by an agent today: every other open issue is
-held on an input listed under "Blocked and waiting".
+Nothing else open can be started by an agent today. Every other open issue is
+held, all but one of them on an input listed under "Blocked and waiting". The
+exception is #121 (under "Next"): its documentation has a reproducible case on
+the released CLI, and it waits on a scope decision, not on an input.
 
 ## Next
 
@@ -70,9 +83,15 @@ Each of these follows one named item.
   dictionary (#634).
 - **Run the crystal model against the SIMS fixtures (#516)**: after the
   fixtures of #515 exist.
-- **Lateral fate in `docs/cli.md` and `CHANGELOG.md` (#121)**: its named block
-  was the missing input for a laterally varying target, which `main` now has
-  (`[[target.solids]]`); the issue needs a re-read.
+- **Lateral fate in `docs/cli.md` and `CHANGELOG.md` (#121)**: after one scope
+  decision. The released CLI writes `lateral` to `ions.csv` when an ion leaves
+  a `[[target.solids]]` target, which is CSG geometry, through a side face:
+  the issue records a run with 98 lateral exits in 100 histories, and
+  `docs/cli.md` still lists three fates. The issue's test criterion asks for a
+  `lateral` fate from a voxel target, and no CLI or Python input builds one.
+  The decision is whether the CSG case satisfies that criterion or the test
+  waits for voxel input. The issue still carries its original voxel-input
+  hold.
 
 ## Later
 
@@ -99,14 +118,15 @@ Each of these follows one named item.
 | Waiting on | Holds |
 |---|---|
 | A full-statistics rerun of the Al bremsstrahlung yields, committed to PR #1016 | #566, then #567 |
-| The operator's pypi.org registration | #959 |
+| The operator's pypi.org registration; a merged version, lockfile and changelog change before the tag | #959 |
 | Operator authorization to run the #457 comparison plan, or a closure ruling | #148 |
 | An openable measured resist PSF, and a legitimate PMMA optical ELF source (#162) | #151 |
 | Scans of the SRIM book tables and pages (they stay out of the tree) | #633, #658, #634 |
 | Published SIMS profiles (B, P, As in Si; a screen-oxide case) | #515, then #516 |
 | Oen and Robinson, NIM 132, 647 (1976) | #251 |
-| Primary stopping papers; the operator approved obtaining them on 2026-12-06 | #723, #503 |
-| Operator hold on the heavy-ion plot digitization | #497, then #486, #487 |
+| The primary stopping papers approved for purchase on 2026-12-06; the operator runs the purchase | #723 |
+| A primary paper with readable values for B, P or As in Si | #503 |
+| Two steps approved on 2026-12-06 and owned by the attended session: stage the srim.org mirror where workers can read it, and add the image, OCR and PDF tools (`magick`, `tesseract`, poppler) to the worker specification. The issue is then relabelled for the build | #497, then #486, #487 |
 | A measured sputter yield against incidence angle; a published trench cross-section with stated numbers | #565; #561 (operator-held); parent #554 |
 | A readable electron depth-dose or interface measurement; a stopped-charge depth profile | #557; #546 |
 | Chu (1976) or another readable straggling source | #638 |
@@ -134,9 +154,10 @@ Each of these follows one named item.
 ## Open direction questions
 
 1. `WORK_PLAN.md` records 0.1.0 as held until the M1 validation gates #148 and
-   #151 close (decision of 2026-11-09), and #959 approves v0.1.0 as the first
-   public release with only the PyPI registration owed (2026-12-06). Does the
-   #959 approval lift the gate, or does 0.1.0 still wait on #148 and #151?
+   #151 close (decision of 2026-11-09). #959 approves v0.1.0 for the first
+   PyPI release (2026-12-06) and names the pypi.org registration as the step
+   owed first; it does not mention the gates. Does the #959 approval lift the
+   gate, or does 0.1.0 still wait on #148 and #151?
 2. M2 Phase 3 (damage accumulation, amorphization, dose-dependent SIMS) has no
    issues. Should it be filed now, or only after the low-dose SIMS validation
    (#515, #516) has reported?
