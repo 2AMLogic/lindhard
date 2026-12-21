@@ -594,8 +594,13 @@ class BackscatterGroups(unittest.TestCase):
         self.assertAlmostEqual(g["median"], 0.16)
         self.assertEqual((g["min"], g["max"]), (0.15, 0.17))
 
-    def test_reuse_needs_identical_input_and_version(self):
+    def test_reuse_needs_the_same_executable_input_and_data(self):
+        # A run is reused through the contract of validation/lib/lindhard_cli.py
+        # (validation/README.md, "Resuming a sweep"): the executable is
+        # identified by the SHA-256 of its bytes, never by the git description
+        # its summary names (#1046).
         import tempfile
+        import lindhard_cli
 
         with tempfile.TemporaryDirectory() as tmp:
             elf = Path(tmp) / "elf.dat"
@@ -603,21 +608,44 @@ class BackscatterGroups(unittest.TestCase):
             text = f"optical_elf = {json.dumps(str(elf))}\nx = 1\n"
             other = f"optical_elf = {json.dumps(str(elf))}\nx = 2\n"
             w = Path(tmp) / "Al_10keV_both"
-            v = "lindhard 0.0.1 (abc1234)"
-            self.assertFalse(self.b.reusable(w, text, v))  # nothing there
-            (w / "out").mkdir(parents=True)
-            (w / "input.toml").write_text(text)
-            self.assertFalse(self.b.reusable(w, text, v))  # no summary (interrupted run)
-            (w / "out" / "electron_summary.json").write_text(
-                json.dumps({"software": {"git_describe": "abc1234"}}))
-            self.assertFalse(self.b.reusable(w, text, v))  # no manifest (run from before manifests)
-            self.b.write_manifest(w, text)
-            self.assertTrue(self.b.reusable(w, text, v))
-            self.assertFalse(self.b.reusable(w, other, v))  # input differs
-            self.assertFalse(self.b.reusable(w, text, "lindhard 0.0.1 (def5678)"))  # other binary
-            self.assertFalse(self.b.reusable(w, text, "lindhard 0.0.1 (xabc1234)"))
-            (w / "out" / "electron_summary.json").write_text("{")
-            self.assertFalse(self.b.reusable(w, text, v))  # truncated summary
+            binary = Path(tmp) / "lindhard"
+            binary.write_bytes(b"build-a")
+            summary = w / "out" / self.b.SUMMARY
+            summary_text = json.dumps({
+                "software": {"git_describe": "abc1234"},
+                "results": {"histories": 100, "yields": {"backscatter_eta": 0.2, "secondary_delta": 0.0},
+                            "front": {"fast": {"count": 1}}, "budget": {"relative_imbalance": 0.0}},
+                "physics": {"transport": {"layers": [{"elastic_model": "m"}]}},
+                "run": {"table_build_s": 0.0},
+            })
+            launches = []
+
+            def launch(inp, out):
+                launches.append(1)
+                out.mkdir(parents=True, exist_ok=True)
+                summary.write_text(summary_text)
+
+            def reused(t=text):
+                binary_id = lindhard_cli.binary_sha256(binary)
+                return lindhard_cli.run_dir(w, t, launch, self.b.SUMMARY, self.b.read_summary, w.name,
+                                            binary_id=binary_id, data_files=[elf])[1]
+
+            self.assertFalse(reused())  # nothing there
+            self.assertTrue(reused())
+            (w / lindhard_cli.MANIFEST_NAME).unlink()
+            self.assertFalse(reused())  # no manifest, as in runs from before manifests
+            summary.unlink()
+            self.assertFalse(reused())  # no summary (interrupted run)
+            self.assertTrue(reused())
+            self.assertFalse(reused(other))  # input differs
+            self.assertTrue(reused(other))
+            binary.write_bytes(b"build-b")
+            self.assertFalse(reused(other))  # other executable bytes; its results name the same git describe
+            self.assertTrue(reused(other))
+            elf.write_text("3 4\n")
+            self.assertFalse(reused(other))  # data differs
+            self.assertTrue(reused(other))
+            self.assertEqual(len(launches), 6)
 
     def test_empty_group(self):
         g = self.b.measured_group([self.ds("a", "Al", [(5000.0, 0.15)])], "Al", 10.0)

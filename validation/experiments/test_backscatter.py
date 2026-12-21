@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of the input generation of backscatter.py (#148): the baseline
-variants and the fast-secondary sensitivity inputs. Standard library only;
-no simulation is run:
+variants and the fast-secondary sensitivity inputs; and of its run reuse
+through the contract of validation/lib/lindhard_cli.py (#1046).
+Standard library only; no simulation is run:
 
     python3 validation/experiments/test_backscatter.py
 """
@@ -19,6 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import backscatter as bs  # noqa: E402
+import lindhard_cli as lc  # noqa: E402
 import se_yield  # noqa: E402
 
 
@@ -79,7 +81,12 @@ class SecondaryInputs(unittest.TestCase):
 
 
 class ReuseManifest(unittest.TestCase):
-    VERSION = "lindhard 0.0.0 (v1)"
+    """`run_one` reuses a finished run through the contract of
+    validation/lib/lindhard_cli.py (validation/README.md, "Resuming a sweep"):
+    only a run of this executable's bytes, this exact input and these
+    optical_elf bytes. The stand-in for the CLI is a throwaway script, and
+    every stand-in reports the git describe "v1", as two builds of one commit
+    do (#1046)."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -90,84 +97,151 @@ class ReuseManifest(unittest.TestCase):
         self.text = f'[x]\noptical_elf = {json.dumps(str(self.elf))}\n'
         self.work = self.root / "run"
         self.binary = self.root / "fake"
+        self.log = self.root / "launches"
 
-    def fake(self, code: int = 0, write_summary: bool = True, pre: str = ""):
+    def fake(self, code: int = 0, write_summary: bool = True, pre: str = "", eta: float = 0.5) -> str:
+        """A new stand-in executable; returns what `main` passes `run_one` for
+        `--reuse`: the SHA-256 of its bytes."""
         summary = '{"software":{"git_describe":"v1"},"results":{"histories":100,' \
-                  '"yields":{"backscatter_eta":0.5,"secondary_delta":0.0},"front":{"fast":{"count":1}},' \
+                  f'"yields":{{"backscatter_eta":{eta},"secondary_delta":0.0}},' \
+                  '"front":{"fast":{"count":1}},' \
                   '"budget":{"relative_imbalance":0.0}},"physics":{"transport":{"layers":[{"elastic_model":"m"}]}},' \
                   '"run":{"table_build_s":0.0}}'
-        body = f'mkdir -p "$4"\n' + (f"echo '{summary}' > \"$4/electron_summary.json\"\n" if write_summary else "")
+        body = f'mkdir -p "$4"\necho run >> {json.dumps(str(self.log))}\n' + (
+            f"echo '{summary}' > \"$4/{bs.SUMMARY}\"\n" if write_summary else "")
         self.binary.write_text(f"#!/bin/sh\n{pre}{body}exit {code}\n")
         self.binary.chmod(self.binary.stat().st_mode | stat.S_IXUSR)
+        return lc.binary_sha256(self.binary)
 
-    def run_it(self, reuse=VERSION):
-        return bs.run_one(self.binary, self.text, self.work, None, reuse)
+    def launches(self) -> int:
+        return len(self.log.read_text().splitlines()) if self.log.exists() else 0
+
+    def run_it(self, binary_id):
+        return bs.run_one(self.binary, binary_id, self.text, self.work, None)
+
+    def manifest(self) -> Path:
+        return self.work / lc.MANIFEST_NAME
 
     def test_unchanged_reused(self):
-        self.fake()
-        self.run_it()
-        self.assertTrue(bs.reusable(self.work, self.text, self.VERSION))
+        binary_id = self.fake()
+        self.run_it(binary_id)
         self.binary.unlink()  # a rerun would fail now
-        self.assertEqual(self.run_it()["histories"], 100)
+        self.assertEqual(self.run_it(binary_id)["histories"], 100)
+        self.assertEqual(self.launches(), 1)
 
-    def test_edited_elf_not_reusable(self):
-        self.fake()
-        self.run_it()
+    def test_same_describe_different_executable_reruns(self):
+        self.run_it(self.fake())      # build A
+        build_b = self.fake(code=1)   # build B: other bytes, same version text; it fails if launched
+        with self.assertRaises(SystemExit):
+            self.run_it(build_b)
+        self.assertEqual(self.launches(), 2)
+
+    def test_rebuilt_executable_reports_its_own_result(self):
+        self.assertEqual(self.run_it(self.fake(eta=0.25))["eta"], 0.25)
+        # Another build of the same commit reports another coefficient.
+        self.assertEqual(self.run_it(self.fake(eta=0.75))["eta"], 0.75)
+        self.assertEqual(self.launches(), 2)
+
+    def test_changed_input_reruns(self):
+        binary_id = self.fake()
+        self.run_it(binary_id)
+        self.text += "x = 1\n"
+        self.run_it(binary_id)
+        self.assertEqual(self.launches(), 2)
+
+    def test_edited_elf_reruns(self):
+        binary_id = self.fake()
+        self.run_it(binary_id)
         self.elf.write_bytes(b"data-2")
-        self.assertFalse(bs.reusable(self.work, self.text, self.VERSION))
+        self.run_it(binary_id)
+        self.assertEqual(self.launches(), 2)
 
-    def test_missing_elf_not_reusable(self):
-        self.fake()
-        self.run_it()
+    def test_missing_elf_is_an_error(self):
+        binary_id = self.fake()
+        self.run_it(binary_id)
         self.elf.unlink()
-        self.assertFalse(bs.reusable(self.work, self.text, self.VERSION))
+        with self.assertRaises(SystemExit):
+            self.run_it(binary_id)
+        self.assertEqual(self.launches(), 1)  # never launched
 
-    def test_missing_malformed_stale_manifest(self):
-        self.fake()
-        self.run_it()
-        m = self.work / bs.MANIFEST
-        good = m.read_text()
-        for bad in ("{not json", "[]", '{"version": 99, "optical_elf": {}}', '{"version": 1}',
-                    json.dumps({"version": 1, "optical_elf": {str(self.elf): "0" * 64}})):
-            m.write_text(bad)
-            self.assertFalse(bs.reusable(self.work, self.text, self.VERSION), bad)
-        m.unlink()
-        self.assertFalse(bs.reusable(self.work, self.text, self.VERSION))
-        m.write_text(good)
-        self.assertTrue(bs.reusable(self.work, self.text, self.VERSION))
+    def test_missing_malformed_obsolete_manifest_reruns(self):
+        binary_id = self.fake()
+        self.run_it(binary_id)
+        m = self.manifest()
+        good = json.loads(m.read_text())
+        wrong_hash, wrong_elf = "0" * 64, [{"path": str(self.elf), "sha256": "0" * 64}]
+        bad = [None, "{not json", "[]",
+               json.dumps({**good, "manifest_version": 99}),
+               json.dumps({**good, "complete": False}),
+               json.dumps({**good, "binary_sha256": wrong_hash}),
+               json.dumps({**good, "input_sha256": wrong_hash}),
+               json.dumps({**good, "data_files": wrong_elf}),
+               json.dumps({**good, "summary": "summary.json"}),
+               json.dumps({k: v for k, v in good.items() if k != "summary_sha256"})]
+        for n, text in enumerate(bad, 2):
+            if text is None:
+                m.unlink()
+            else:
+                m.write_text(text)
+            self.run_it(binary_id)
+            self.assertEqual(self.launches(), n, text)
+        m.write_text(json.dumps(good))
+        self.run_it(binary_id)
+        self.assertEqual(self.launches(), len(bad) + 1)
+
+    def test_altered_summary_reruns(self):
+        binary_id = self.fake()
+        self.run_it(binary_id)
+        summary = self.work / "out" / bs.SUMMARY
+        summary.write_text(summary.read_text() + " ")  # bytes differ from the manifest
+        self.run_it(binary_id)
+        self.assertEqual(self.launches(), 2)
 
     def test_failed_rerun_leaves_no_manifest(self):
-        self.fake()
-        self.run_it()
+        binary_id = self.fake()
+        self.run_it(binary_id)
         self.elf.write_bytes(b"data-2")
         self.fake(code=1)
         with self.assertRaises(SystemExit):
-            self.run_it()
-        self.assertFalse((self.work / bs.MANIFEST).exists())
-        self.assertFalse(bs.reusable(self.work, self.text, self.VERSION))
+            self.run_it(binary_id)
+        self.assertFalse(self.manifest().exists())
+        self.elf.write_bytes(b"data-1")
+        self.run_it(self.fake())  # the first run's outputs are not certified: it launches
+        self.assertEqual(self.launches(), 3)
 
     def test_rerun_after_edit_rewrites_manifest(self):
-        self.fake()
-        self.run_it()
+        binary_id = self.fake()
+        self.run_it(binary_id)
         self.elf.write_bytes(b"data-2")
-        self.run_it()
-        self.assertTrue(bs.reusable(self.work, self.text, self.VERSION))
+        self.run_it(binary_id)
+        self.run_it(binary_id)
+        self.assertEqual(self.launches(), 2)
 
     def test_elf_edited_during_run_writes_no_manifest(self):
         # The CLI "reads" data-1, the file becomes data-2 mid-run, the CLI
         # exits 0: the result must not be recorded as a run of data-2.
-        self.fake(pre=f"printf data-2 > {json.dumps(str(self.elf))}\n")
+        binary_id = self.fake(pre=f"printf data-2 > {json.dumps(str(self.elf))}\n")
         with self.assertRaises(SystemExit):
-            self.run_it()
+            self.run_it(binary_id)
         self.assertEqual(self.elf.read_bytes(), b"data-2")
-        self.assertFalse((self.work / bs.MANIFEST).exists())
-        self.assertFalse(bs.reusable(self.work, self.text, self.VERSION))
+        self.assertFalse(self.manifest().exists())
+        self.run_it(self.fake())
+        self.assertEqual(self.launches(), 2)
 
-    def test_manifest_holds_pre_run_prints(self):
-        self.fake()
-        self.run_it()
-        m = json.loads((self.work / bs.MANIFEST).read_text())
-        self.assertEqual(m["optical_elf"], bs.elf_fingerprints(self.text))
+    def test_incomplete_summary_publishes_nothing(self):
+        binary_id = self.fake(write_summary=False)
+        with self.assertRaises(SystemExit):
+            self.run_it(binary_id)
+        self.assertFalse(self.manifest().exists())
+
+    def test_manifest_records_the_run(self):
+        binary_id = self.fake()
+        self.run_it(binary_id)
+        m = json.loads(self.manifest().read_text())
+        self.assertEqual(m["binary_sha256"], binary_id)
+        self.assertEqual(m["data_files"], [{"path": str(self.elf), "sha256": lc.sha256_file(self.elf)}])
+        self.assertEqual(m["summary"], bs.SUMMARY)
+        self.assertEqual(m["git_describe"], "v1")  # provenance only
 
 
 if __name__ == "__main__":

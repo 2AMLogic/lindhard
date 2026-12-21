@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Tests of the completion-manifest resume contract in lindhard_cli.run
-(validation/README.md, "Resuming a sweep") and of the file fingerprinting both
-level-2 runners share (#778). Temporary files and a mocked subprocess only;
-standard library only:
+"""Tests of the run-reuse contract in lindhard_cli (`run_dir`, which `run`
+uses for the ion problems; validation/README.md, "Resuming a sweep") and of
+the file fingerprinting both level-2 runners share (#778). Temporary files and
+a mocked subprocess only; standard library only:
 
     python3 validation/lib/test_lindhard_cli.py
 """
@@ -110,6 +110,36 @@ class ResumeContract(Fixture):
     def test_unreadable_binary_is_an_error(self):
         with self.assertRaises(SystemExit):
             lc.binary_sha256(self.tmp / "absent")
+
+    def test_data_edited_during_run_publishes_nothing(self):
+        # lindhard "reads" the table, the file changes while it runs, it exits
+        # 0: the result is not reported and not certified as a run of either.
+        t = self.tmp / "t.toml"
+        t.write_text("a")
+        fake = self.fake
+
+        def editing(argv, **kw):
+            t.write_text("b")
+            return fake(argv, **kw)
+
+        with mock.patch.object(lc.subprocess, "run", editing), self.assertRaises(SystemExit):
+            lc.run(problem([t]), self.work, self.exe, binary_id=lc.binary_sha256(self.exe))
+        self.assertFalse((self.work / lc.MANIFEST_NAME).exists())
+
+    def test_manifest_records_the_fingerprints_and_the_summary(self):
+        t = self.tmp / "t.toml"
+        t.write_text("a")
+        p = problem([t])
+        self.go(p)
+        m = json.loads((self.work / lc.MANIFEST_NAME).read_text())
+        self.assertEqual(m, {
+            "manifest_version": 1,
+            "complete": True,
+            **lc.fingerprints(lc.to_toml(p), lc.binary_sha256(self.exe), [t]),
+            "summary": "summary.json",
+            "summary_sha256": lc.sha256_file(self.work / "out" / "summary.json"),
+            "git_describe": "v0-dirty",  # provenance only
+        })
 
     def test_missing_malformed_obsolete_manifest_is_a_miss(self):
         self.go()

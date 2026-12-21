@@ -3,7 +3,8 @@
 Standard library only. A *problem* is a plain dict (see
 `validation/oracles/problems.json` for the schema); this module turns it into
 a `lindhard` TOML input (schema: docs/cli.md), runs it, and reads back the
-summary metrics from `summary.json`.
+summary metrics from `summary.json`. It also holds the run-reuse contract the
+resumable sweeps share (`run_dir`; validation/README.md, "Resuming a sweep").
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Callable, Iterable
 
 REPO = Path(__file__).resolve().parents[2]
 RUNS = REPO / "validation" / "oracle-runs"  # gitignored (CONTRIBUTING.md, Oracles)
@@ -94,6 +96,8 @@ def to_toml(problem: dict) -> str:
     return "\n".join(lines)
 
 
+INPUT_NAME = "input.toml"
+OUT_NAME = "out"
 MANIFEST_NAME = "manifest.json"
 MANIFEST_VERSION = 1
 
@@ -111,19 +115,20 @@ def sha256_file(path: Path) -> str:
 
 
 def binary_sha256(binary: Path) -> str:
-    """The executable's SHA-256. Compute once per sweep and pass it to `run`
-    as `binary_id`; it is the build identity (a git description is not)."""
+    """The executable's SHA-256. Compute once per sweep and pass it to `run_dir`
+    as `binary_id` (`run` forwards it); it is the build identity (a git
+    description is not)."""
     return sha256_file(Path(binary))
 
 
-def _fingerprints(problem: dict, text: str, binary_id: str) -> dict:
-    """What a reusable result depends on: executable, input, referenced tables."""
+def fingerprints(text: str, binary_id: str, data_files: Iterable[Path | str] = ()) -> dict:
+    """What a reusable result depends on: the executable (`binary_id`, the
+    SHA-256 of its bytes), the input text and every referenced data file, by
+    path and by the SHA-256 of its bytes."""
     return {
         "binary_sha256": binary_id,
         "input_sha256": hashlib.sha256(text.encode()).hexdigest(),
-        "stopping_tables": [
-            {"path": str(t), "sha256": sha256_file(Path(t))} for t in problem.get("stopping_tables") or []
-        ],
+        "data_files": [{"path": str(p), "sha256": sha256_file(Path(p))} for p in data_files],
     }
 
 
@@ -141,28 +146,91 @@ def _read_summary(path: Path) -> dict | None:
     return s
 
 
-def _reusable_summary(workdir: Path, inp: Path, out: Path, text: str, want: dict) -> dict | None:
-    """The completed summary if the manifest, the current fingerprints and the
-    summary all agree; any missing, malformed or obsolete piece is a miss."""
+def reusable(workdir: Path, text: str, summary_name: str,
+             read_summary: Callable[[Path], dict | None], want: dict) -> dict | None:
+    """The summary of the finished run in `workdir` if it is still this run,
+    else None; any missing, malformed or obsolete piece is a miss.
+
+    `want` is what the caller needs now (`fingerprints`). The stored
+    `input.toml` must equal `text`; `manifest.json` must be a complete manifest
+    of this version that records exactly `want` and names `out/<summary_name>`;
+    that file must have the recorded hash and be complete enough to read
+    (`read_summary`)."""
+    inp, summary = workdir / INPUT_NAME, workdir / OUT_NAME / summary_name
     try:
         m = json.loads((workdir / MANIFEST_NAME).read_text())
         if (
             not isinstance(m, dict)
             or m.get("manifest_version") != MANIFEST_VERSION
             or m.get("complete") is not True
+            or m.get("summary") != summary_name
             or any(m.get(k) != v for k, v in want.items())
             or inp.read_text() != text
         ):
             return None
-        raw = (out / "summary.json").read_bytes()
+        raw = summary.read_bytes()
     except (OSError, ValueError):
         return None
     if hashlib.sha256(raw).hexdigest() != m.get("summary_sha256"):
         return None
-    s = _read_summary(out / "summary.json")
+    s = read_summary(summary)
     if s is None or s["software"]["git_describe"] != m.get("git_describe"):
         return None
     return s
+
+
+def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summary_name: str,
+            read_summary: Callable[[Path], dict | None], label: str, binary_id: str | None = None,
+            data_files: Iterable[Path | str] = ()) -> tuple[dict, bool]:
+    """Make a `lindhard` run in `workdir`, reusing the finished one there when
+    the contract allows; return its summary and whether it was reused.
+
+    The run directory holds the input `input.toml` (written from `text`), the
+    output directory `out/` and its summary `out/<summary_name>`. `launch(inp,
+    out)` runs the command that produces them and reports its own failure;
+    `label` names the run in this contract's error messages.
+
+    `binary_id`: the executable's SHA-256 (`binary_sha256`, computed once per
+    sweep). If given, the finished run is reused instead of rerun only when
+    `manifest.json` records this executable, this exact input and the same
+    bytes of every file in `data_files` (`reusable`). The manifest is removed
+    before a rerun and written only after the run succeeded and its summary
+    was read, so a failed or interrupted rerun never leaves a reusable
+    manifest. The data files are hashed again after the run, and one that
+    changed meanwhile is an error: the result was computed from the earlier
+    bytes or from a mixture, so it is neither reported nor certified. The
+    summary's `git_describe` is recorded as provenance only. Without
+    `binary_id` the run is always executed and no manifest is kept."""
+    out = workdir / OUT_NAME
+    inp, manifest, summary = workdir / INPUT_NAME, workdir / MANIFEST_NAME, out / summary_name
+    want = fingerprints(text, binary_id, data_files) if binary_id is not None else None
+    if want is not None:
+        s = reusable(workdir, text, summary_name, read_summary, want)
+        if s is not None:
+            return s, True
+    workdir.mkdir(parents=True, exist_ok=True)
+    manifest.unlink(missing_ok=True)  # invalidate before touching the outputs
+    inp.write_text(text)
+    launch(inp, out)
+    s = read_summary(summary)
+    if s is None:
+        die(f"lindhard produced no complete {summary_name} for {label}")
+    if want is not None:
+        for f in want["data_files"]:
+            if sha256_file(Path(f["path"])) != f["sha256"]:
+                die(f"{f['path']} changed during the run of {label}; no manifest written, rerun it")
+        record = {
+            "manifest_version": MANIFEST_VERSION,
+            "complete": True,
+            **want,
+            "summary": summary_name,
+            "summary_sha256": sha256_file(summary),
+            "git_describe": s["software"]["git_describe"],  # provenance only
+        }
+        tmp = workdir / (MANIFEST_NAME + ".tmp")
+        tmp.write_text(json.dumps(record, indent=2) + "\n")
+        os.replace(tmp, manifest)
+    return s, False
 
 
 def run(problem: dict, workdir: Path, binary: Path | None = None, binary_id: str | None = None) -> dict:
@@ -170,45 +238,19 @@ def run(problem: dict, workdir: Path, binary: Path | None = None, binary_id: str
 
     `binary_id`: the executable's SHA-256 (`binary_sha256`, computed once per
     sweep). If given, an earlier run in `workdir` is reused instead of rerun
-    only when `workdir/manifest.json` records this executable, this exact
-    input and the same bytes of every referenced stopping table, and the
-    summary it names is complete and unchanged. The manifest is removed before
-    a rerun and written only after the run succeeded and its summary was read,
-    so a failed or interrupted rerun never leaves a reusable manifest. The
-    summary's `git_describe` is recorded as provenance only. Without
-    `binary_id` the run is always executed and no manifest is kept."""
+    under the contract of `run_dir`, with every `stopping_tables` entry of the
+    problem as a referenced data file. Without `binary_id` the run is always
+    executed."""
     binary = binary or lindhard_binary()
-    workdir.mkdir(parents=True, exist_ok=True)
-    inp = workdir / "input.toml"
     text = to_toml(problem)
-    out = workdir / "out"
-    manifest = workdir / MANIFEST_NAME
-    want = _fingerprints(problem, text, binary_id) if binary_id is not None else None
-    s = _reusable_summary(workdir, inp, out, text, want) if want is not None else None
-    if s is None:
-        manifest.unlink(missing_ok=True)  # invalidate before touching the outputs
-        inp.write_text(text)
-        proc = subprocess.run(
-            [str(binary), "run", str(inp), "--out", str(out)],
-            capture_output=True,
-            text=True,
-        )
+
+    def launch(inp: Path, out: Path) -> None:
+        proc = subprocess.run([str(binary), "run", str(inp), "--out", str(out)], capture_output=True, text=True)
         if proc.returncode != 0:
             die(f"lindhard failed on {problem['id']}:\n{proc.stderr}")
-        s = _read_summary(out / "summary.json")
-        if s is None:
-            die(f"lindhard produced no complete summary.json for {problem['id']}")
-        if want is not None:
-            record = {
-                "manifest_version": MANIFEST_VERSION,
-                "complete": True,
-                **want,
-                "summary_sha256": sha256_file(out / "summary.json"),
-                "git_describe": s["software"]["git_describe"],  # provenance
-            }
-            tmp = workdir / (MANIFEST_NAME + ".tmp")
-            tmp.write_text(json.dumps(record, indent=2) + "\n")
-            os.replace(tmp, manifest)
+
+    s, _ = run_dir(workdir, text, launch, "summary.json", _read_summary, problem["id"],
+                   binary_id=binary_id, data_files=problem.get("stopping_tables") or [])
     r = s["results"]
     sputtered = r["recoils"]["sputtered"]
     return {
