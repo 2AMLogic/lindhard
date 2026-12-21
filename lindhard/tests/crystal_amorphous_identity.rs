@@ -18,6 +18,9 @@
 //!   gained the NRT and Kinchin-Pease depth histograms (#640). That change
 //!   only adds serialised fields: with those two fields excluded from the
 //!   JSON, the previous digests still matched, so transport is unchanged.
+//!   Adding the ion and recoil energy profiles (#1048) also changed both
+//!   digests. Omitting only `EnergyProfileReport::split` from serialisation
+//!   reproduced both pre-#1048 digests.
 //!   They were recorded on x86_64 Linux; libm
 //!   `exp`/`ln`/`pow`/trigonometry differ in the last bit on other targets
 //!   (macOS, aarch64 Linux), so the serialised floats, and the digests, are
@@ -100,7 +103,7 @@ fn b_5kev_si_example_is_unchanged() {
     cfg.seed = 1;
     let d = digest(&stack, 5, 5.0e3, cfg, 3000);
     assert_eq!(
-        d, "1e717abe2512a33b4851765638df133c7404d57e3afe1b75f85ed28c46e9f088",
+        d, "4edbbb97a75c065fa28a6861e09aae0f7217238c8fd9a5bba1da63adee2ed950",
         "amorphous B 5 keV Si report changed"
     );
 }
@@ -115,7 +118,7 @@ fn all_optional_branches_are_unchanged() {
     cfg.weak_collisions = 2;
     let d = digest(&stack, 18, 2.0e3, cfg, 1500);
     assert_eq!(
-        d, "a574a38e714d56bce35bd7b1362175030f0e42846278661a50c33796f83ae13d",
+        d, "7c3d15536dc76d0e9e474526b1222ebd89f1e5ca1586a24588ee453e14e8ecea",
         "amorphous multi-branch report changed"
     );
 }
