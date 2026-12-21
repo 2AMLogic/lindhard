@@ -435,6 +435,28 @@ fn a_run_made_before_the_energy_profile_was_split_leaves_out_ioniz_txt() {
 }
 
 #[test]
+fn rejects_each_inconsistent_split_density_before_writing() {
+    let dir = scratch("export-split-density");
+    assert!(run(&dir, &film(true), 2).status.success());
+    let path = dir.join("energy_split_profile.csv");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let first_bin = original.lines().nth(1).unwrap();
+    for column in 6..10 {
+        let mut fields: Vec<_> = first_bin.split(',').collect();
+        fields[column] = "1000000";
+        std::fs::write(&path, original.replacen(first_bin, &fields.join(","), 1)).unwrap();
+        let o = export(&dir);
+        assert!(!o.status.success(), "accepted density in column {column}");
+        let err = text(&o);
+        assert!(
+            err.contains(&format!("line 2: density 1000000 in column {}", column + 1)),
+            "{err}"
+        );
+        assert!(srim_files(&dir).is_empty());
+    }
+}
+
+#[test]
 fn a_split_profile_that_is_not_the_run_s_is_refused() {
     let dir = scratch("export-other-split");
     assert!(run(&dir, &film(true), 2).status.success());

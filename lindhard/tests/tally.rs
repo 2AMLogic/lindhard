@@ -438,7 +438,7 @@ fn energy_profiles_close_against_the_budget() {
 /// recoil part of each profile is the all-particle profile.
 fn assert_energy_split_sums(r: &IonReport) {
     let e = &r.energy;
-    let s = &e.split;
+    let s = e.split.as_ref().unwrap();
     let tol = 1e-9 * r.budget.incident;
     for ((ion, recoil), all) in [
         (&s.electronic_by_ions, &s.electronic_by_recoils),
@@ -461,12 +461,26 @@ fn assert_energy_split_sums(r: &IonReport) {
 }
 
 #[test]
+fn saved_ion_reports_without_an_energy_split_are_readable() {
+    let (report, _) = run_ion(&Stack::semi_infinite(si()), 5, 3e3, 3, 2.0, 1);
+    let mut legacy = serde_json::to_value(&report).unwrap();
+    assert!(legacy["energy"]
+        .as_object_mut()
+        .unwrap()
+        .remove("split")
+        .is_some());
+    let restored: IonReport = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(restored.energy.split.is_none());
+    assert_eq!(serde_json::to_value(restored).unwrap(), legacy);
+}
+
+#[test]
 fn energy_profiles_split_into_ion_and_recoil_parts() {
     // A self-ion cascade: both the beam particle and the recoils lose energy
     // to the electrons and leave energy in the lattice.
     let stack = Stack::semi_infinite(si());
     let (r, _) = run_ion(&stack, 14, 5e3, 400, 2.0, 2);
-    let s = &r.energy.split;
+    let s = r.energy.split.as_ref().unwrap();
     assert_energy_split_sums(&r);
     assert!(s.electronic_by_ions.total() > 0.0 && s.electronic_by_recoils.total() > 0.0);
     assert!(s.lattice_by_ions.total() > 0.0 && s.lattice_by_recoils.total() > 0.0);
@@ -480,14 +494,15 @@ fn energy_profiles_split_into_ion_and_recoil_parts() {
     assert_energy_split_sums(&r2);
     let (r3, _) = run_ion(&stack, 5, 4e4, 100, 2.0, 2);
     assert_energy_split_sums(&r3);
-    assert!(r3.energy.split.electronic_by_ions.overflow > 0.0);
-    assert!(r3.energy.split.lattice_by_recoils.overflow > 0.0);
+    let split = r3.energy.split.as_ref().unwrap();
+    assert!(split.electronic_by_ions.overflow > 0.0);
+    assert!(split.lattice_by_recoils.overflow > 0.0);
 }
 
 #[test]
 fn without_followed_recoils_the_recoil_part_of_the_ionization_is_empty() {
     let r = run_pka_only(1);
-    let s = &r.energy.split;
+    let s = r.energy.split.as_ref().unwrap();
     assert_energy_split_sums(&r);
     assert_eq!(s.electronic_by_recoils.sums.iter().sum::<f64>(), 0.0);
     assert_eq!(

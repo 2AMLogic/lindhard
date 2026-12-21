@@ -275,6 +275,9 @@ a value comes from.
   every bin.
 - **Units.** The run writes nm and eV per ion per nm; the file has Å and eV
   per ion per Å: Å = nm × 10 and per Å = per nm ÷ 10.
+  Before writing, the export checks each of the four densities in every
+  depth bin against its energy in eV divided by the history count and bin
+  width in nm, allowing for floating-point rounding.
 - **The rows.** The chapter collects the loss for its viewing window in
   100 channels (p. 9-25); lindhard writes the depth grid of the run
   (`tally.depth_bin_nm`, `tally.depth_bins`), every bin including the last.

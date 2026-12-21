@@ -171,9 +171,10 @@ pub fn energy_csv(r: &IonReport) -> String {
 /// its all-particle column in `energy_profile.csv` (`electronic_ev`,
 /// `lattice_ev`) up to floating-point rounding. `*_by_recoils_ev` is energy
 /// lost by recoil atoms, not the transfer to primary knock-on atoms
-/// (`recoil_ev` in `energy_profile.csv`).
-pub fn energy_split_csv(r: &IonReport) -> String {
-    let s = &r.energy.split;
+/// (`recoil_ev` in `energy_profile.csv`). Returns `None` for saved reports
+/// that predate the split.
+pub fn energy_split_csv(r: &IonReport) -> Option<String> {
+    let s = r.energy.split.as_ref()?;
     let n = r.histories;
     let b = &s.electronic_by_ions.binning;
     let w = b.width() / NM;
@@ -229,7 +230,7 @@ pub fn energy_split_csv(r: &IonReport) -> String {
         o[3]
     )
     .unwrap();
-    out
+    Some(out)
 }
 
 /// `nrt_profile.csv`: NRT and Kinchin-Pease displacement estimates by depth of

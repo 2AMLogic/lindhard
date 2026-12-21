@@ -367,7 +367,13 @@ impl RunResult {
     /// the all-particle profile of `energy_profile` up to rounding.
     #[getter]
     fn energy_split<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let s = &self.sim.report.energy.split;
+        let s = self
+            .sim
+            .report
+            .energy
+            .split
+            .as_ref()
+            .ok_or_else(|| errors::run(&"the report has no ion/recoil energy split"))?;
         let n = self.sim.report.histories;
         let d = PyDict::new(py);
         for (k, h) in [

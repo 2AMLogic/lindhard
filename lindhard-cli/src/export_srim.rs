@@ -110,11 +110,7 @@ impl Export {
         let split = match summary.files.energy_split_profile.as_deref() {
             Some(name) => {
                 let text = read_listed(dir, name)?;
-                Some(parse_energy_split(
-                    &text,
-                    &shown(dir, name),
-                    &summary.input.tally,
-                )?)
+                Some(parse_energy_split(&text, &shown(dir, name), &summary)?)
             }
             None => None,
         };
@@ -539,7 +535,7 @@ fn split_header() -> &'static str {
 /// Reads `energy_split_profile.csv`: a body row per depth bin, then the
 /// underflow row (`depth_lo_nm = -inf`) and the overflow row
 /// (`depth_hi_nm = inf`), as `energy_profile.csv` is laid out.
-fn parse_energy_split(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<SplitBin>> {
+fn parse_energy_split(text: &str, what: &str, summary: &Summary) -> Result<Vec<SplitBin>> {
     let mut lines = text.lines();
     if lines.next() != Some(split_header()) {
         bail!(
@@ -547,6 +543,7 @@ fn parse_energy_split(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<Sp
             split_header()
         );
     }
+    let grid = &summary.input.tally;
     if grid.depth_bins == 0 || !grid.depth_bin_nm.is_finite() || grid.depth_bin_nm <= 0.0 {
         bail!("{what}: invalid depth grid in summary.json");
     }
@@ -571,8 +568,16 @@ fn parse_energy_split(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<Sp
             finite(f[5], &at)?,
         ];
         let below = f[0] == "-inf";
+        let lo_nm = if below {
+            f64::NEG_INFINITY
+        } else {
+            finite(f[0], &at)?
+        };
         let hi = number(f[1], &at)?;
-        let above = hi.is_infinite();
+        if hi.is_nan() || hi < lo_nm {
+            bail!("{at}: the upper edge {hi} is not at or above the lower edge {lo_nm}");
+        }
+        let above = hi == f64::INFINITY;
         let empty = f[6..].iter().all(|d| d.is_empty());
         // Only the two rows outside the grid have empty densities.
         if empty != (below || above) {
@@ -584,17 +589,18 @@ fn parse_energy_split(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<Sp
         let per_nm = if empty {
             None
         } else {
-            Some([
-                finite(f[6], &at)?,
-                finite(f[7], &at)?,
-                finite(f[8], &at)?,
-                finite(f[9], &at)?,
-            ])
-        };
-        let lo_nm = if below {
-            f64::NEG_INFINITY
-        } else {
-            finite(f[0], &at)?
+            let mut densities = [0.0; 4];
+            for (k, density) in densities.iter_mut().enumerate() {
+                *density = finite(f[6 + k], &at)?;
+                let expected =
+                    output::energy_density(ev[k], summary.results.histories, grid.depth_bin_nm);
+                // The writer converts the bin width from metres back to nm.
+                let tolerance = 8.0 * f64::EPSILON * expected.abs();
+                if !expected.is_finite() || (*density - expected).abs() > tolerance {
+                    bail!("{at}: density {density} in column {} disagrees with the expected {expected} eV/ion/nm", 7 + k);
+                }
+            }
+            Some(densities)
         };
         if below || above {
             // Both come after every bin, the underflow row first.
@@ -611,12 +617,8 @@ fn parse_energy_split(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<Sp
             } else {
                 overflow = true;
             }
-        } else {
-            // Body row `i` is bin `i`.
-            let hi = finite(f[1], &at)?;
-            if !matches_edge(lo_nm, i) || !matches_edge(hi, i + 1) {
-                bail!("{at}: depth edges disagree with the grid in summary.json");
-            }
+        } else if !matches_edge(lo_nm, i) || !matches_edge(hi, i + 1) {
+            bail!("{at}: depth edges disagree with the grid in summary.json");
         }
         bins.push(SplitBin { lo_nm, ev, per_nm });
     }
@@ -1568,7 +1570,7 @@ mod tests {
     }
 
     fn split() -> Vec<SplitBin> {
-        parse_energy_split(SPLIT, "energy_split_profile.csv", &summary().input.tally)
+        parse_energy_split(SPLIT, "energy_split_profile.csv", &summary())
             .expect("the fixture parses")
     }
 
@@ -1782,8 +1784,8 @@ mod tests {
 
     #[test]
     fn energy_split_profile_is_checked_against_the_grid_and_the_summary() {
-        let grid = summary().input.tally;
-        check_energy_split(Path::new("/never/written"), &summary(), Some(&split())).unwrap();
+        let run = summary();
+        check_energy_split(Path::new("/never/written"), &run, Some(&split())).unwrap();
         for (bad, complaint) in [
             (
                 SPLIT.replace("0.0,10.0,30.0,12.0", "0.0,11.0,30.0,12.0"),
@@ -1799,6 +1801,7 @@ mod tests {
                 SPLIT.replace("-inf,0.0,0.0,0.0,0.0,0.0,,,,\n", ""),
                 "follow the depth bins",
             ),
+            (SPLIT.replace("30.0,inf,", "30.0,-inf,"), "upper edge"),
             (
                 SPLIT.replace(
                     "30.0,inf,6.0,0.0,0.0,3.0,,,,",
@@ -1831,7 +1834,7 @@ mod tests {
                 "comma-separated fields",
             ),
         ] {
-            let e = parse_energy_split(&bad, "split", &grid)
+            let e = parse_energy_split(&bad, "split", &run)
                 .unwrap_err()
                 .to_string();
             assert!(e.contains(complaint), "{complaint}: {e}");

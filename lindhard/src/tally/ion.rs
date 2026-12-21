@@ -499,12 +499,12 @@ impl IonTally {
             electronic: self.electronic_energy.clone(),
             lattice: self.lattice_energy.clone(),
             recoil: self.recoil_energy.clone(),
-            split: EnergySplitReport {
+            split: Some(EnergySplitReport {
                 electronic_by_ions: self.electronic_by_ions.clone(),
                 electronic_by_recoils: self.electronic_by_recoils.clone(),
                 lattice_by_ions: self.lattice_by_ions.clone(),
                 lattice_by_recoils: self.lattice_by_recoils.clone(),
-            },
+            }),
         };
         IonReport {
             histories: h,
@@ -788,7 +788,9 @@ pub struct EnergyProfileReport {
     pub recoil: WeightedHistogram,
     /// The electronic and the lattice profile again, each split into the
     /// part lost by the beam particles and the part lost by the recoils.
-    pub split: EnergySplitReport,
+    /// Present for every new run. Older saved reports lack this breakdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split: Option<EnergySplitReport>,
 }
 
 /// Who lost the energy of [`EnergyProfileReport`]: the beam particle of a
