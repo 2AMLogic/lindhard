@@ -105,12 +105,46 @@ pub fn run_particles_range<T, N, H, M>(
     chunk_size: u64,
     new_tally: N,
     history: H,
-    mut merge: M,
+    merge: M,
 ) -> T
 where
     T: Send,
     N: Fn() -> T + Sync,
     H: Fn(&mut T, &mut ParticleRng, u64) + Sync,
+    M: FnMut(&mut T, T),
+{
+    let history = |t: &mut T, rng: &mut ParticleRng, i| {
+        history(t, rng, i);
+        Ok::<(), std::convert::Infallible>(())
+    };
+    try_run_particles_range(
+        seed,
+        first_index,
+        n_particles,
+        chunk_size,
+        new_tally,
+        history,
+        merge,
+    )
+    .expect("infallible history")
+}
+
+/// Fallible histories with the same streams, chunk boundaries and merge order as
+/// [`run_particles_range`]. Return the first failing history in particle order.
+pub(crate) fn try_run_particles_range<T, E, N, H, M>(
+    seed: u64,
+    first_index: u64,
+    n_particles: u64,
+    chunk_size: u64,
+    new_tally: N,
+    history: H,
+    mut merge: M,
+) -> Result<T, E>
+where
+    T: Send,
+    E: Send,
+    N: Fn() -> T + Sync,
+    H: Fn(&mut T, &mut ParticleRng, u64) -> Result<(), E> + Sync,
     M: FnMut(&mut T, T),
 {
     let batch_len = rayon::current_num_threads().saturating_mul(BATCH_CHUNKS_PER_WORKER);
@@ -147,7 +181,7 @@ const BATCH_CHUNKS_PER_WORKER: usize = 4;
 /// collect-all-then-fold driver would, and at most `batch_len` chunk tallies
 /// (plus the total) are alive at any time.
 #[allow(clippy::too_many_arguments)]
-fn run_chunk_batches<T, N, H, M>(
+fn run_chunk_batches<T, E, N, H, M>(
     seed: u64,
     first_index: u64,
     n_particles: u64,
@@ -156,11 +190,12 @@ fn run_chunk_batches<T, N, H, M>(
     new_tally: &N,
     history: &H,
     merge: &mut M,
-) -> T
+) -> Result<T, E>
 where
+    E: Send,
     T: Send,
     N: Fn() -> T + Sync,
-    H: Fn(&mut T, &mut ParticleRng, u64) + Sync,
+    H: Fn(&mut T, &mut ParticleRng, u64) -> Result<(), E> + Sync,
     M: FnMut(&mut T, T),
 {
     let chunk = chunk_size.max(1);
@@ -170,7 +205,7 @@ where
     let mut batch_start = 0;
     while batch_start < n_chunks {
         let batch_end = batch_start.saturating_add(batch_len).min(n_chunks);
-        let partials: Vec<T> = (batch_start..batch_end)
+        let partials: Vec<Result<T, E>> = (batch_start..batch_end)
             .into_par_iter()
             .map(|c| {
                 let mut tally = new_tally();
@@ -179,17 +214,17 @@ where
                 for k in start..end {
                     let i = first_index + k;
                     let mut rng = stream(seed, i);
-                    history(&mut tally, &mut rng, i);
+                    history(&mut tally, &mut rng, i)?;
                 }
-                tally
+                Ok(tally)
             })
             .collect(); // indexed collect preserves chunk order
         for p in partials {
-            merge(&mut total, p);
+            merge(&mut total, p?);
         }
         batch_start = batch_end;
     }
-    total
+    Ok(total)
 }
 
 #[cfg(test)]
@@ -314,9 +349,13 @@ mod tests {
                         chunk,
                         batch,
                         &Order::default,
-                        &order_history,
+                        &|t, rng, i| {
+                            order_history(t, rng, i);
+                            Ok::<(), ()>(())
+                        },
                         &mut order_merge,
-                    );
+                    )
+                    .unwrap();
                     assert_eq!(
                         got.sum.to_bits(),
                         want.sum.to_bits(),
@@ -373,7 +412,20 @@ mod tests {
         let history = |t: &mut Live, _: &mut ParticleRng, _: u64| t.count += 1;
         let mut merge = |a: &mut Live, b: Live| a.count += b.count;
         let total = pool.install(|| match batch {
-            Some(b) => run_chunk_batches(1, 0, n, chunk, b, &new, &history, &mut merge),
+            Some(b) => run_chunk_batches(
+                1,
+                0,
+                n,
+                chunk,
+                b,
+                &new,
+                &|t, rng, i| {
+                    history(t, rng, i);
+                    Ok::<(), ()>(())
+                },
+                &mut merge,
+            )
+            .unwrap(),
             None => run_particles_range(1, 0, n, chunk, new, history, merge),
         });
         let count = total.count;

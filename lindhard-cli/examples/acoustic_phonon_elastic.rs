@@ -375,7 +375,7 @@ fn main() -> Result<()> {
         _ => bail!("unknown mode {mode} (module docs)"),
     };
     let transport = Transport::with_band_structures(
-        r.stack.clone(),
+        r.stack().expect("a layered target").clone(),
         vec![LayerTables {
             elastic,
             inelastic: sim.tables[0].inelastic.clone(),

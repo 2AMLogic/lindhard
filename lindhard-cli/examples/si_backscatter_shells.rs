@@ -245,7 +245,7 @@ fn run_transport(
     threads: usize,
 ) -> Result<Run> {
     let mut transport = Transport::new(
-        r.stack.clone(),
+        r.stack().expect("a layered target").clone(),
         vec![LayerTables {
             elastic: elastic.clone(),
             inelastic: inelastic.clone(),

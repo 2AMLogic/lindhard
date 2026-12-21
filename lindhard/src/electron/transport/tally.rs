@@ -133,6 +133,11 @@ pub trait ElectronTally: Send {
     /// energy it leaves with (its vacuum energy, with the step barrier).
     fn escaped(&mut self, _at: &ElectronState, _face: Face) {}
 
+    /// An escape at a known surface normal. Defaults to the face-only hook.
+    fn escaped_surface(&mut self, at: &ElectronState, face: Face, _normal: [f64; 3]) {
+        self.escaped(at, face);
+    }
+
     /// The electron was absorbed at the back face
     /// ([`EscapeRule::FrontOnly`](super::types::EscapeRule::FrontOnly)).
     fn absorbed(&mut self, _at: &ElectronState) {}

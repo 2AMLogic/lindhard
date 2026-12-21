@@ -657,6 +657,15 @@ are published table data (origin 5, #629). Two formatting tests in
 table are synthetic. The export reads its results
 from the completed lindhard run. No SRIM program was run or read.
 
+For `IONIZ.txt` (#1048) the same file was read again on 2026-12-21, with
+the same SHA-256. The format guide quotes the title lines and one data row
+of Table 9-14 (p. 9-26), `700100.E-04 7770.18E-02 2116.60E-03`, published
+table data like the lines above, and the `IONIZ.txt` fixture test keeps the
+layout of that table: its column titles, eleven-column fields and units
+line. The sentences on phonons that keep `PHONON.txt` out of the export are
+quoted from pp. 9-26, 9-27 and 9-34 of the same file. The `IONIZ.txt`
+listing in the format guide comes from a lindhard run.
+
 ## Tuning factor sets (opt-in, #80)
 
 `[physics] tuning = "<set>"` selects a named, versioned set of

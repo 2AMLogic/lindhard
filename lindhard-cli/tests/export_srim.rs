@@ -118,12 +118,57 @@ fn range_rows(dir: &Path) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// Every SRIM-style file that exists in `dir`.
+/// Every SRIM-style file that exists in `dir`, by name.
 fn srim_files(dir: &Path) -> Vec<String> {
-    std::fs::read_dir(dir)
+    let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
         .filter(|n| n.to_ascii_lowercase().ends_with(".txt"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The rows of the `IONIZ.txt` table, depth in Å and the ionization by
+/// ions and by recoils in eV per Å per ion, parsed back.
+fn ioniz_rows(dir: &Path) -> Vec<(f64, f64, f64)> {
+    let text = std::fs::read_to_string(dir.join("IONIZ.txt")).unwrap();
+    let table = text
+        .split("  (Ang)        IONS         RECOILS\n----------- ----------- -----------\n")
+        .nth(1)
+        .unwrap();
+    table
+        .lines()
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            assert_eq!(f.len(), 3, "{l}");
+            assert!(f.iter().all(|x| is_e_format(x)), "{l}");
+            (
+                f[0].parse().unwrap(),
+                f[1].parse().unwrap(),
+                f[2].parse().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// The bin bottom in nm and ionization by ions and recoils in eV per ion
+/// per nm for each finite row of `energy_split_profile.csv`.
+fn split_rows(dir: &Path) -> Vec<(f64, f64, f64)> {
+    std::fs::read_to_string(dir.join("energy_split_profile.csv"))
+        .unwrap()
+        .lines()
+        .skip(1)
+        .filter(|l| !l.contains("inf"))
+        .map(|l| {
+            let f: Vec<&str> = l.split(',').collect();
+            assert_eq!(f.len(), 10, "{l}");
+            (
+                f[1].parse().unwrap(),
+                f[6].parse().unwrap(),
+                f[7].parse().unwrap(),
+            )
+        })
         .collect()
 }
 
@@ -142,16 +187,17 @@ fn writes_what_the_run_holds_and_names_the_rest() {
     let err = text(&o);
     assert!(
         err.contains(&format!(
-            "{}: wrote RANGE.TXT, LATERAL.txt, BACKSCAT.txt, TRANSMIT.txt\n",
+            "{}: wrote RANGE.TXT, LATERAL.txt, IONIZ.txt, BACKSCAT.txt, TRANSMIT.txt\n",
             dir.display()
         )),
         "{err}"
     );
     let note = err.split_once("note: left out").expect("one note").1;
-    for file in ["VACANCY.txt", "IONIZ.txt", "PHONON.txt", "SPUTTER.txt"] {
+    for file in ["VACANCY.txt", "PHONON.txt", "SPUTTER.txt"] {
         assert!(note.contains(&format!("{file}: not written")), "{note}");
         assert!(!dir.join(file).exists(), "{file} must not exist");
     }
+    assert!(!note.contains("IONIZ.txt: not written"), "{note}");
     assert!(note.contains("recoil-atom columns"), "{note}");
     assert!(dir.join("LATERAL.txt").is_file());
     assert!(!note.contains("Ion Lateral Range"), "{note}");
@@ -255,6 +301,56 @@ fn writes_what_the_run_holds_and_names_the_rest() {
         note.contains(&format!("{overflow} stopped primaries lie beyond")),
         "{note}"
     );
+
+    // IONIZ.txt: the lines of Table 9-14 (p. 9-26) and one row per depth
+    // bin, the ionization per ion per Å, which is the run's per nm
+    // divided by ten.
+    let ioniz = std::fs::read_to_string(dir.join("IONIZ.txt")).unwrap();
+    assert!(ioniz.starts_with("====== B into Ni =======\n"));
+    assert!(ioniz.ends_with('\n') && !ioniz.contains('\r'));
+    for line in [
+        "===========================================================\n",
+        &format!(
+            "Total Ions calculated = {}\n",
+            s["results"]["histories"].as_u64().unwrap()
+        ),
+        "Ionization Units are >>>> eV / Angstrom / Ion <<<<\n",
+        "===============================================================\n",
+        "  TARGET       IONIZ.       IONIZ.\n",
+        "  DEPTH         by           by\n",
+        "  (Ang)        IONS         RECOILS\n",
+        "----------- ----------- -----------\n",
+    ] {
+        assert!(ioniz.contains(line), "{line}");
+    }
+    let rows = ioniz_rows(&dir);
+    let csv = split_rows(&dir);
+    assert_eq!(rows.len(), 8, "one row per depth bin");
+    assert_eq!(rows.len(), csv.len());
+    for ((depth, ions, recoils), (hi_nm, ion_density, recoil_density)) in rows.iter().zip(&csv) {
+        assert!(
+            (depth - hi_nm * 10.0).abs() < 1e-9,
+            "{depth} Å for bin ending at {hi_nm} nm"
+        );
+        // Five significant digits against the run's own file.
+        assert!(
+            (ions - ion_density / 10.0).abs() <= 1e-4 * ion_density / 10.0,
+            "{rows:?}"
+        );
+        assert!(
+            (recoils - recoil_density / 10.0).abs() <= 1e-4 * recoil_density / 10.0,
+            "{rows:?}"
+        );
+    }
+    // The grid ends inside the range: the ionization beyond it is in no
+    // row, and the note says so.
+    assert!(!ioniz.contains("inf"), "the overflow is not a row");
+    assert!(
+        note.contains("IONIZ.txt: ionization of")
+            && note.contains("lies outside the depth grid")
+            && note.contains("`energy_split_profile.csv`"),
+        "{note}"
+    );
 }
 
 #[test]
@@ -264,7 +360,13 @@ fn export_is_a_function_of_the_run_directory() {
     assert!(run(&one, &film(true), 1).status.success());
     assert!(run(&four, &film(true), 4).status.success());
     assert!(export(&one).status.success());
-    let files = ["RANGE.TXT", "LATERAL.txt", "BACKSCAT.txt", "TRANSMIT.txt"];
+    let files = [
+        "RANGE.TXT",
+        "LATERAL.txt",
+        "IONIZ.txt",
+        "BACKSCAT.txt",
+        "TRANSMIT.txt",
+    ];
     let bytes = |dir: &Path| -> Vec<Vec<u8>> {
         files
             .iter()
@@ -297,7 +399,7 @@ fn a_run_without_per_ion_leaves_out_the_kinetics_files_and_removes_stale_ones() 
         "the stale file is removed"
     );
     assert!(!dir.join("TRANSMIT.txt").exists());
-    assert_eq!(srim_files(&dir), ["RANGE.TXT"]);
+    assert_eq!(srim_files(&dir), ["IONIZ.txt", "RANGE.TXT"]);
     let err = text(&o);
     assert!(
         err.contains("BACKSCAT.txt, TRANSMIT.txt: not written"),
@@ -307,6 +409,101 @@ fn a_run_without_per_ion_leaves_out_the_kinetics_files_and_removes_stale_ones() 
     assert!(err.contains("LATERAL.txt") && err.contains("Ion Lateral Range"));
     let range = std::fs::read_to_string(dir.join("RANGE.TXT")).unwrap();
     assert!(range.contains(" Ion Lateral Range =           A   Straggling =           A"));
+}
+
+#[test]
+fn a_run_made_before_the_energy_profile_was_split_leaves_out_ioniz_txt() {
+    let dir = scratch("export-no-split");
+    assert!(run(&dir, &film(true), 2).status.success());
+    assert!(export(&dir).status.success());
+    assert!(dir.join("IONIZ.txt").is_file());
+
+    // The directory of a run made before the split existed: its summary
+    // lists no split profile and the file is not there.
+    std::fs::remove_file(dir.join("energy_split_profile.csv")).unwrap();
+    let mut s = summary(&dir);
+    s["files"]
+        .as_object_mut()
+        .unwrap()
+        .remove("energy_split_profile");
+    std::fs::write(dir.join("summary.json"), serde_json::to_string(&s).unwrap()).unwrap();
+    let o = export(&dir);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(!dir.join("IONIZ.txt").exists(), "the stale file is removed");
+    assert!(dir.join("RANGE.TXT").is_file());
+    let err = text(&o);
+    assert!(
+        err.contains("wrote RANGE.TXT, LATERAL.txt, BACKSCAT.txt"),
+        "{err}"
+    );
+    assert!(err.contains("IONIZ.txt: not written"), "{err}");
+    assert!(err.contains("`energy_split_profile.csv`"), "{err}");
+    assert!(!err.contains("lies outside the depth grid"), "{err}");
+}
+
+#[test]
+fn rejects_each_inconsistent_split_density_before_writing() {
+    let dir = scratch("export-split-density");
+    assert!(run(&dir, &film(true), 2).status.success());
+    let path = dir.join("energy_split_profile.csv");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let first_bin = original.lines().nth(1).unwrap();
+    for column in 6..10 {
+        let mut fields: Vec<_> = first_bin.split(',').collect();
+        fields[column] = "1000000";
+        std::fs::write(&path, original.replacen(first_bin, &fields.join(","), 1)).unwrap();
+        let o = export(&dir);
+        assert!(!o.status.success(), "accepted density in column {column}");
+        let err = text(&o);
+        assert!(
+            err.contains(&format!("line 2: density 1000000 in column {}", column + 1)),
+            "{err}"
+        );
+        assert!(srim_files(&dir).is_empty());
+    }
+}
+
+#[test]
+fn a_split_profile_that_is_not_the_run_s_is_refused() {
+    let dir = scratch("export-other-split");
+    assert!(run(&dir, &film(true), 2).status.success());
+    let split = std::fs::read_to_string(dir.join("energy_split_profile.csv")).unwrap();
+    let mut lines: Vec<String> = split.lines().map(str::to_string).collect();
+    // The first body row: twice the ionization of the run, as a file from
+    // another run would read.
+    let f: Vec<&str> = lines[1].split(',').collect();
+    lines[1] = format!(
+        "{},{},{},{},{},{},{},{},{},{}",
+        f[0],
+        f[1],
+        2.0 * f[2].parse::<f64>().unwrap(),
+        f[3],
+        f[4],
+        f[5],
+        2.0 * f[6].parse::<f64>().unwrap(),
+        f[7],
+        f[8],
+        f[9]
+    );
+    std::fs::write(
+        dir.join("energy_split_profile.csv"),
+        lines.join("\n") + "\n",
+    )
+    .unwrap();
+    let o = export(&dir);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("the split energy profile holds"),
+        "{}",
+        text(&o)
+    );
+    assert!(srim_files(&dir).is_empty(), "nothing is written");
+
+    // A listed file that is missing makes the output set incomplete.
+    std::fs::remove_file(dir.join("energy_split_profile.csv")).unwrap();
+    let o = export(&dir);
+    assert!(!o.status.success());
+    assert!(text(&o).contains("listed in summary.json but not readable"));
 }
 
 #[test]

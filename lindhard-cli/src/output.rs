@@ -29,7 +29,10 @@ mod csv;
 mod dynamic;
 mod summary;
 
-pub use csv::{damage_csv, depth_csv, energy_csv, escapes_csv, ions_csv, lateral_csv, nrt_csv};
+pub use csv::{
+    damage_csv, depth_csv, energy_csv, energy_split_csv, escapes_csv, ions_csv, lateral_csv,
+    nrt_csv,
+};
 pub use dynamic::{dynamic_composition_csv, dynamic_steps_csv, dynamic_summary_json};
 pub use summary::summary_json;
 
@@ -46,6 +49,7 @@ pub const IONS_FILE: &str = "ions.csv";
 pub const LATERAL_FILE: &str = "lateral_profile.csv";
 pub const DAMAGE_FILE: &str = "damage_profile.csv";
 pub const ENERGY_FILE: &str = "energy_profile.csv";
+pub const ENERGY_SPLIT_FILE: &str = "energy_split_profile.csv";
 pub const NRT_FILE: &str = "nrt_profile.csv";
 pub const ESCAPES_FILE: &str = "escape_spectra.csv";
 pub const VOXEL_CSV_FILE: &str = "voxel_tally.csv";

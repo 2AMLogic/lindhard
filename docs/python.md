@@ -16,7 +16,7 @@ are in `lindhard-py/python/lindhard/`.
 | `Physics` | The `[physics]` table: models (as the TOML names), cutoffs, energy overrides |
 | `Tally` | The `[tally]` table (CLI defaults) |
 | `Run` | Beam, target, physics, tally, `ions`, `seed`, `threads`, named `materials` and `stopping_tables`; `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`, `run_dynamic()` |
-| `RunResult` | `depth`, `lateral_y`, `lateral_z`, `radial`, `vacancies`, `interstitials`, `replacements` (each a `Histogram` with `edges`, `counts`, `density`, `underflow`, `overflow`), `energy_profile` (`{"electronic", "lattice", "recoil"}`, each an `EnergyHistogram` with `edges`, `energy`, `density`, `underflow`, `overflow`: energy by depth as in `energy_profile.csv`), `escapes`, `ions` (final state of each primary), `summary()` (dict), `write(dir)` |
+| `RunResult` | `depth`, `lateral_y`, `lateral_z`, `radial`, `vacancies`, `interstitials`, `replacements` (each a `Histogram` with `edges`, `counts`, `density`, `underflow`, `overflow`), `energy_profile` (`{"electronic", "lattice", "recoil"}`, each an `EnergyHistogram` with `edges`, `energy`, `density`, `underflow`, `overflow`: energy by depth as in `energy_profile.csv`), `energy_split` (`{"electronic_by_ions", "electronic_by_recoils", "lattice_by_ions", "lattice_by_recoils"}`, each an `EnergyHistogram`: the same profiles split into the part lost by the beam particles and the part lost by the recoils, as in `energy_split_profile.csv`; each pair sums to the all-particle profile up to rounding), `escapes`, `ions` (final state of each primary), `summary()` (dict), `write(dir)` |
 | `ElectronRun` | An electron input (an `[electron]` table): `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`; settable `histories`, `seed`, `threads`, `base_dir` |
 | `ElectronRunResult` | Result of `ElectronRun.run()`: `escape_spectra`, `cartesian`, `cylindrical`, `damage_export()`, `summary()` (dict), `summary_json()` |
 | `DynamicRunResult` | Result of `Run.run_dynamic()`: `species`, `steps` (per-step arrays), `composition` (per-step slab profiles), `summary()` (dict), `write(dir)` |
@@ -136,9 +136,10 @@ bit at any thread count (`tests/test_exposure.py`).
   alpha_m, beta_m, eta, slab_hi_m, histories_per_shot, gamma_m=None, nu=None,
   blur_m=0.0, subsamples=16, replicas=8, seed=1, slab_lo_m=0.0,
   tolerance_sigmas=5.0, conv_rel_err=0.0, floor_fraction=0.01, threads=None)`:
-  the same shot list by electron transport (direct Monte Carlo) on the layered
-  target of an `ElectronRun` (its layers, tables and beam energy; the shots
-  set where the primaries land), compared with the superposition. Returns a
+  the same shot list by electron transport (direct Monte Carlo) on the target
+  of an `ElectronRun` (a layer stack or a `[[target.solids]]` scene; its
+  tables and beam energy; the shots set where the primaries land), compared
+  with the superposition. Returns a
   dict of `(ny, nx)` arrays: `dose_ev_per_m2` and `std_err_ev_per_m2`
   (transport, mean and standard error over `replicas`), `convolution_ev_per_m2`
   (averaged over each grid cell), `deviation_sigmas` and the boolean `flagged`

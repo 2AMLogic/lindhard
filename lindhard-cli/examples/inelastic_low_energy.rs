@@ -477,7 +477,7 @@ fn main() -> Result<()> {
         },
     };
     let transport = Transport::with_band_structures(
-        r.stack.clone(),
+        r.stack().expect("a layered target").clone(),
         vec![LayerTables {
             elastic: sim.tables[0].elastic.clone(),
             inelastic,

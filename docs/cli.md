@@ -257,7 +257,8 @@ geometry: an ordered list of solids, each with a `material` (in the same
 three forms as a layer's) and a `shape` selected by a `shape` key. Lengths
 are in nm; `x` is depth from the front surface. `[[target.solids]]` may not
 be combined with `[[target.layers]]`, `target.substrate`, `[[crystal]]` or
-`[dynamic]`; every combination is an error naming the key.
+`[dynamic]`; every combination is an error naming the key. An electron run
+takes the same table under two more rules ("Electron runs", below).
 
 ```toml
 [[target.solids]]
@@ -316,7 +317,9 @@ cover the point) to run it.
 vacuum faces, and a particle can leave through one. Such escapes count in
 the energy budget (`results.energy_budget_ev_per_ion` reports the lateral
 energy), but `escape_spectra.csv` records front and back escapes only; a
-side escape appears in no spectrum. Size the target so that side escapes do
+side escape appears in no spectrum. An electron run reports them as
+`results.fates.escaped_side` and `escaped_side_ev` of its budget, and
+`electron_escape_spectra.csv` likewise records front and back escapes only. Size the target so that side escapes do
 not matter: make the solids wide enough that neither the beam's lateral
 straggle nor a cascade reaches a side face, and check that the budget's
 lateral energy is zero.
@@ -689,8 +692,9 @@ library does and adds no physics; every choice and every data provenance is
 written to the output, so a result can be reproduced from its own header. The
 schema types are `lindhard::input::electron`. `[materials]` and `[target]`
 are the ion run's tables (above); `[beam]`, `[physics]`, `[stopping]`,
-`[tally]` and `[dynamic]` are not accepted. Example:
-[`../examples/electron/e_10keV_si.toml`](../examples/electron/e_10keV_si.toml).
+`[tally]` and `[dynamic]` are not accepted. `[target]` may be a
+`[[target.solids]]` scene instead of a layer stack (two rules, below).
+Example: [`../examples/electron/e_10keV_si.toml`](../examples/electron/e_10keV_si.toml).
 
 ```toml
 [electron.beam]
@@ -755,8 +759,47 @@ The slab has no lateral edge, so a spot is never partly off the face here.
 | `max_events` | 10000000 | Collision and reflection cap per electron |
 | `secondaries` | `"off"` | `off`; `kieft-bosch` (Kieft and Bosch 2008) |
 | `instantaneous_momentum`, `momentum_conservation` | `true` | Options of `kieft-bosch`; an error with `off` |
-| `boundary` | `"transparent"` | `transparent`; `step-barrier` (inner-potential step with quantum transmission and refraction) |
+| `boundary` | `"transparent"` | `transparent`; `step-barrier` (inner-potential step with quantum transmission and refraction; a layer stack only, see below) |
 | `quantum_transmission`, `refraction` | `true` | Options of `step-barrier`; an error with `transparent` |
+
+**`[[target.solids]]` in an electron run.** `[target]` may name a CSG scene
+(`[[target.solids]]`, above) instead of a layer stack. The schema, the
+listing order (priority) and the beam-entry rule are the ion run's, and the
+scene is resolved by the same code: together with `[[target.layers]]` or
+`target.substrate` it is an error naming `target.solids`, and a scene whose
+front-face centre lies in vacuum is an error naming `target.solids` too. The
+scene runs through `Transport::on_geometry`, with the following input rules:
+
+- `electron.transport.boundary` must be `"transparent"` (the default). The
+  surface barrier is applied to the face normal of a layer stack, which the
+  faces of a scene do not have; any other choice is an error naming
+  `electron.transport.boundary`. The beam energy is the energy inside the
+  solid where each primary lands and must exceed that material's stopping
+  threshold. This check also applies to direct exposure shots.
+- `[electron.tally.dose]` is an error naming `electron.tally.dose`: the dose
+  is per layer of a stack (its thickness and areal mass, its interfaces),
+  which a solid's region has none of.
+- `[electron.tally.exposure]` shifts deposits under the assumption of a
+  laterally uniform target. A solids target rejects this tally at `check`.
+  Use `exposure --direct` to transport shots on the actual scene.
+
+Everything else is as for a stack, with the regions in place of the layers:
+one region per top-level solid, in listing order. Solids using the same material
+key share electron tables and retain separate tally rows. Different material
+keys can carry different electron data even when their compositions match.
+Radial tallies measure distance from the depth axis through the scene entry
+point. The beam landing offset is relative to that point. A sampled landing or
+direct shot outside the target returns an error.
+`physics.target` names them (the solid's `x` extent in place of a layer's
+faces; `physics.transport.layers[].front_m` and `back_m` are `null`), and
+`results.deposition.per_layer_ev`, `results.damage.layers`,
+`results.table_coverage` and `results.charge.per_layer` are per region. A
+scene has lateral vacuum faces: an electron that leaves through one is a side
+escape, in `results.fates.escaped_side` and in the energy budget
+(`escaped_side_ev`), and in no spectrum. Size the scene so that side escapes
+do not matter, and check the budget. Example:
+[`../examples/electron/e_10keV_si_masked.toml`](../examples/electron/e_10keV_si_masked.toml).
+`lindhard exposure --direct` takes such a target as well ("Direct mode").
 
 **`[electron.elastic]`**
 
@@ -971,7 +1014,8 @@ per-history errors, and double- and triple-Gaussian fits to it.
 `lindhard::tally::dose`): the energy and the dose in each layer per primary, a
 depth-dose profile through the stack and the electrons crossing each
 interface, all with per-history standard errors. Absent, none of it is
-tallied and nothing else changes.
+tallied and nothing else changes. It needs a layer stack: with
+`[[target.solids]]` it is an error naming the key.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -1123,6 +1167,34 @@ Which energy-by-depth quantities the ion tally reports (traced at `355ca35`,
 
 The Python `RunResult.energy_profile` holds the same three profiles as
 arrays.
+
+### `energy_split_profile.csv`
+
+`depth_lo_nm,depth_hi_nm,electronic_by_ions_ev,electronic_by_recoils_ev,lattice_by_ions_ev,lattice_by_recoils_ev,`
+then the same four per incident ion per nm (`*_ev_per_ion_per_nm`): the
+electronic and the lattice profile of `energy_profile.csv`, each split
+into the part lost by the beam particles (`*_by_ions_ev`) and the part
+lost by the recoil atoms (`*_by_recoils_ev`), on the same depth grid and
+in the same layout (the body, then an `underflow` row with
+`depth_lo_nm = -inf` and an `overflow` row with `depth_hi_nm = inf`,
+with empty densities). The split is always on; there is no input key.
+
+| Column | Lost by | With | Equals in every row |
+|---|---|---|---|
+| `electronic_by_ions_ev` | the beam particles | `electronic_by_recoils_ev` | `electronic_ev` |
+| `lattice_by_ions_ev` | the beam particles: its subthreshold and weak-collision transfers, the binding energy of the recoils it displaces and its rest energy | `lattice_by_recoils_ev` | `lattice_ev` |
+
+`*_by_recoils_ev` is energy lost by recoil atoms of any generation, not
+the transfer to primary knock-on atoms (`recoil_ev`). In every row,
+including the underflow and overflow rows, the two parts of a profile
+add up to its all-particle column up to floating-point rounding: the
+three sums are kept separately, so `energy_profile.csv` keeps its bytes.
+With `physics.follow_recoils = false` no recoil moves, so
+`electronic_by_recoils_ev` is zero and `lattice_by_recoils_ev` holds the
+whole energy of every recoil, at the depth where it was created.
+
+The Python `RunResult.energy_split` holds the same four profiles as
+arrays, keyed like the columns.
 ### `nrt_profile.csv`
 
 `depth_lo_nm,depth_hi_nm,nrt_displacements,kinchin_pease_displacements,` then
@@ -1572,8 +1644,10 @@ short:
   layers, cross-section tables and beam energy are used; where the primaries
   land (and the spot) comes from the shot list, so the input's own beam
   profile, landing point and divergence are not used. The target is that
-  input's laterally uniform layer stack: a laterally varying (voxel) target is
-  available through the library and not yet through TOML.
+  input's: a laterally uniform layer stack, or a `[[target.solids]]` scene
+  (transparent faces, as for `lindhard run`; "Electron runs"). A scene varies
+  laterally, which the convolution cannot describe, so the comparison flags
+  the points where the two disagree.
 - Each shot runs `--direct-histories` primaries (split over `--direct-replicas`
   independent replicas, at least 2) from the shot position with its spot
   shape; a point shot with blur `b` is a Gaussian beam `exp(-r^2/b^2)`. A
@@ -1705,7 +1779,8 @@ behind each line, is in [SRIM-style export format](srim-export-format.md).
 | `TRANSMIT.txt` | Table 9-10 | with `tally.per_ion = true` | `ions.csv`, rows with fate `transmitted` |
 | `LATERAL.txt` | Table 9-7 | with `tally.per_ion = true` | final positions of stopped primaries in `ions.csv`, grouped by depth |
 | `VACANCY.txt` | Table 9-16 | not today | vacancies are summed over the elements and knock-ons are not counted by depth |
-| `IONIZ.txt`, `PHONON.txt` | Tables 9-14 and 9-15 | not today | `energy_profile.csv` does not split ions from recoils |
+| `IONIZ.txt` | Table 9-14 | always | `energy_split_profile.csv`: the electronic loss per ion by ions and by recoils |
+| `PHONON.txt` | Table 9-15 | not today | the lattice energy of a run is not the chapter's phonon energy ([SRIM-style export format](srim-export-format.md#phonontxt)) |
 | `SPUTTER.txt` | Tables 9-11 and 9-12 | not today | sputtered atoms are tallied as spectra, not one line per atom |
 
 **A file is written only when the run holds its quantity.** Whatever the run
@@ -1713,7 +1788,11 @@ does not hold is left out and named in one note on stderr, never zero-filled.
 `RANGE.TXT` always carries its header and the ion column. Its recoil-atom
 columns are left out. With per-ion output, the lateral range and straggling
 come from the coordinates of stopped primaries. Without those coordinates,
-both fields are blank and the note names them. `BACKSCAT.txt` and `TRANSMIT.txt` need
+both fields are blank and the note names them. `IONIZ.txt` comes from
+`energy_split_profile.csv`; a run made before that file existed lists none
+in its summary, and the file is left out and named. Its rows are the depth
+bins: the ionization in the underflow and overflow rows of the CSV is in no
+row, and the note gives those energies per ion. `BACKSCAT.txt` and `TRANSMIT.txt` need
 `ions.csv`, which a run with `tally.per_ion = false` does not have; they hold
 beam particles only, and the note counts the target atoms that left through
 the back face, which are not recorded one by one. Stopped primaries beyond
@@ -1736,6 +1815,8 @@ the book's files are in Å):
 | `RANGE.TXT` | `Total Ions calculated` | `results.histories` | none |
 | `RANGE.TXT` | `Transmitted Ions`, `Backscattered Ions` | `results.primaries.transmitted`, `.backscattered` | none |
 | `RANGE.TXT` | `Ion`, `Energy` | `input.beam.ion`, `input.beam.energy_ev` | keV = eV ÷ 1000 |
+| `IONIZ.txt` | `DEPTH (Ang)` | `energy_split_profile.csv` `depth_hi_nm` | Upper (deeper) edge in Å = nm × 10 |
+| `IONIZ.txt` | `IONIZ. by IONS`, `by RECOILS` | `energy_split_profile.csv` `electronic_by_ions_ev_per_ion_per_nm`, `electronic_by_recoils_ev_per_ion_per_nm` | per Å = per nm ÷ 10 |
 | `RANGE.TXT` | `TARGET MATERIAL` | `physics.target[]` | width Å = (`back_nm` − `front_nm`) × 10; atomic % = `atom_fraction` × 100; mass % from the standard atomic weights |
 | `BACKSCAT.txt`, `TRANSMIT.txt` | #1 | `ions.csv` `fate` | `backscattered` → `B`, `transmitted` → `T` |
 | | #2 `Ion Numb` | `index` | + 1 |

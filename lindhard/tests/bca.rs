@@ -351,7 +351,7 @@ fn weak_collisions_move_cascade_energy_from_electrons_to_the_lattice() {
         recoils: u64,
     }
     impl BcaTally for Kinds {
-        fn lattice(&mut self, _at: [f64; 3], _l: usize, kind: LatticeDeposit, e: f64) {
+        fn lattice(&mut self, _at: [f64; 3], _l: usize, kind: LatticeDeposit, e: f64, _g: u32) {
             if kind == LatticeDeposit::Weak {
                 self.weak += 1;
                 self.weak_ev += e;
@@ -399,6 +399,49 @@ fn weak_collisions_move_cascade_energy_from_electrons_to_the_lattice() {
         shares[0] > shares[1] && shares[1] > shares[2],
         "electronic share should fall with K: {shares:?}"
     );
+}
+
+/// The `lattice` hook names the generation of the particle that left the
+/// energy: 0 for the beam particle, the recoil's own generation for a
+/// recoil, and every deposit is reported once.
+#[test]
+fn lattice_hook_reports_the_generation_of_the_depositing_particle() {
+    #[derive(Default)]
+    struct ByGeneration(Vec<f64>);
+    impl BcaTally for ByGeneration {
+        fn lattice(&mut self, _at: [f64; 3], _l: usize, _kind: LatticeDeposit, e: f64, g: u32) {
+            if self.0.len() <= g as usize {
+                self.0.resize(g as usize + 1, 0.0);
+            }
+            self.0[g as usize] += e;
+        }
+        fn merge(&mut self, o: Self) {
+            if self.0.len() < o.0.len() {
+                self.0.resize(o.0.len(), 0.0);
+            }
+            for (a, b) in self.0.iter_mut().zip(&o.0) {
+                *a += b;
+            }
+        }
+    }
+    let ls = LindhardScharff::new();
+    let stack = Stack::semi_infinite(elemental(14));
+    let bca = Bca::new(
+        Beam::normal(Ion::new(14).unwrap(), 2.0e3, 300),
+        &stack,
+        BcaConfig::new(2.0, 2.0),
+        &ls,
+        table(),
+    )
+    .unwrap();
+    let s = run_summary(&bca, NM, 8);
+    let g = bca.run(ByGeneration::default).unwrap().0;
+    // The beam particle leaves energy in the lattice, and so do recoils of
+    // more than one generation of the self-ion cascade.
+    assert!(g[0] > 0.0, "{g:?}");
+    assert!(g.len() > 2 && g[1] > 0.0, "{g:?}");
+    let total: f64 = g.iter().sum();
+    assert!((total - s.budget.lattice).abs() <= 1e-12 * s.budget.lattice);
 }
 
 #[test]

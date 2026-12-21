@@ -124,13 +124,32 @@ fn check_electron(path: &Path, text: &str) -> Result<()> {
         "  beam: electrons at {} eV, tilt {} deg, azimuth {} deg; {} histories, seed {}",
         b.energy_ev, b.tilt_deg, b.azimuth_deg, r.input.run.histories, r.input.run.seed
     );
-    for (i, (g, &m)) in r.stack.layers().iter().zip(&r.layer_material).enumerate() {
-        let extent = if g.back_m().is_finite() {
-            format!("{} nm", g.thickness_m() * 1e9)
-        } else {
-            "semi-infinite".to_string()
-        };
-        println!("  layer {i}: {}, {extent}", r.materials[m].name);
+    match &r.target {
+        lindhard::input::Target::Stack(stack) => {
+            for (i, (g, &m)) in stack.layers().iter().zip(&r.layer_material).enumerate() {
+                let extent = if g.back_m().is_finite() {
+                    format!("{} nm", g.thickness_m() * 1e9)
+                } else {
+                    "semi-infinite".to_string()
+                };
+                println!("  layer {i}: {}, {extent}", r.materials[m].name);
+            }
+        }
+        lindhard::input::Target::Csg(g) => {
+            for (i, &m) in r.layer_material.iter().enumerate() {
+                let (lo, hi) = g.solid(i).bounds();
+                println!(
+                    "  solid {i}: {}, x {} to {} nm, y {} to {} nm, z {} to {} nm",
+                    r.materials[m].name,
+                    lo[0] * 1e9,
+                    hi[0] * 1e9,
+                    lo[1] * 1e9,
+                    hi[1] * 1e9,
+                    lo[2] * 1e9,
+                    hi[2] * 1e9
+                );
+            }
+        }
     }
     for m in &r.materials {
         println!(

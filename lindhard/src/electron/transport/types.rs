@@ -279,14 +279,15 @@ impl Primary {
 /// metres, `x` the depth.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ElectronState {
+    /// Geometry region containing the event (the last region on escape).
+    pub region: usize,
     /// Position, m.
     pub pos: [f64; 3],
     /// Unit direction of flight.
     pub dir: [f64; 3],
     /// Kinetic energy, eV.
     pub energy_ev: f64,
-    /// Index of the layer the electron is in (or was last in, after an
-    /// escape).
+    /// Transport material index (the layer index on a stack).
     pub layer: usize,
 }
 
