@@ -395,7 +395,7 @@ impl Engine {
     ) -> Result<FullElectronTally, ElectronTallyError> {
         match self {
             Self::Stack(t) => FullElectronTally::new(t, config),
-            Self::Csg(t) => FullElectronTally::new(t, config),
+            Self::Csg(t) => FullElectronTally::by_region(t, config),
         }
     }
 
@@ -412,10 +412,14 @@ impl Engine {
         T: ElectronTally,
         N: Fn() -> T + Sync,
     {
-        match self {
-            Self::Stack(t) => t.run(seed, n_histories, chunk_size, primary, new_tally),
-            Self::Csg(t) => t.run(seed, n_histories, chunk_size, primary, new_tally),
-        }
+        self.run_beam(
+            seed,
+            n_histories,
+            chunk_size,
+            primary,
+            &BeamSpread::default(),
+            new_tally,
+        )
     }
 
     /// [`Transport::run_beam`] on either engine.
@@ -434,7 +438,20 @@ impl Engine {
     {
         match self {
             Self::Stack(t) => t.run_beam(seed, n_histories, chunk_size, primary, beam, new_tally),
-            Self::Csg(t) => t.run_beam(seed, n_histories, chunk_size, primary, beam, new_tally),
+            Self::Csg(t) => {
+                let mut run =
+                    t.run_beam(seed, n_histories, chunk_size, primary, beam, new_tally)?;
+                let geometry = t.geometry();
+                run.metadata.layers = (0..geometry.n_regions())
+                    .map(|index| {
+                        let material = geometry.material_index(index);
+                        let mut row = run.metadata.layers[material].clone();
+                        row.index = index;
+                        row
+                    })
+                    .collect();
+                Ok(run)
+            }
         }
     }
 }

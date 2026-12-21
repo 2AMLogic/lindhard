@@ -219,3 +219,87 @@ fn electrons_leave_a_narrow_cuboid_through_its_side_faces() {
             <= 1e-9 * b.budget.escaped_ev
     );
 }
+
+#[test]
+fn translating_the_scene_preserves_beam_relative_scores() {
+    let target = CUBOID.replace("30.0,", "3000.0,");
+    let shifted = target
+        .replace("-5000.0, -5000.0", "5000.0, -25000.0")
+        .replace("5000.0, 5000.0", "15000.0, -15000.0");
+    let grids = r#"
+[electron.tally.cylindrical]
+r = { lo_nm = 0.0, hi_nm = 1500.0, bins = 15 }
+depth = { lo_nm = 0.0, hi_nm = 3000.0, bins = 3 }
+[electron.tally.psf]
+depth_lo_nm = 0.0
+depth_hi_nm = 3000.0
+r_min_nm = 1.0
+r_max_nm = 1500.0
+bins = 8
+"#;
+    let score = |target| {
+        let (r, e) = engine(&format!("{}{grids}", toml(target)));
+        report(&e, &r, 32, 1)
+    };
+    let (a, b) = (score(&target), score(&shifted));
+    assert!(a.budget.deposited_ev > 0.0 && a.stopping_points.stopped > 1);
+    assert_eq!(a.deposition.cylindrical, b.deposition.cylindrical);
+    assert_eq!(a.deposition.psf, b.deposition.psf);
+    assert_eq!(a.charge.cylindrical, b.charge.cylindrical);
+    let (ga, gb) = (a.generation_volume.unwrap(), b.generation_volume.unwrap());
+    for (u, v) in [
+        (ga.mean_radius_m, gb.mean_radius_m),
+        (ga.rms_radius_m, gb.rms_radius_m),
+        (ga.radius_std_dev_m, gb.radius_std_dev_m),
+        (
+            a.stopping_points.radial.unwrap().mean,
+            b.stopping_points.radial.unwrap().mean,
+        ),
+        (ga.mean_m[1] + 1e-5, gb.mean_m[1]),
+        (ga.mean_m[2] - 2e-5, gb.mean_m[2]),
+    ] {
+        assert!((u - v).abs() < 1e-17, "{u} vs {v}");
+    }
+}
+
+#[test]
+fn side_polar_angle_uses_the_surface_normal() {
+    let target = CUBOID
+        .replace("-5000.0, -5000.0", "-0.001, -5000.0")
+        .replace("5000.0, 5000.0", "0.001, 5000.0");
+    let text = toml(&target).replace(
+        "energy_ev = 10000.0",
+        "energy_ev = 10000.0\ntilt_deg = 78.0",
+    );
+    let (r, e) = engine(&format!(
+        "{text}\n[electron.tally]\nescape_polar_bins = 18\n"
+    ));
+    let b = report(&e, &r, 16, 1);
+    let side = b.side.unwrap();
+    assert_eq!(side.fast.count, 16);
+    assert_eq!(side.energy_ev, b.budget.incident_ev);
+    // The side normal points along y, 12 degrees from the flight.
+    assert_eq!(side.fast.polar_histogram.counts[2], 16);
+}
+
+#[test]
+fn a_same_material_face_preserves_the_flight_and_updates_its_region() {
+    // Both slices are far thinner than the mean free path. A flight from
+    // the entry to the absorbing back face can cross both in one query.
+    let front = CUBOID.replace("30.0,", "0.01,");
+    let back = front
+        .replace("lo_nm = [0.0,", "lo_nm = [0.01,")
+        .replace("hi_nm = [0.01,", "hi_nm = [0.02,");
+    let text = toml(&format!("{front}{back}")).replace(
+        "cutoff_ev = 20.0",
+        "cutoff_ev = 20.0\nescape_rule = \"front-only\"",
+    );
+    let (r, e) = engine(&text);
+    let score = report(&e, &r, 16, 1);
+    assert_eq!(e.geometry().n_materials(), 1);
+    assert!(score.fates.absorbed > 0);
+    assert_eq!(
+        score.charge.per_layer.counts[1].stopped_primary,
+        score.fates.absorbed
+    );
+}

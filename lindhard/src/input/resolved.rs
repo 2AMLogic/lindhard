@@ -434,24 +434,26 @@ impl TargetParts {
 /// `[[target.solids]]` target, or the layer stack of a
 /// layers-and-substrate target. Shared by the ion input and the electron
 /// input ([`super::electron`]).
-pub(crate) fn build_target(parts: &TargetParts) -> Result<Target, InputError> {
+pub(crate) fn build_target(
+    parts: &TargetParts,
+    same_material: impl Fn(&ResolvedLayer, &ResolvedLayer) -> bool,
+) -> Result<Target, InputError> {
     if !parts.shapes.is_empty() {
-        // One region per solid; two solids that resolve to an equal
-        // material share one material index, so crossing between them is
-        // not an event (the same rule as for solids of one material in
-        // the engine's own tests).
-        let mut materials: Vec<Material> = Vec::new();
+        // Faces between solids sharing a transport material do not interrupt
+        // a flight. The caller defines material identity for its engine.
+        let mut distinct: Vec<&ResolvedLayer> = Vec::new();
         let mut solids = Vec::with_capacity(parts.shapes.len());
         for (shape, l) in parts.shapes.iter().zip(&parts.layers) {
-            let idx = materials
+            let idx = distinct
                 .iter()
-                .position(|m| *m == l.material)
+                .position(|other| same_material(other, l))
                 .unwrap_or_else(|| {
-                    materials.push(l.material.clone());
-                    materials.len() - 1
+                    distinct.push(l);
+                    distinct.len() - 1
                 });
             solids.push((shape.clone(), idx as u32));
         }
+        let materials = distinct.into_iter().map(|l| l.material.clone()).collect();
         let g = CsgGeometry::new(materials, solids).map_err(|e| match e {
             GeometryError::CsgInvalid { solid, reason } => invalid(
                 format!("target.solids[{solid}]"),

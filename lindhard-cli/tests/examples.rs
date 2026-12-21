@@ -1362,6 +1362,25 @@ fn electron_solids_refuse_a_substrate_and_the_step_barrier_naming_the_key() {
             ),
             "electron.tally.dose",
         ),
+        (
+            "exposure",
+            format!(
+                r#"{text}
+[electron.tally.exposure]
+lambda = 5.0
+beam = {{ model = "rectangle", width_y_nm = 240.0, width_z_nm = 240.0 }}
+[[electron.tally.exposure.volumes]]
+name = "offset"
+shape = "box"
+offset_y_nm = 100.0
+half_y_nm = 40.0
+half_z_nm = 40.0
+depth_lo_nm = 0.0
+depth_hi_nm = 5.0
+"#
+            ),
+            "electron.tally.exposure",
+        ),
     ];
     for (name, text, key) in cases {
         let input = dir.join(format!("{name}.toml"));
@@ -2281,4 +2300,100 @@ fn successful_rerun_publishes_summary_without_temp_files() {
             "dynamic_summary.json"
         ]
     );
+}
+
+#[test]
+fn electron_solids_score_separate_regions_with_shared_tables_and_named_bands() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let dir = scratch("electron-solids-shared-material");
+    std::fs::copy(
+        ex.with_file_name("synthetic_plasmon_elf.toml"),
+        dir.join("synthetic_plasmon_elf.toml"),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&ex).unwrap();
+    let (head, _) = text.split_once("[materials.Resist]").unwrap();
+    let mut input = head.to_owned();
+    // The same chemical material and display name, with the two example bands.
+    for key in ["Si", "Resist"] {
+        input.push_str(&format!(
+            r#"
+[materials.{key}]
+name = "silicon"
+elements = [{{ symbol = "Si", atom_fraction = 1.0 }}]
+"#
+        ));
+    }
+    // The two edge strips share tables. Only the middle solid is irradiated.
+    for (key, lo, hi) in [
+        ("Si", -5000, -4000),
+        ("Si", 4000, 5000),
+        ("Resist", -4000, 4000),
+    ] {
+        input.push_str(&format!(
+            r#"
+[[target.solids]]
+shape = "cuboid"
+material = "{key}"
+lo_nm = [0, {lo}, -5000]
+hi_nm = [3000, {hi}, 5000]
+"#
+        ));
+    }
+    input.push_str("\n[run]\nhistories = 16\nseed = 1\n");
+    let path = dir.join("regions.toml");
+    std::fs::write(&path, input).unwrap();
+    run(&path, &dir, &[]);
+    let summary = json(&dir.join("electron_summary.json"));
+    let results = &summary["results"];
+    let energy = results["budget"]["deposited_ev"].as_f64().unwrap();
+    assert!(energy > 0.0);
+    let deposits = results["deposition"]["per_layer_ev"].as_array().unwrap();
+    assert_eq!(deposits.len(), 3);
+    assert_eq!(
+        (deposits[0].as_f64(), deposits[1].as_f64()),
+        (Some(0.0), Some(0.0))
+    );
+    assert!((deposits[2].as_f64().unwrap() / energy - 1.0).abs() < 1e-10);
+    assert_eq!(
+        results["damage"]["layers"][2]["ionisation_ev"],
+        results["deposition"]["per_layer_ionisation_ev"][2]
+    );
+    assert_eq!(results["damage"]["layers"][2]["material"], "Resist");
+    let coverage = results["table_coverage"].as_array().unwrap();
+    let charge = results["charge"]["per_layer"]["counts"].as_array().unwrap();
+    assert_eq!((coverage.len(), charge.len()), (3, 3));
+    for i in [0, 1] {
+        assert_eq!(coverage[i]["elastic"]["within"], 0);
+        assert_eq!(charge[i]["stopped_primary"], 0);
+    }
+    assert!(coverage[2]["elastic"]["within"].as_u64().unwrap() > 0);
+    assert!(charge[2]["stopped_primary"].as_u64().unwrap() > 0);
+    let layers = summary["physics"]["transport"]["layers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(layers.len(), 3);
+    assert_eq!(layers[0]["band_structure"], layers[1]["band_structure"]);
+    assert_ne!(layers[1]["band_structure"], layers[2]["band_structure"]);
+}
+
+#[test]
+fn electron_solids_report_a_missed_landing_as_a_run_error() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let dir = scratch("electron-solids-miss");
+    std::fs::copy(
+        ex.with_file_name("synthetic_plasmon_elf.toml"),
+        dir.join("synthetic_plasmon_elf.toml"),
+    )
+    .unwrap();
+    let path = dir.join("miss.toml");
+    let text = std::fs::read_to_string(ex).unwrap().replace(
+        "[electron.beam]",
+        "[electron.beam]\nlanding_nm = [2000.0, 0.0]",
+    );
+    std::fs::write(&path, text).unwrap();
+    let o = run_raw(&path, &dir, &["--histories", "1"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("beam landing point"));
+    assert!(!dir.join("electron_summary.json").exists());
 }

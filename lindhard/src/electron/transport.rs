@@ -271,7 +271,7 @@ use crate::electron::inelastic::InnerShell;
 use crate::electron::phonon::{sample_cos_theta, InsulatorChannels};
 use crate::electron::secondary::{kieft_bosch, kieft_bosch_shell, Outcome, SecondaryModel};
 use crate::geometry::{ExitOutcome, Flight, Geometry, Stack};
-use crate::rng::{run_particles, uniform};
+use crate::rng::{try_run_particles_range, uniform};
 
 mod sampling;
 mod tally;
@@ -315,8 +315,8 @@ pub struct Transport<G = Stack> {
     config: TransportConfig,
 }
 
-/// An electron waiting on the history's stack, with its region and generation.
-type Pending = (ElectronState, usize, u32);
+/// An electron waiting on the history's stack, with its generation.
+type Pending = (ElectronState, u32);
 
 impl Transport<Stack> {
     /// Check and assemble, without band parameters. `tables[i]` belongs to
@@ -808,17 +808,15 @@ impl<G: Geometry> Transport<G> {
     {
         self.check_primary(primary)?;
         beam.validate()?;
-        let tally = run_particles(
+        let tally = try_run_particles_range(
             seed,
+            0,
             n_histories,
             chunk_size,
             new_tally,
-            |t, rng, i| {
-                self.history_beam(t, rng, i, primary, beam)
-                    .expect("primary validated before the run");
-            },
+            |t, rng, i| self.history_beam(t, rng, i, primary, beam).map(|_| ()),
             |total, part| total.merge(part),
-        );
+        )?;
         let mut metadata = self.metadata(seed, n_histories, chunk_size, primary);
         metadata.beam = *beam;
         Ok(TransportRun { tally, metadata })
@@ -864,10 +862,14 @@ impl<G: Geometry> Transport<G> {
         let entry = self.geometry.entry_point();
         let pos = [entry[0], entry[1] + y, entry[2] + z];
         let Some(region) = self.geometry.locate(pos) else {
-            return invalid("beam landing point", "lies outside the target");
+            return invalid(
+                "beam landing point",
+                format!("history {index} at {pos:?} m lies outside the target"),
+            );
         };
         let material = self.geometry.material_index(region);
         let mut st = ElectronState {
+            region,
             pos,
             dir,
             energy_ev: primary.energy_ev,
@@ -877,11 +879,11 @@ impl<G: Geometry> Transport<G> {
         let mut pending: Vec<Pending> = Vec::new();
         let fate = match self.enter(tally, rng, &mut st) {
             Some(f) => f,
-            None => self.follow(tally, rng, &mut st, region, 0, &mut pending),
+            None => self.follow(tally, rng, &mut st, 0, &mut pending),
         };
-        while let Some((mut s, region, generation)) = pending.pop() {
+        while let Some((mut s, generation)) = pending.pop() {
             tally.begin_secondary(&s, generation);
-            let f = self.follow(tally, rng, &mut s, region, generation, &mut pending);
+            let f = self.follow(tally, rng, &mut s, generation, &mut pending);
             tally.end_secondary(f);
         }
         tally.end_history(index, fate);
@@ -923,7 +925,6 @@ impl<G: Geometry> Transport<G> {
         tally: &mut T,
         rng: &mut R,
         st: &mut ElectronState,
-        mut region: usize,
         generation: u32,
         pending: &mut Vec<Pending>,
     ) -> Fate {
@@ -983,15 +984,18 @@ impl<G: Geometry> Transport<G> {
             // a face at infinity (the back of a substrate) is no event.
             let flight = self
                 .geometry
-                .flight(region, st.pos, st.dir, free.min(f64::MAX));
+                .flight(st.region, st.pos, st.dir, free.min(f64::MAX));
             let exit = match flight {
-                Flight::Event(e) => Some(e),
+                Flight::Event(e) => {
+                    st.region = e.from_region;
+                    Some(e)
+                }
                 Flight::Clear { .. } if free.is_infinite() => {
                     tally.stopped(st);
                     return Fate::Trapped;
                 }
                 Flight::Clear { region: end } => {
-                    region = end;
+                    st.region = end;
                     None
                 }
             };
@@ -1035,7 +1039,7 @@ impl<G: Geometry> Transport<G> {
                                 st.energy_ev -= w;
                                 st.dir = out.primary_dir;
                                 tally.inelastic(st, w);
-                                spawn_secondary(tally, st, &out, region, generation, pending);
+                                spawn_secondary(tally, st, &out, generation, pending);
                             }
                         }
                         if st.energy_ev < threshold {
@@ -1095,7 +1099,7 @@ impl<G: Geometry> Transport<G> {
                                 st.dir = out.primary_dir;
                                 tally.inelastic(st, w);
                                 tally.inner_shell(st, &shell, w);
-                                spawn_secondary(tally, st, &out, region, generation, pending);
+                                spawn_secondary(tally, st, &out, generation, pending);
                             }
                         }
                         if st.energy_ev < threshold {
@@ -1111,9 +1115,13 @@ impl<G: Geometry> Transport<G> {
             st.pos = exit.at;
             tally.step(from, st, to_face);
             let (to, boundary) = match exit.outcome {
-                ExitOutcome::Enter { region: to, .. } => {
-                    (Some(to), Boundary::Interface { from: region, to })
-                }
+                ExitOutcome::Enter { region: to, .. } => (
+                    Some(to),
+                    Boundary::Interface {
+                        from: st.region,
+                        to,
+                    },
+                ),
                 ExitOutcome::Escape { face, .. } => match face {
                     Face::Front => (None, Boundary::Surface(Face::Front)),
                     Face::Side => (None, Boundary::Surface(Face::Side)),
@@ -1139,7 +1147,7 @@ impl<G: Geometry> Transport<G> {
                         st.dir = dir;
                         st.energy_ev = energy_ev;
                         if let Some(t) = to {
-                            region = t;
+                            st.region = t;
                             st.layer = self.geometry.material_index(t);
                         }
                         tally.barrier(st, boundary, du);
@@ -1152,24 +1160,21 @@ impl<G: Geometry> Transport<G> {
                     }
                 }
             } else if let Some(t) = to {
-                region = t;
+                st.region = t;
                 st.layer = self.geometry.material_index(t);
             }
-            // A periodic crossing re-enters at the opposite face; the
-            // segment above ended on the face it left through.
-            if let ExitOutcome::Enter { pos, .. } = exit.outcome {
-                st.pos = pos;
-            }
-            match boundary {
-                Boundary::Interface { from, to } => {
-                    tally.interface(st, from, to);
+            match exit.outcome {
+                ExitOutcome::Enter { region: to, pos } => {
+                    // A periodic crossing re-enters at the opposite face.
+                    st.pos = pos;
+                    tally.interface(st, exit.from_region, to);
                     if st.energy_ev < self.threshold[st.layer] {
                         tally.stopped(st);
                         return Fate::Stopped;
                     }
                 }
-                Boundary::Surface(face) => {
-                    tally.escaped(st, face);
+                ExitOutcome::Escape { face, normal } => {
+                    tally.escaped_surface(st, face, normal);
                     return Fate::Escaped(face);
                 }
             }
@@ -1190,11 +1195,11 @@ fn spawn_secondary<T: ElectronTally>(
     tally: &mut T,
     st: &ElectronState,
     out: &Outcome,
-    region: usize,
     generation: u32,
     pending: &mut Vec<Pending>,
 ) {
     let created = out.secondary.map(|(dir, energy_ev)| ElectronState {
+        region: st.region,
         pos: st.pos,
         dir,
         energy_ev,
@@ -1202,6 +1207,6 @@ fn spawn_secondary<T: ElectronTally>(
     });
     tally.secondary(st, &out.event, created.as_ref());
     if let Some(s) = created {
-        pending.push((s, region, generation + 1));
+        pending.push((s, generation + 1));
     }
 }

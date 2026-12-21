@@ -453,8 +453,8 @@ fn results_json(
             }
         }
     }
-    for face in ["front", "back"] {
-        let f = &mut v[face];
+    for face in ["front", "back", "side"] {
+        let Some(f) = v.get_mut(face) else { continue };
         if let Some(o) = f.as_object_mut() {
             o.remove("energy_histogram");
         }
@@ -540,8 +540,8 @@ fn damage_json(r: &ResolvedElectron, report: &ElectronReport) -> serde_json::Val
     let mut pairs_total = Some(0.0);
     for (i, &mi) in r.layer_material.iter().enumerate() {
         let m = &r.materials[mi];
-        let ion = d.per_layer_ionisation_ev.get(i).copied().unwrap_or(0.0);
-        let lat = d.per_layer_lattice_ev.get(i).copied().unwrap_or(0.0);
+        let ion = d.per_layer_ionisation_ev[i];
+        let lat = d.per_layer_lattice_ev[i];
         let mut o = json!({
             "layer": i,
             "material": m.name,

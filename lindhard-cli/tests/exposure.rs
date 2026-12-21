@@ -267,7 +267,8 @@ seed = 1
         "the convolution cannot see the edge"
     );
     assert!(h[2] > 2.0 * d[2], "over gold {} vs silicon {}", h[2], d[2]);
-    let se = (d[1] * d[1] + h[1] * h[1]).sqrt();
+    let se = d[3].hypot(h[3]);
+    assert!(se > 0.0, "expected a nonzero combined standard error");
     assert!(h[2] - d[2] > 10.0 * se, "a difference of {}", h[2] - d[2]);
     assert!(
         heavy[6] == 1.0 || light[6] == 1.0,

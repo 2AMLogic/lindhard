@@ -21,8 +21,8 @@
 //! slab totals `x_h` (the primary and all its secondaries), standard error
 //! `(N/(N-1) (Q - S²/N))^(1/2)` of the sum `S = Σ x_h`, `Q = Σ x_h²`, see
 //! [`super::psf`]. The energy per electron is `S / N` with error `SE / N`.
-//! The radial bins of that accumulator are about the origin of the target
-//! frame, not the landing point, and are not reported.
+//! The radial bins of that accumulator are centred on the geometry's entry
+//! point. The scan reports the slab total at each requested landing point.
 //!
 //! # Determinism
 //!
@@ -185,7 +185,7 @@ pub fn scan_landing_points<G: Geometry>(
         });
     }
     // One wide radial bin: only the slab total (with its per-history error)
-    // is used; the bins about the frame origin are not reported.
+    // is used; the scan reports no radial bins.
     let psf = PsfConfig::new(
         LogRadialBinning::new(1.0, 2.0, 1)?,
         scan.depth_lo_m,

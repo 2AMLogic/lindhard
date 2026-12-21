@@ -627,6 +627,12 @@ impl ElectronInput {
                      the face normal of a layer stack",
                 ));
             }
+            if self.electron.tally.exposure.is_some() {
+                return Err(invalid(
+                    "electron.tally.exposure",
+                    "shifting deposits requires a laterally uniform target; use exposure --direct for solids",
+                ));
+            }
             if self.electron.tally.dose.is_some() {
                 return Err(invalid(
                     "electron.tally.dose",
@@ -636,7 +642,8 @@ impl ElectronInput {
             }
         }
         let parts = TargetParts::resolve(&self.materials, tg)?;
-        let target = build_target(&parts)?;
+        // Each named definition has its own electron tables, bands and channels.
+        let target = build_target(&parts, |a, b| a.source == b.source)?;
         Ok((target, parts.layers, parts.fields))
     }
 

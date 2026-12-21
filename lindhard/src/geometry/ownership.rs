@@ -246,6 +246,7 @@ pub(super) fn walk<C: Crossing>(
                     current = k;
                 } else {
                     return Flight::Event(Exit {
+                        from_region: current,
                         distance: t0,
                         at,
                         outcome: ExitOutcome::Enter { region: k, pos: at },
@@ -255,6 +256,7 @@ pub(super) fn walk<C: Crossing>(
             None => {
                 let normal = escape_normal(cluster, current);
                 return Flight::Event(Exit {
+                    from_region: current,
                     distance: t0,
                     at,
                     outcome: ExitOutcome::Escape {

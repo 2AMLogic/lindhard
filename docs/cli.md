@@ -768,8 +768,7 @@ listing order (priority) and the beam-entry rule are the ion run's, and the
 scene is resolved by the same code: together with `[[target.layers]]` or
 `target.substrate` it is an error naming `target.solids`, and a scene whose
 front-face centre lies in vacuum is an error naming `target.solids` too. The
-scene runs through `Transport::on_geometry`, which has two consequences for
-the input; each is refused at `check`, naming the key:
+scene runs through `Transport::on_geometry`, with the following input rules:
 
 - `electron.transport.boundary` must be `"transparent"` (the default). The
   surface barrier is applied to the face normal of a layer stack, which the
@@ -779,9 +778,17 @@ the input; each is refused at `check`, naming the key:
 - `[electron.tally.dose]` is an error naming `electron.tally.dose`: the dose
   is per layer of a stack (its thickness and areal mass, its interfaces),
   which a solid's region has none of.
+- `[electron.tally.exposure]` shifts deposits under the assumption of a
+  laterally uniform target. A solids target rejects this tally at `check`.
+  Use `exposure --direct` to transport shots on the actual scene.
 
 Everything else is as for a stack, with the regions in place of the layers:
-one region per top-level solid, in listing order, pointing at its material.
+one region per top-level solid, in listing order. Solids using the same material
+key share electron tables and retain separate tally rows. Different material
+keys can carry different electron data even when their compositions match.
+Radial tallies measure distance from the depth axis through the scene entry
+point. The beam landing offset is relative to that point. A sampled landing or
+direct shot outside the target returns an error.
 `physics.target` names them (the solid's `x` extent in place of a layer's
 faces; `physics.transport.layers[].front_m` and `back_m` are `null`), and
 `results.deposition.per_layer_ev`, `results.damage.layers`,

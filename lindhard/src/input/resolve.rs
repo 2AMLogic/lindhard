@@ -406,7 +406,7 @@ impl Input {
         self.apply_energy_overrides(&mut parts.layers, &parts.fields)?;
         let tuning = self.apply_tuning(sets, &mut parts.layers, &mut warnings)?;
 
-        let target = build_target(&parts)?;
+        let target = build_target(&parts, |a, b| a.material == b.material)?;
 
         let config = self.resolve_physics(&beam, &parts.layers, &mut warnings)?;
 
