@@ -8,6 +8,17 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-21
+
+- **PR #1050**: docs(roadmap): add the M3 high-fluence profile to the waiting table
+- **PR #1044**: docs: write the roadmap
+- **PR #1043**: build(deps): bump the cargo-minor-patch group across 1 directory with 2 updates
+- **PR #1042**: refactor: share ENDF-6 float parser between EADL and EPDL readers
+- **PR #1041**: refactor(inelastic): reuse gas Fermi wavenumber in single-pole Penn
+- **Issue #1045** (closed): Clarify the roadmap’s coverage of M3 validation blockers
+- **Issue #1039** (closed): Simplify: share the ENDF-6 numeric field parser between EADL and EPDL readers
+- **Issue #1040** (closed): Simplify: reuse the electron-gas Fermi wavenumber conversion in single-pole Penn
+
 ### 2026-12-16
 
 - **PR #1035**: Bump Repo Skills 0.27.8 -> 0.29.20

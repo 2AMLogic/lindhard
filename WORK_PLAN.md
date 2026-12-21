@@ -149,12 +149,12 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-17T19:13:54Z (snapshot; compare against live labels)_
+_Generated: 2026-12-21T21:59:55Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-_None._
+- **#1038**: Bump Repo Skills 0.29.20 -> 0.29.29 *(held: champion merge-risk hold)*
 
 ## Very Important
 
@@ -189,18 +189,23 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
+- **#1046**: Share one run-reuse manifest between the ion helper and the backscatter experiment (the backscatter copy reuses another executable's results)
+- **#1048**: Split the energy-by-depth profiles into ion and recoil parts, and write IONIZ.txt and PHONON.txt in export-srim
+- **#1049**: Electron runs on [[target.solids]]: TOML input for a laterally varying electron target
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-_None._
+- **#1051**: fix(validation): backscatter run reuse keys on executable bytes
+- **#1052**: feat: split the energy profiles by ion and recoil; export IONIZ.txt
+- **#1053**: feat(electron): accept [[target.solids]] in electron inputs
 
 ## Approved (Awaiting Merge)
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-_None._
+- **#1038**: Bump Repo Skills 0.29.20 -> 0.29.29 *(held: champion merge-risk hold)*
 
 ## Proposed
 
@@ -228,7 +233,7 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-_None._
+- **#1054**: Reuse the workspace TOML reader for the MSRV CI check *(hermit)*
 
 ## Epics
 
@@ -242,16 +247,16 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 0 |
+| Operator merge-risk holds | 1 |
 | Very important | 1 |
 | Important | 5 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 14 |
-| PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 0 |
+| In Progress (`loom:building`) | 4 |
+| Held, no other bucket | 15 |
+| PRs awaiting review | 3 |
+| Approved PRs awaiting merge | 1 |
 | Curated | 19 |
-| Architect / Hermit proposals | 0 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 
