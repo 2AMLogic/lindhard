@@ -11,16 +11,82 @@ validation/run.sh, or directly:
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import math
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import run  # noqa: E402
+
+
+class IonSummarySnapshot(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.binary = self.root / "lindhard"
+        self.lc = run.lindhard_cli
+        self.summary = {
+            "software": {"git_describe": "build-a"},
+            "results": {
+                "histories": 10, "recoils": {"sputtered": 4},
+                "primaries": {"stopped_depth_mean_nm": 1.0, "stopped_depth_std_nm": 0.1},
+                "yields": {"backscattered_per_ion": 0.1, "sputtered_per_ion": 0.4},
+                "range": {"depth": None},
+            },
+            "physics": {
+                "target": [{
+                    "material": {"name": "Si", "density_g_cm3": 2.33,
+                                 "elements": [{"symbol": "Si", "atom_fraction": 1.0, "e_s_ev": 4.7}]},
+                    "atom_density_per_cm3": 2.33 * run.AVOGADRO / 28.085,
+                }],
+                "engine": {**run.SPUTTER_PHYSICS, "primary_surface_binding_ev": 0.0,
+                           "electronic_loss": "nonlocal"},
+            },
+            "run": {"ions_per_s": 1.0, "threads": 1},
+        }
+        real_run = self.lc.run
+
+        def fake_cli(argv, **kwargs):
+            out = Path(argv[argv.index("--out") + 1])
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "summary.json").write_text(json.dumps(self.summary))
+            return mock.Mock(returncode=0)
+
+        def run_then_unlink(problem, workdir, binary, **kwargs):
+            result = real_run(problem, workdir, binary, **kwargs)
+            # A competing driver starts a rerun immediately after the lock is released.
+            (workdir / "out" / "summary.json").unlink()
+            return result
+
+        for patch in (mock.patch.object(self.lc, "RUNS", self.root),
+                      mock.patch.object(self.lc.subprocess, "run", fake_cli),
+                      mock.patch.object(self.lc, "run", run_then_unlink)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_probe_target_uses_its_completed_summary(self):
+        self.assertEqual(run.probe_target("Ar", "Si", self.binary), (4.7, 28.085))
+
+    def test_oracle_runner_uses_its_completed_summary(self):
+        spec = importlib.util.spec_from_file_location("oracles_run", HERE.parent / "oracles" / "run.py")
+        orc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(orc)
+        argv = ["run.py", "--lindhard-only", "--problem", "b_5keV_si", "--timing-factor", "1"]
+        with (
+            mock.patch.object(orc, "SUMMARIES", self.root / "summaries"),
+            mock.patch.object(self.lc, "lindhard_binary", return_value=self.binary),
+            mock.patch.object(self.lc, "version", return_value="build-a"),
+            mock.patch.object(sys, "argv", argv),
+        ):
+            self.assertEqual(orc.main(), 0)
 
 
 class SputterDatasetChecks(unittest.TestCase):
@@ -623,7 +689,7 @@ class BackscatterGroups(unittest.TestCase):
             def launch(inp, out):
                 launches.append(1)
                 out.mkdir(parents=True, exist_ok=True)
-                summary.write_text(summary_text)
+                (out / self.b.SUMMARY).write_text(summary_text)
 
             def reused(t=text):
                 binary_id = lindhard_cli.binary_sha256(binary)

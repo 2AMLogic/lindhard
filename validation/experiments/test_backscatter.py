@@ -15,6 +15,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -109,7 +110,7 @@ class ReuseManifest(unittest.TestCase):
         self.log = self.root / "launches"
 
     def fake(self, code: int = 0, write_summary: bool = True, pre: str = "", eta: float = 0.5,
-             git_describe: str = "v1") -> str:
+             git_describe: str = "v1", post: str = "") -> str:
         """Write the stand-in executable and return the SHA-256 of its bytes."""
         summary = f'{{"software":{{"git_describe":"{git_describe}"}},"results":{{"histories":100,' \
                   f'"yields":{{"backscatter_eta":{eta},"secondary_delta":0.0}},' \
@@ -119,7 +120,7 @@ class ReuseManifest(unittest.TestCase):
         body = f'mkdir -p "$4"\necho run >> {json.dumps(str(self.log))}\n' + (
             f"echo '{summary}' > \"$4/{bs.SUMMARY}\"\n" if write_summary else "")
         version = f'if [ "$1" = --version ]; then echo "lindhard {git_describe}"; exit 0; fi\n'
-        self.binary.write_text(f"#!/bin/sh\n{version}{pre}{body}exit {code}\n")
+        self.binary.write_text(f"#!/bin/sh\n{version}{pre}{body}{post}exit {code}\n")
         self.binary.chmod(self.binary.stat().st_mode | stat.S_IXUSR)
         return lc.binary_sha256(self.binary)
 
@@ -257,6 +258,53 @@ class ReuseManifest(unittest.TestCase):
         self.assertEqual(self.launches(), 3)
         self.assertEqual(self.run_it(build_a)["eta"], 0.25)
         self.assertEqual(self.launches(), 3)
+
+    def test_resume_after_interrupted_driver_returns_its_own_result(self):
+        started, release, finished = (self.root / name for name in ("started", "release", "finished"))
+
+        def wait_for(path):
+            # Bound the stand-in's wait even if the test fails before signaling.
+            return (f'i=0; while [ ! -f "{path}" ]; do sleep 0.05; i=$((i + 1)); '
+                    f'[ "$i" -lt 200 ] || exit 1; done\n')
+
+        self.fake(eta=0.25, git_describe="A",
+                  pre=f'touch "{started}"\n' + wait_for(release),
+                  post=f'touch "{finished}"\n')
+        binary_a = self.binary.rename(self.root / "build-a")
+        # B writes first, releases A's surviving CLI, and exits only after A
+        # has written its own summary. Both drivers use the same run directory.
+        build_b = self.fake(eta=0.75, git_describe="B",
+                            post=f'touch "{release}"\n' + wait_for(finished))
+        ctx = multiprocessing.get_context("spawn")
+        ready, eta_a = ctx.Event(), ctx.Value("d", 0)
+        driver = ctx.Process(target=_run_competing_build,
+                             args=(binary_a, self.text, self.work, ready, eta_a))
+        driver.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not started.exists() and driver.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(started.exists(), "build A did not launch")
+            driver.terminate()
+            driver.join(timeout=10)
+            self.assertIsNotNone(driver.exitcode)
+            self.assertNotEqual(driver.exitcode, 0)
+            self.assertFalse(finished.exists(), "build A should still be waiting")
+            first_b = self.run_it(build_b, reuse=False)
+            resumed_b = self.run_it(build_b)
+            self.assertEqual(resumed_b["eta"], 0.75)
+            self.assertEqual(resumed_b["version"], "B")
+            self.assertEqual(first_b["eta"], 0.75)
+            self.assertEqual(self.launches(), 2)
+            self.assertEqual(json.loads(self.manifest().read_text())["binary_sha256"], build_b)
+        finally:
+            release.touch()
+            if driver.is_alive():
+                driver.terminate()
+                driver.join()
+            deadline = time.monotonic() + 10
+            while started.exists() and not finished.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
 
     def test_changed_input_reruns(self):
         binary_id = self.fake()

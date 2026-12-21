@@ -77,8 +77,10 @@ class Fixture(unittest.TestCase):
 
 class ResumeContract(Fixture):
     def test_identical_reuses_without_launching(self):
-        self.go()
-        self.go()
+        first = self.go()
+        resumed = self.go()
+        self.assertEqual(first["summary"], SUMMARY)
+        self.assertEqual(resumed["summary"], SUMMARY)
         self.assertEqual(self.calls, 1)
 
     def test_same_describe_different_executable_reruns(self):
@@ -112,10 +114,24 @@ class ResumeContract(Fixture):
     def test_relative_stopping_table_without_reuse(self):
         self.work.mkdir()
         (self.work / "stop.toml").write_text("input table")
-        with chdir(self.tmp), mock.patch.object(lc.subprocess, "run", self.fake):
-            result = lc.run(problem(["stop.toml"]), self.work, self.exe)
+        p = problem(["stop.toml"])
+
+        def launch(argv, **kwargs):
+            inp, out = Path(argv[2]), Path(argv[4])
+            self.assertEqual(inp.parent, self.work)
+            self.assertEqual(inp.read_text(), lc.to_toml(p))
+            self.assertEqual((inp.parent / "stop.toml").read_text(), "input table")
+            result = self.fake(argv, **kwargs)
+            (out / "depth.csv").write_text("generated output")
+            return result
+
+        with chdir(self.tmp), mock.patch.object(lc.subprocess, "run", launch):
+            result = lc.run(p, self.work, self.exe)
         self.assertEqual(result["ions"], 10)
         self.assertEqual(self.calls, 1)
+        self.assertEqual((self.work / "input.toml").read_text(), lc.to_toml(p))
+        self.assertEqual((self.work / "out" / "depth.csv").read_text(), "generated output")
+        self.assertEqual(list(self.work.glob(".launch-*")), [])
 
     def test_relative_stopping_table_reuse_tracks_the_input_directory(self):
         self.work.mkdir()
@@ -174,7 +190,7 @@ class ResumeContract(Fixture):
         self.go(p)
         m = json.loads((self.work / lc.MANIFEST_NAME).read_text())
         self.assertEqual(m, {
-            "manifest_version": 4,
+            "manifest_version": 5,
             "complete": True,
             **lc.fingerprints(lc.to_toml(p), lc.binary_sha256(self.exe), [t]),
             "summary": "summary.json",
@@ -190,6 +206,7 @@ class ResumeContract(Fixture):
         for bad in (None, "{not json", "[]", json.dumps({**good, "manifest_version": 1}),
                     json.dumps({**good, "manifest_version": 2}),
                     json.dumps({**good, "manifest_version": 3}),
+                    json.dumps({**good, "manifest_version": 4}),
                     json.dumps({**good, "complete": False}),
                     json.dumps({k: v for k, v in good.items() if k != "binary_sha256"})):
             if bad is None:

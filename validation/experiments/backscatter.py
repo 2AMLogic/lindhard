@@ -265,7 +265,7 @@ def run_one(binary: Path | lindhard_cli.SweepBinary, binary_id: str, text: str, 
             args += ["--threads", str(threads)]
         proc = lindhard_cli.invoke(binary, args)
         if proc.returncode != 0:
-            lindhard_cli.die(f"lindhard failed on {inp}:\n{proc.stderr}")
+            lindhard_cli.die(f"lindhard failed on {workdir / lindhard_cli.INPUT_NAME}:\n{proc.stderr}")
 
     prints = elf_fingerprints(text)
     if prints is None:

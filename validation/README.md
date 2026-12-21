@@ -63,7 +63,7 @@ instead of rerun. A git description is not a build identity (two dirty builds,
 or an explicit stamp override, share one), so a run is reused only if all of
 these agree:
 
-- `manifest.json` in the run directory is a version-4 manifest marked complete;
+- `manifest.json` in the run directory is a version-5 manifest marked complete;
 - its recorded SHA-256 of the `lindhard` executable equals the current one
   (hashed once per sweep when `lindhard_cli.SweepBinary` is created);
 - its recorded hash of the generated `input.toml` equals the current input;
@@ -74,10 +74,15 @@ these agree:
   backscatter sweep) has the recorded hash and is complete enough to read.
 
 A missing, malformed or obsolete manifest triggers a rerun. Versions 1 through
-3 could certify a previous run's summary or a result from a different executable.
+4 could certify a previous run's summary or a result from a different executable.
 Sweeps that use the same run directory now take turns. Each holds the lock on
 `.run.lock` from the reuse check until it has read the result and published
 any new manifest. Runs in different directories can proceed in parallel.
+Each CLI launch writes to its own temporary input and output paths, then
+the driver publishes the completed output set to `out/`. A CLI surviving
+an interrupted driver can only write to its private paths. Interrupted
+drivers may leave `.launch-*` files and directories that can be removed
+after their CLI has exited.
 A required input that cannot be read (executable, data file) is an error.
 Before a rerun, the runner deletes the old manifest and summary. It writes a
 manifest only after the run succeeds and produces a fresh, readable summary.

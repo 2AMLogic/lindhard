@@ -431,8 +431,7 @@ def probe_target(ion: str, target: str, binary: Path | lindhard_cli.SweepBinary)
     (el,) = [e for e in r["target_elements"] if e["symbol"] == target]
     if not el.get("e_s_ev"):
         lindhard_cli.die(f"lindhard has no tabulated E_s for {target}; the matched settings need one")
-    layer = json.loads((lindhard_cli.RUNS / "experiments" / p["id"] / "out" / "summary.json").read_text())[
-        "physics"]["target"][0]
+    layer = r["summary"]["physics"]["target"][0]
     mass = layer["material"]["density_g_cm3"] * AVOGADRO / layer["atom_density_per_cm3"]
     return el["e_s_ev"], float(f"{mass:.6g}")
 
@@ -576,9 +575,8 @@ def run_rustbca_context(ions: int, binary: Path, groups: list[dict], targets: li
             row = {"energy_ev": g["energy_ev"]}
             for k in SPUTTER_WEAK:
                 p = sputter_problem("Ar", target, g["energy_ev"], k, ions, e_s)
-                # lindhard_settings() reads the lindhard run from RUNS/lindhard/<id>.
                 ours = lindhard_cli.run(p, lindhard_cli.RUNS / "lindhard" / p["id"], binary)
-                matched = orc.lindhard_settings(p)
+                matched = orc.lindhard_settings(p, ours["summary"])
                 work = lindhard_cli.RUNS / "rustbca" / p["id"]
                 work.mkdir(parents=True, exist_ok=True)
                 t = rb.run(p, work, rb_bin, matched)
