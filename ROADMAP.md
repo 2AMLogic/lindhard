@@ -128,6 +128,7 @@ Each of these follows one named item.
 | A primary paper with readable values for B, P or As in Si | #503 |
 | Two steps approved on 2026-12-06 and owned by the attended session: stage the srim.org mirror where workers can read it, and add the image, OCR and PDF tools (`magick`, `tesseract`, poppler) to the worker specification. The issue is then relabelled for the build | #497, then #486, #487 |
 | A measured sputter yield against incidence angle; a published trench cross-section with stated numbers | #565; #561 (operator-held); parent #554 |
+| A second, independent, openly readable concentration-versus-depth measurement at high fluence, preferably with a measured retained dose or sputter depth | [#22](https://github.com/2AMLogic/lindhard/issues/22) (second success criterion) |
 | A readable electron depth-dose or interface measurement; a stopped-charge depth profile | #557; #546 |
 | Chu (1976) or another readable straggling source | #638 |
 | Primary sources for screening and element constants | #45, #15 |
