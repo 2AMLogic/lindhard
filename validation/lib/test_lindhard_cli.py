@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -133,7 +134,7 @@ class ResumeContract(Fixture):
         self.go(p)
         m = json.loads((self.work / lc.MANIFEST_NAME).read_text())
         self.assertEqual(m, {
-            "manifest_version": 1,
+            "manifest_version": 2,
             "complete": True,
             **lc.fingerprints(lc.to_toml(p), lc.binary_sha256(self.exe), [t]),
             "summary": "summary.json",
@@ -146,7 +147,7 @@ class ResumeContract(Fixture):
         m = self.work / lc.MANIFEST_NAME
         good = json.loads(m.read_text())
         n = 1
-        for bad in (None, "{not json", "[]", json.dumps({**good, "manifest_version": 0}),
+        for bad in (None, "{not json", "[]", json.dumps({**good, "manifest_version": 1}),
                     json.dumps({**good, "complete": False}),
                     json.dumps({k: v for k, v in good.items() if k != "binary_sha256"})):
             if bad is None:
@@ -183,6 +184,16 @@ class ResumeContract(Fixture):
             self.go()
         self.assertFalse((self.work / lc.MANIFEST_NAME).exists())
 
+    def test_rerun_must_write_its_own_summary(self):
+        self.go()
+        self.exe.write_bytes(b"build-2")
+        with (
+            mock.patch.object(lc.subprocess, "run", return_value=mock.Mock(returncode=0)),
+            self.assertRaises(SystemExit),
+        ):
+            lc.run(problem(), self.work, self.exe, binary_id=lc.binary_sha256(self.exe))
+        self.assertFalse((self.work / lc.MANIFEST_NAME).exists())
+
     def test_without_binary_id_always_runs(self):
         with mock.patch.object(lc.subprocess, "run", self.fake):
             lc.run(problem(), self.work, self.exe)
@@ -199,6 +210,15 @@ class Sha256File(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
+
+    def test_configured_command_on_path_is_hashed_and_run(self):
+        exe = self.tmp / "test-lindhard"
+        exe.write_text("#!/bin/sh\necho from-path\n")
+        exe.chmod(0o755)
+        with mock.patch.dict(os.environ, LINDHARD_BIN=exe.name, PATH=str(self.tmp)):
+            binary = lc.lindhard_binary()
+            self.assertEqual(lc.binary_sha256(binary), hashlib.sha256(exe.read_bytes()).hexdigest())
+            self.assertEqual(lc.version(binary), "from-path")
 
     def test_it_is_the_sha256_of_the_bytes_whatever_the_size(self):
         # Straddle the 1 MiB read chunk: the digest must not depend on it.

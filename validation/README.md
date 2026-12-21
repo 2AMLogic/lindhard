@@ -63,7 +63,7 @@ instead of rerun. A git description is not a build identity (two dirty builds,
 or an explicit stamp override, share one), so a run is reused only if all of
 these agree:
 
-- `manifest.json` in the run directory is a version-1 manifest marked complete;
+- `manifest.json` in the run directory is a version-2 manifest marked complete;
 - its recorded SHA-256 of the `lindhard` executable equals the current one
   (hashed once per sweep by `lindhard_cli.binary_sha256` and passed in);
 - its recorded hash of the generated `input.toml` equals the current input;
@@ -73,16 +73,18 @@ these agree:
 - the run's summary (`summary.json`, or `electron_summary.json` for the
   backscatter sweep) has the recorded hash and is complete enough to read.
 
-A missing, malformed or obsolete manifest is a miss and the run is redone
-(runs from before manifests rerun once, and so does a directory whose manifest
-predates the shared contract). A required input that cannot be read
-(executable, data file) is an error, never a miss. The manifest is deleted
-before a rerun starts and written only after the run succeeded and its summary
-was read, so an interrupted or failed rerun cannot leave a manifest
-certifying earlier outputs. The data files are hashed again after the run: one
-edited during it is an error, and no manifest is written.
+A missing, malformed or obsolete manifest triggers a rerun. Directories with
+version-1 manifests rerun once because those manifests could certify a
+previous run's summary.
+A required input that cannot be read (executable, data file) is an error.
+Before a rerun, the runner deletes the old manifest and summary. It writes a
+manifest only after the run succeeds and produces a fresh, readable summary.
+If a data file's hash changes during the run, the runner rejects the result
+and leaves the directory without a manifest.
 `software.git_describe` is recorded in the manifest as provenance only.
-Callers that do not pass the executable's hash always rerun.
+By default, the backscatter sweep reruns each input and records each success.
+Pass `--reuse` to resume it. Ion callers opt into both recording
+and reuse by passing the executable's hash.
 
 ## Clean-room rules that apply here
 

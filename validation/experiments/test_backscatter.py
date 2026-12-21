@@ -10,12 +10,14 @@ Standard library only; no simulation is run:
 from __future__ import annotations
 
 import json
+import os
 import stat
 import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -100,8 +102,7 @@ class ReuseManifest(unittest.TestCase):
         self.log = self.root / "launches"
 
     def fake(self, code: int = 0, write_summary: bool = True, pre: str = "", eta: float = 0.5) -> str:
-        """A new stand-in executable; returns what `main` passes `run_one` for
-        `--reuse`: the SHA-256 of its bytes."""
+        """Write the stand-in executable and return the SHA-256 of its bytes."""
         summary = '{"software":{"git_describe":"v1"},"results":{"histories":100,' \
                   f'"yields":{{"backscatter_eta":{eta},"secondary_delta":0.0}},' \
                   '"front":{"fast":{"count":1}},' \
@@ -116,8 +117,8 @@ class ReuseManifest(unittest.TestCase):
     def launches(self) -> int:
         return len(self.log.read_text().splitlines()) if self.log.exists() else 0
 
-    def run_it(self, binary_id):
-        return bs.run_one(self.binary, binary_id, self.text, self.work, None)
+    def run_it(self, binary_id, *, reuse=True):
+        return bs.run_one(self.binary, binary_id, self.text, self.work, None, reuse=reuse)
 
     def manifest(self) -> Path:
         return self.work / lc.MANIFEST_NAME
@@ -128,6 +129,24 @@ class ReuseManifest(unittest.TestCase):
         self.binary.unlink()  # a rerun would fail now
         self.assertEqual(self.run_it(binary_id)["histories"], 100)
         self.assertEqual(self.launches(), 1)
+
+    def test_default_sweep_can_be_resumed(self):
+        self.fake()
+        results = self.root / "baseline.json"
+        baseline = {"histories": 100, "eta": 0.5, "secondary_delta": 0.0}
+        runs = {f"{e:g}": baseline for e in bs.SECONDARY_ENERGIES_KEV}
+        results.write_text(json.dumps({"histories": 100, "targets": [{"target": "Si", "runs": runs}]}))
+        argv = ["backscatter.py", "--verify-baseline-only", "--targets", "Si", "--histories", "100"]
+        with (
+            mock.patch.dict(os.environ, LINDHARD_BIN=str(self.binary)),
+            mock.patch.object(lc, "RUNS", self.root),
+            mock.patch.object(bs, "TABLE_CACHE", self.root / "tables"),
+            mock.patch.object(bs, "RESULTS", results),
+        ):
+            for flags, launches in [([], len(runs)), (["--reuse"], len(runs)), ([], 2 * len(runs))]:
+                with mock.patch.object(sys, "argv", argv + flags):
+                    self.assertEqual(bs.main(), 0)
+                self.assertEqual(self.launches(), launches)
 
     def test_same_describe_different_executable_reruns(self):
         self.run_it(self.fake())      # build A
@@ -230,17 +249,19 @@ class ReuseManifest(unittest.TestCase):
 
     def test_elf_edited_during_run_without_reuse_is_rejected(self):
         self.run_it(self.fake())
-        self.fake(pre=f"printf data-2 > {json.dumps(str(self.elf))}\n")
+        binary_id = self.fake(pre=f"printf data-2 > {json.dumps(str(self.elf))}\n")
         with self.assertRaises(SystemExit):
-            self.run_it(None)
+            self.run_it(binary_id, reuse=False)
         self.assertEqual(self.launches(), 2)
         self.assertEqual(self.elf.read_bytes(), b"data-2")
         self.assertFalse(self.manifest().exists())
 
-    def test_incomplete_summary_publishes_nothing(self):
+    def test_rerun_without_a_new_summary_publishes_nothing(self):
+        self.run_it(self.fake())
         binary_id = self.fake(write_summary=False)
         with self.assertRaises(SystemExit):
             self.run_it(binary_id)
+        self.assertEqual(self.launches(), 2)
         self.assertFalse(self.manifest().exists())
 
     def test_manifest_records_the_run(self):

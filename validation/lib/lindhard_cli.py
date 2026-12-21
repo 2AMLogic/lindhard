@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -30,7 +31,10 @@ def lindhard_binary() -> Path:
     """`$LINDHARD_BIN`, or the release binary built by cargo."""
     env = os.environ.get("LINDHARD_BIN")
     if env:
-        return Path(env)
+        executable = shutil.which(env)
+        if executable is None:
+            die(f"cannot find or execute LINDHARD_BIN={env!r}")
+        return Path(executable).absolute()
     proc = subprocess.run(
         ["cargo", "build", "--release", "-p", "lindhard-cli", "--message-format=json"],
         cwd=REPO,
@@ -99,7 +103,7 @@ def to_toml(problem: dict) -> str:
 INPUT_NAME = "input.toml"
 OUT_NAME = "out"
 MANIFEST_NAME = "manifest.json"
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 
 
 def sha256_file(path: Path) -> str:
@@ -123,7 +127,7 @@ def binary_sha256(binary: Path) -> str:
 
 def fingerprints(text: str, binary_id: str | None, data_files: Iterable[Path | str] = ()) -> dict:
     """Fingerprint the input text and referenced data files. Include the
-    executable's SHA-256 when the caller enables reuse."""
+    executable's SHA-256 when the caller supplies it."""
     return {
         "binary_sha256": binary_id,
         "input_sha256": hashlib.sha256(text.encode()).hexdigest(),
@@ -180,7 +184,7 @@ def reusable(workdir: Path, text: str, summary_name: str,
 
 def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summary_name: str,
             read_summary: Callable[[Path], dict | None], label: str, binary_id: str | None = None,
-            data_files: Iterable[Path | str] = ()) -> tuple[dict, bool]:
+            data_files: Iterable[Path | str] = (), *, reuse: bool = True) -> tuple[dict, bool]:
     """Make a `lindhard` run in `workdir`, reusing the finished one there when
     the contract allows; return its summary and whether it was reused.
 
@@ -189,26 +193,25 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
     out)` runs the command that produces them and reports its own failure;
     `label` names the run in this contract's error messages.
 
-    `binary_id`: the executable's SHA-256 (`binary_sha256`, computed once per
-    sweep). If given, the finished run is reused instead of rerun only when
-    `manifest.json` records this executable, this exact input and the same
-    bytes of every file in `data_files` (`reusable`). The manifest is removed
-    before a rerun and written only after the run succeeded and its summary
-    was read, so a failed or interrupted rerun never leaves a reusable
-    manifest. The data files are hashed again after the run, and one that
-    changed meanwhile is an error: the result was computed from the earlier
-    bytes or from a mixture, so it is neither reported nor certified. The
-    summary's `git_describe` is recorded as provenance only. Without
-    `binary_id` the run is always executed and no manifest is kept."""
+    Supply the executable's SHA-256 as `binary_id` to record each successful
+    run. With `reuse=True`, a matching manifest allows the runner to skip the
+    launch. With `reuse=False`, it launches even on a match. Omitting
+    `binary_id` disables both recording and reuse.
+
+    Before each launch, remove the previous manifest and summary. Read the
+    new summary and verify that the files in `data_files` still match their
+    pre-run hashes before returning the result or writing a manifest.
+    The summary's `git_describe` is recorded as provenance only."""
     out = workdir / OUT_NAME
     inp, manifest, summary = workdir / INPUT_NAME, workdir / MANIFEST_NAME, out / summary_name
     want = fingerprints(text, binary_id, data_files)
-    if binary_id is not None:
+    if reuse and binary_id is not None:
         s = reusable(workdir, text, summary_name, read_summary, want)
         if s is not None:
             return s, True
     workdir.mkdir(parents=True, exist_ok=True)
     manifest.unlink(missing_ok=True)  # invalidate before touching the outputs
+    summary.unlink(missing_ok=True)  # the next launch must produce its own summary
     inp.write_text(text)
     launch(inp, out)
     s = read_summary(summary)

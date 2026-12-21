@@ -246,17 +246,15 @@ def read_summary(path: Path) -> dict | None:
     return s
 
 
-def run_one(binary: Path, binary_id: str | None, text: str, workdir: Path, threads: int | None) -> dict:
+def run_one(binary: Path, binary_id: str, text: str, workdir: Path, threads: int | None,
+            *, reuse: bool = True) -> dict:
     """Run the input `text` with `binary` in `workdir`, or reuse the finished
     run there; return the metrics of its summary.
 
-    `binary_id`: the executable's SHA-256 (`lindhard_cli.binary_sha256`,
-    computed once per sweep). If given, a finished run is reused instead of
-    rerun only if the same executable produced it, with this exact input and
-    the same bytes of every optical_elf file (`lindhard_cli.run_dir`;
-    validation/README.md, "Resuming a sweep"). Results do not depend on the
-    thread count (a tested invariant), so such a run is the run. Without
-    `binary_id` the run is always executed."""
+    Each successful run records `binary_id`, the executable's SHA-256 for
+    this sweep. With `reuse=True`, `lindhard_cli.run_dir` can reuse a run
+    with matching executable, input and optical_elf bytes. Results are
+    independent of the thread count (a tested invariant)."""
 
     def launch(inp: Path, out: Path) -> None:
         # The full-Penn tables take minutes to build and the inputs share one
@@ -274,7 +272,7 @@ def run_one(binary: Path, binary_id: str | None, text: str, workdir: Path, threa
     if prints is None:
         lindhard_cli.die(f"cannot fingerprint the optical_elf files of {workdir / lindhard_cli.INPUT_NAME}")
     s, reused = lindhard_cli.run_dir(workdir, text, launch, SUMMARY, read_summary, workdir.name,
-                                     binary_id=binary_id, data_files=list(prints))
+                                     binary_id=binary_id, data_files=list(prints), reuse=reuse)
     if reused:
         print(f"  reusing {workdir.name}", file=sys.stderr)
     r = s["results"]
@@ -295,17 +293,13 @@ def run_one(binary: Path, binary_id: str | None, text: str, workdir: Path, threa
     }
 
 
-def run_secondaries(binary: Path, entry: dict, histories: int, threads: int | None, binary_id: str | None,
-                    verify_baseline: bool, baseline_only: bool = False) -> None:
+def run_secondaries(binary: Path, entry: dict, histories: int, threads: int | None, binary_id: str,
+                    verify_baseline: bool, baseline_only: bool = False, *, reuse: bool) -> None:
     """Fill entry["secondary_sensitivity"] for a target with band inputs.
 
-    `binary_id` is the executable's SHA-256 that `run_one` reuses a finished
-    run by, or None to rerun everything. With `verify_baseline` (the
-    `--secondaries-only` mode, which keeps the committed baseline) the
-    baseline run at each energy is redone first with this binary and must
-    reproduce the committed eta and delta bit for bit; otherwise the
-    comparison would be against a baseline this binary does not give, and the
-    script stops."""
+    With `verify_baseline`, check the baseline at each energy before running
+    secondaries. Its eta and delta must reproduce the committed values bit
+    for bit. Both kinds of run honor the sweep's `reuse` setting."""
     t = entry["target"]
     inp = INPUTS / f"eta_{t.lower()}.toml"
     base = inp.read_text()
@@ -315,7 +309,7 @@ def run_secondaries(binary: Path, entry: dict, histories: int, threads: int | No
             print(f"{t} {e:g} keV baseline (reproduction check)", file=sys.stderr)
             text = variant_input(base, inp.parent, e, histories, True, True)
             again = run_one(binary, binary_id, text, lindhard_cli.RUNS / "backscatter" / f"{t}_{e:g}keV_both",
-                            threads)
+                            threads, reuse=reuse)
             committed = entry["runs"][f"{e:g}"]
             for key in ("histories", "eta", "secondary_delta"):
                 if again[key] != committed[key]:
@@ -327,7 +321,7 @@ def run_secondaries(binary: Path, entry: dict, histories: int, threads: int | No
         print(f"{t} {e:g} keV secondaries", file=sys.stderr)
         text = secondary_input(base, inp.parent, t, e, histories)
         run = run_one(binary, binary_id, text, lindhard_cli.RUNS / "backscatter" / f"{t}_{e:g}keV_secondaries",
-                      threads)
+                      threads, reuse=reuse)
         # With secondaries on a primary can yield several fast electrons, so the
         # binomial error of the baseline does not apply. The summary has no
         # per-primary multiplicity, so this is the Poisson estimate sqrt(n)/N:
@@ -382,10 +376,8 @@ def main() -> int:
         print(f"{len(datasets)} backscatter datasets OK")
         return 0
     binary = lindhard_cli.lindhard_binary()
-    # A run is reused only if this executable produced it, and a git
-    # description is not a build identity: the identity is the SHA-256 of the
-    # executable's bytes, hashed once here for the whole sweep.
-    binary_id = lindhard_cli.binary_sha256(binary) if args.reuse else None
+    # Record the build identity even on a forced sweep so it can be resumed.
+    binary_id = lindhard_cli.binary_sha256(binary)
     if args.secondaries_only or args.verify_baseline_only:
         res = json.loads(RESULTS.read_text())
         if res["histories"] != args.histories:
@@ -397,7 +389,7 @@ def main() -> int:
         for entry in res["targets"]:
             if entry["target"] in chosen:
                 run_secondaries(binary, entry, args.histories, args.threads, binary_id, True,
-                                baseline_only=args.verify_baseline_only)
+                                baseline_only=args.verify_baseline_only, reuse=args.reuse)
         if args.verify_baseline_only:
             print("baseline reproduces the committed eta and delta bit for bit")
             return 0
@@ -420,7 +412,8 @@ def main() -> int:
                 print(f"{t} {e:g} keV", file=sys.stderr)
                 text = variant_input(base, inp.parent, e, args.histories, True, True)
                 entry["runs"][f"{e:g}"] = run_one(
-                    binary, binary_id, text, lindhard_cli.RUNS / "backscatter" / f"{t}_{e:g}keV_both", args.threads)
+                    binary, binary_id, text, lindhard_cli.RUNS / "backscatter" / f"{t}_{e:g}keV_both",
+                    args.threads, reuse=args.reuse)
             for e in SENSITIVITY_ENERGIES_KEV:
                 row = {"both": entry["runs"][f"{e:g}"]}
                 for vid, _label, ex, pol in VARIANTS[1:]:
@@ -428,10 +421,10 @@ def main() -> int:
                     text = variant_input(base, inp.parent, e, args.histories, ex, pol)
                     row[vid] = run_one(
                         binary, binary_id, text, lindhard_cli.RUNS / "backscatter" / f"{t}_{e:g}keV_{vid}",
-                        args.threads)
+                        args.threads, reuse=args.reuse)
                 entry["sensitivity"][f"{e:g}"] = row
         if t in SECONDARY_TARGETS and inp.is_file() and not args.skip_secondaries:
-            run_secondaries(binary, entry, args.histories, args.threads, binary_id, False)
+            run_secondaries(binary, entry, args.histories, args.threads, binary_id, False, reuse=args.reuse)
         targets.append(entry)
     out = {
         "format": "lindhard-backscatter-results/1",
