@@ -137,6 +137,7 @@ fn check_tally_outputs(out: &Path, s: &serde_json::Value, stem: &str) {
         "lateral_profile",
         "damage_profile",
         "energy_profile",
+        "energy_split_profile",
         "escape_spectra",
     ] {
         let name = s["files"][f].as_str().unwrap();
@@ -235,6 +236,54 @@ fn check_tally_outputs(out: &Path, s: &serde_json::Value, stem: &str) {
         r["damage"]["nrt"]["pka_energy_ev"].as_f64().unwrap(),
         "recoil",
     );
+    // The ion and recoil parts of the split profile add up to the
+    // all-particle columns of `energy_profile.csv` in every row, including
+    // the underflow and the overflow, and their densities are per ion per nm.
+    let sp = csv("energy_split_profile");
+    assert_eq!(
+        sp.lines().next().unwrap(),
+        "depth_lo_nm,depth_hi_nm,electronic_by_ions_ev,electronic_by_recoils_ev,\
+         lattice_by_ions_ev,lattice_by_recoils_ev,electronic_by_ions_ev_per_ion_per_nm,\
+         electronic_by_recoils_ev_per_ion_per_nm,lattice_by_ions_ev_per_ion_per_nm,\
+         lattice_by_recoils_ev_per_ion_per_nm",
+        "{stem}: header"
+    );
+    let cols = |text: &str| -> Vec<Vec<f64>> {
+        text.lines()
+            .skip(1)
+            .map(|l| {
+                l.split(',')
+                    .map(|f| {
+                        if f.is_empty() {
+                            f64::NAN
+                        } else {
+                            f.parse().unwrap()
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let split = cols(&sp);
+    let whole = cols(&en);
+    assert_eq!(split.len(), whole.len(), "{stem}");
+    for (row, all) in split.iter().zip(&whole) {
+        assert_eq!((&row[0], &row[1]), (&all[0], &all[1]), "{stem}: {row:?}");
+        close(row[2] + row[3], all[2], "electronic split");
+        close(row[4] + row[5], all[3], "lattice split");
+        if row[0].is_finite() && row[1].is_finite() {
+            let w = row[1] - row[0];
+            for part in 0..4 {
+                close(
+                    row[6 + part],
+                    row[2 + part] / (n as f64 * w),
+                    "split density",
+                );
+            }
+        } else {
+            assert!(row[6..].iter().all(|d| d.is_nan()), "{stem}: {row:?}");
+        }
+    }
     let lat = csv("lateral_profile");
     for q in ["y", "z", "radial"] {
         let rows: Vec<_> = lat
@@ -324,6 +373,7 @@ fn output_is_byte_identical_across_thread_counts() {
                 "lateral_profile.csv",
                 "damage_profile.csv",
                 "energy_profile.csv",
+                "energy_split_profile.csv",
                 "escape_spectra.csv",
             ],
         );

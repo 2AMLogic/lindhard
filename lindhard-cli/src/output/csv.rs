@@ -160,6 +160,78 @@ pub fn energy_csv(r: &IonReport) -> String {
     out
 }
 
+/// `energy_split_profile.csv`: the electronic and the lattice profile of
+/// `energy_profile.csv` each split into the part lost by the beam particles
+/// (`*_by_ions_ev`) and the part lost by the recoils (`*_by_recoils_ev`), on
+/// the same depth grid and in the same layout: the `*_ev` columns are summed
+/// over all histories, eV, the `*_ev_per_ion_per_nm` columns divide by the
+/// histories and the bin width, and the body is followed by an `underflow`
+/// row (`depth_lo_nm = -inf`) and an `overflow` row (`depth_hi_nm = inf`)
+/// with empty densities. In every row the two parts of a profile add up to
+/// its all-particle column in `energy_profile.csv` (`electronic_ev`,
+/// `lattice_ev`) up to floating-point rounding. `*_by_recoils_ev` is energy
+/// lost by recoil atoms, not the transfer to primary knock-on atoms
+/// (`recoil_ev` in `energy_profile.csv`).
+pub fn energy_split_csv(r: &IonReport) -> String {
+    let s = &r.energy.split;
+    let n = r.histories;
+    let b = &s.electronic_by_ions.binning;
+    let w = b.width() / NM;
+    let mut out = String::from(
+        "depth_lo_nm,depth_hi_nm,electronic_by_ions_ev,electronic_by_recoils_ev,\
+         lattice_by_ions_ev,lattice_by_recoils_ev,electronic_by_ions_ev_per_ion_per_nm,\
+         electronic_by_recoils_ev_per_ion_per_nm,lattice_by_ions_ev_per_ion_per_nm,\
+         lattice_by_recoils_ev_per_ion_per_nm\n",
+    );
+    let p = [
+        &s.electronic_by_ions,
+        &s.electronic_by_recoils,
+        &s.lattice_by_ions,
+        &s.lattice_by_recoils,
+    ];
+    for i in 0..b.bins {
+        let e: Vec<f64> = p.iter().map(|h| h.sums[i]).collect();
+        let d: Vec<f64> = e.iter().map(|&x| energy_density(x, n, w)).collect();
+        writeln!(
+            out,
+            "{:?},{:?},{:?},{:?},{:?},{:?},{:?},{:?},{:?},{:?}",
+            b.edge(i) / NM,
+            b.edge(i + 1) / NM,
+            e[0],
+            e[1],
+            e[2],
+            e[3],
+            d[0],
+            d[1],
+            d[2],
+            d[3]
+        )
+        .unwrap();
+    }
+    let (u, o): (Vec<f64>, Vec<f64>) = p.iter().map(|h| (h.underflow, h.overflow)).unzip();
+    writeln!(
+        out,
+        "-inf,{:?},{:?},{:?},{:?},{:?},,,,",
+        b.lo / NM,
+        u[0],
+        u[1],
+        u[2],
+        u[3]
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "{:?},inf,{:?},{:?},{:?},{:?},,,,",
+        b.hi / NM,
+        o[0],
+        o[1],
+        o[2],
+        o[3]
+    )
+    .unwrap();
+    out
+}
+
 /// `nrt_profile.csv`: NRT and Kinchin-Pease displacement estimates by depth of
 /// the primary knock-on atom. These are model estimates (damage-energy based,
 /// no cascade spread), not the event counts of `damage_profile.csv`.

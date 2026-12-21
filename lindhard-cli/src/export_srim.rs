@@ -107,7 +107,19 @@ impl Export {
             }
             None => None,
         };
+        let split = match summary.files.energy_split_profile.as_deref() {
+            Some(name) => {
+                let text = read_listed(dir, name)?;
+                Some(parse_energy_split(
+                    &text,
+                    &shown(dir, name),
+                    &summary.input.tally,
+                )?)
+            }
+            None => None,
+        };
         check_run(dir, &summary, &depth, ions.as_deref())?;
+        check_energy_split(dir, &summary, split.as_deref())?;
 
         let lateral = ions
             .as_deref()
@@ -120,6 +132,9 @@ impl Export {
                 LATERAL_FILE,
                 lateral_txt(&summary, &depth, profile, &moments),
             ));
+        }
+        if let Some(split) = &split {
+            texts.push((IONIZ_FILE, ioniz_txt(&summary, split)));
         }
         if let Some(ions) = &ions {
             let beam_z = beam_z(&summary)?;
@@ -151,7 +166,7 @@ impl Export {
                 ),
             ));
         }
-        let note = note(&summary, &depth, ions.as_deref());
+        let note = note(&summary, &depth, ions.as_deref(), split.as_deref());
         Ok(Self {
             dir: dir.to_path_buf(),
             texts,
@@ -260,8 +275,19 @@ struct SummaryResults {
     histories: u64,
     primaries: SummaryPrimaries,
     recoils: SummaryRecoils,
+    /// Mean per ion, eV: what the energy profiles must add up to.
+    energy_budget_ev_per_ion: SummaryBudget,
     range: SummaryRange,
     escapes: SummaryEscapes,
+}
+
+#[derive(Deserialize)]
+struct SummaryBudget {
+    incident: f64,
+    electronic_nonlocal: f64,
+    electronic_local: f64,
+    lattice: f64,
+    rest: f64,
 }
 
 #[derive(Deserialize)]
@@ -309,6 +335,9 @@ struct SummarySpecies {
 struct SummaryFiles {
     depth_profile: Option<String>,
     ions: Option<String>,
+    /// Absent from a run made before the energy profile was split into the
+    /// ions' and the recoils' part.
+    energy_split_profile: Option<String>,
 }
 
 fn read_summary(dir: &Path) -> Result<Summary> {
@@ -489,6 +518,157 @@ fn parse_ions(text: &str, what: &str) -> Result<Vec<Ion>> {
         });
     }
     Ok(ions)
+}
+
+/// One row of `energy_split_profile.csv`, from its lower edge `lo_nm`.
+/// `ev` is the energy summed over all histories in eV, in the order
+/// electronic by ions, electronic by recoils, lattice by ions, lattice by
+/// recoils; `per_nm` the same per ion per nm, `None` in the underflow and
+/// overflow rows, whose densities are empty.
+#[derive(Debug)]
+struct SplitBin {
+    lo_nm: f64,
+    ev: [f64; 4],
+    per_nm: Option<[f64; 4]>,
+}
+
+fn split_header() -> &'static str {
+    "depth_lo_nm,depth_hi_nm,electronic_by_ions_ev,electronic_by_recoils_ev,lattice_by_ions_ev,lattice_by_recoils_ev,electronic_by_ions_ev_per_ion_per_nm,electronic_by_recoils_ev_per_ion_per_nm,lattice_by_ions_ev_per_ion_per_nm,lattice_by_recoils_ev_per_ion_per_nm"
+}
+
+/// Reads `energy_split_profile.csv`: a body row per depth bin, then the
+/// underflow row (`depth_lo_nm = -inf`) and the overflow row
+/// (`depth_hi_nm = inf`), as `energy_profile.csv` is laid out.
+fn parse_energy_split(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<SplitBin>> {
+    let mut lines = text.lines();
+    if lines.next() != Some(split_header()) {
+        bail!(
+            "{what}: not a split energy profile: expected the header `{}`",
+            split_header()
+        );
+    }
+    if grid.depth_bins == 0 || !grid.depth_bin_nm.is_finite() || grid.depth_bin_nm <= 0.0 {
+        bail!("{what}: invalid depth grid in summary.json");
+    }
+    let matches_edge = |actual: f64, index: usize| {
+        let expected = index as f64 * grid.depth_bin_nm;
+        expected.is_finite() && (actual - expected).abs() <= 4.0 * f64::EPSILON * expected
+    };
+    let number = |s: &str, at: &str| {
+        s.parse::<f64>()
+            .with_context(|| format!("{at}: `{s}` is not a number"))
+    };
+    let mut bins: Vec<SplitBin> = Vec::new();
+    let mut underflow = false;
+    let mut overflow = false;
+    for (i, line) in lines.enumerate() {
+        let at = format!("{what}: line {}", i + 2);
+        let f = fields(line, 10, &at)?;
+        let ev = [
+            finite(f[2], &at)?,
+            finite(f[3], &at)?,
+            finite(f[4], &at)?,
+            finite(f[5], &at)?,
+        ];
+        let below = f[0] == "-inf";
+        let hi = number(f[1], &at)?;
+        let above = hi.is_infinite();
+        let empty = f[6..].iter().all(|d| d.is_empty());
+        // Only the two rows outside the grid have empty densities.
+        if empty != (below || above) {
+            if empty {
+                bail!("{at}: an empty density in a row with finite edges");
+            }
+            bail!("{at}: a density in a row outside the grid, whose densities are empty");
+        }
+        let per_nm = if empty {
+            None
+        } else {
+            Some([
+                finite(f[6], &at)?,
+                finite(f[7], &at)?,
+                finite(f[8], &at)?,
+                finite(f[9], &at)?,
+            ])
+        };
+        let lo_nm = if below {
+            f64::NEG_INFINITY
+        } else {
+            finite(f[0], &at)?
+        };
+        if below || above {
+            // Both come after every bin, the underflow row first.
+            let body = bins.iter().filter(|bin| bin.per_nm.is_some()).count();
+            if overflow || underflow == below || body != grid.depth_bins {
+                bail!("{at}: the underflow and overflow rows follow the depth bins, in that order");
+            }
+            let edge = if below { hi } else { lo_nm };
+            if !matches_edge(edge, if below { 0 } else { grid.depth_bins }) {
+                bail!("{at}: depth edges disagree with the grid in summary.json");
+            }
+            if below {
+                underflow = true;
+            } else {
+                overflow = true;
+            }
+        } else {
+            // Body row `i` is bin `i`.
+            let hi = finite(f[1], &at)?;
+            if !matches_edge(lo_nm, i) || !matches_edge(hi, i + 1) {
+                bail!("{at}: depth edges disagree with the grid in summary.json");
+            }
+        }
+        bins.push(SplitBin { lo_nm, ev, per_nm });
+    }
+    if bins.len() != grid.depth_bins + 2 || !underflow || !overflow {
+        bail!(
+            "{what}: found {} rows, expected {} bins and an underflow and an overflow row",
+            bins.len(),
+            grid.depth_bins
+        );
+    }
+    Ok(bins)
+}
+
+/// Refuses a split energy profile that is not the run's: its columns, ions
+/// and recoils together, must add up to the energy budget of the summary
+/// times its histories.
+fn check_energy_split(dir: &Path, summary: &Summary, split: Option<&[SplitBin]>) -> Result<()> {
+    let Some(split) = split else {
+        return Ok(());
+    };
+    let r = &summary.results;
+    let n = r.histories as f64;
+    let b = &r.energy_budget_ev_per_ion;
+    let sum = |k: usize| {
+        split
+            .iter()
+            .map(|bin| bin.ev[k] + bin.ev[k + 1])
+            .sum::<f64>()
+    };
+    let summary_path = dir.join(output::SUMMARY_FILE).display().to_string();
+    // Rounding of the three separately accumulated sums.
+    let tol = |want: f64| 1e-9 * (n * b.incident).abs().max(want.abs());
+    for (what, got, want) in [
+        (
+            "electronic loss",
+            sum(0),
+            n * (b.electronic_nonlocal + b.electronic_local),
+        ),
+        (
+            "energy left in the lattice",
+            sum(2),
+            n * (b.lattice + b.rest),
+        ),
+    ] {
+        if (got - want).abs() > tol(want) {
+            bail!(
+                "{summary_path}: the split energy profile holds {got} eV of {what}, the summary \
+                 says {want}"
+            );
+        }
+    }
+    Ok(())
 }
 
 fn fields<'a>(line: &'a str, n: usize, at: &str) -> Result<Vec<&'a str>> {
@@ -880,6 +1060,50 @@ fn lateral_txt(
     out
 }
 
+/// `IONIZ.txt`: the table of Table 9-14 (p. 9-26), the energy lost to the
+/// target electrons by depth in eV per Å per ion, by ions and by recoils,
+/// one row per depth bin. The chapter omits the header of this file, so the
+/// two lines that open `RANGE.TXT` identify the run in its place. The energy
+/// outside the grid has no row.
+fn ioniz_txt(summary: &Summary, split: &[SplitBin]) -> String {
+    let mut out = distribution_title(summary);
+    out.push_str("===========================================================\n");
+    writeln!(out, "Total Ions calculated = {}", summary.results.histories).unwrap();
+    out.push_str("Ionization Units are >>>> eV / Angstrom / Ion <<<<\n");
+    out.push_str("===============================================================\n");
+    out.push_str(
+        "  TARGET       IONIZ.       IONIZ.\n  DEPTH         by           by\n  (Ang)        IONS         RECOILS\n----------- ----------- -----------\n",
+    );
+    for (bin, per_nm) in split
+        .iter()
+        .filter_map(|bin| bin.per_nm.map(|per_nm| (bin, per_nm)))
+    {
+        writeln!(
+            out,
+            "{:>11} {:>11} {:>11}",
+            e_format(bin.lo_nm * ANGSTROM_PER_NM),
+            e_format(per_nm[0] / ANGSTROM_PER_NM),
+            e_format(per_nm[1] / ANGSTROM_PER_NM)
+        )
+        .unwrap();
+    }
+    out
+}
+
+/// The ionization outside the depth grid, eV per ion: by ions and by
+/// recoils, in the underflow and overflow rows of the split profile.
+fn ionization_outside(split: &[SplitBin], histories: u64) -> (f64, f64) {
+    let outside = |k: usize| {
+        split
+            .iter()
+            .filter(|bin| bin.per_nm.is_none())
+            .map(|bin| bin.ev[k])
+            .sum::<f64>()
+            / histories.max(1) as f64
+    };
+    (outside(0), outside(1))
+}
+
 /// `RANGE.TXT`: the header of Table 9-3 and the table of Table 9-4 with the
 /// ion column only (pp. 9-11 and 9-12).
 fn range_txt(summary: &Summary, depth: &[DepthBin], moments: &str) -> Result<String> {
@@ -1065,31 +1289,53 @@ fn kinetics_txt(
 }
 
 /// What the export left out and why.
-fn note(summary: &Summary, depth: &[DepthBin], ions: Option<&[Ion]>) -> Vec<String> {
+fn note(
+    summary: &Summary,
+    depth: &[DepthBin],
+    ions: Option<&[Ion]>,
+    split: Option<&[SplitBin]>,
+) -> Vec<String> {
     let r = &summary.results;
-    let mut note = vec![
-        format!(
-            "{VACANCY_FILE}: not written; `damage_profile.csv` holds vacancies by depth summed \
-             over the target elements, not one column per element, and primary knock-ons are \
-             not tallied by depth"
-        ),
-        format!(
-            "{IONIZ_FILE}: not written; `energy_profile.csv` holds the electronic loss of ions \
-             and recoils together, and the file needs them in separate columns"
-        ),
-        format!(
-            "{PHONON_FILE}: not written; `energy_profile.csv` holds one lattice-energy column \
-             for ions and recoils together, and the file needs them in separate columns"
-        ),
-        format!(
-            "{SPUTTER_FILE}: not written; sputtered atoms are tallied as spectra \
-             (`escape_spectra.csv`), not one line per atom"
-        ),
-        format!(
-            "{RANGE_FILE}: the recoil-atom columns are left out; the run has no depth profile \
-             of target atoms at rest"
-        ),
-    ];
+    let mut note = vec![format!(
+        "{VACANCY_FILE}: not written; `damage_profile.csv` holds vacancies by depth summed \
+         over the target elements, not one column per element, and primary knock-ons are \
+         not tallied by depth"
+    )];
+    match split {
+        Some(split) => {
+            let (ions, recoils) = ionization_outside(split, r.histories);
+            if ions > 0.0 || recoils > 0.0 {
+                note.push(format!(
+                    "{IONIZ_FILE}: ionization of {} eV per ion by ions and {} eV per ion by \
+                     recoils lies outside the depth grid (the underflow and overflow rows of \
+                     `{}`) and is in no row",
+                    e_format(ions),
+                    e_format(recoils),
+                    summary
+                        .files
+                        .energy_split_profile
+                        .as_deref()
+                        .unwrap_or_default()
+                ));
+            }
+        }
+        None => note.push(format!(
+            "{IONIZ_FILE}: not written; the run has no `energy_split_profile.csv`, so the \
+             electronic loss of ions and of recoils is not recorded apart"
+        )),
+    }
+    note.push(format!(
+        "{PHONON_FILE}: not written; the lattice energy of the run is not the chapter's phonon \
+         energy (docs/srim-export-format.md)"
+    ));
+    note.push(format!(
+        "{SPUTTER_FILE}: not written; sputtered atoms are tallied as spectra \
+         (`escape_spectra.csv`), not one line per atom"
+    ));
+    note.push(format!(
+        "{RANGE_FILE}: the recoil-atom columns are left out; the run has no depth profile \
+         of target atoms at rest"
+    ));
     if !summary.input.target.solids.is_empty() {
         note.push(format!("{RANGE_FILE}: layer stack details are omitted for a solid target; region bounds are in summary.json"));
     }
@@ -1180,6 +1426,8 @@ mod tests {
     "histories": 6,
     "primaries": {"stopped": 2, "backscattered": 2, "transmitted": 1},
     "recoils": {"displaced": 0, "sputtered": 3, "transmitted": 2},
+    "energy_budget_ev_per_ion": {"incident": 30.0, "electronic_nonlocal": 14.0,
+                                 "electronic_local": 0.0, "lattice": 9.0, "rest": 0.0},
     "range": {"stopped": 2,
       "depth": {"n": 2, "mean_nm": 38.27258479550196, "std_dev_nm": 13.234251121507443,
                 "skewness": 0.41676958728456287, "kurtosis": 3.032025043133684},
@@ -1244,6 +1492,40 @@ mod tests {
         " .10000E+03  .12500E-03\n",
     );
 
+    /// `energy_split_profile.csv` of the fixture run, written by hand: the
+    /// electronic and the lattice energy of ions and of recoils on the
+    /// three-bin grid, then the underflow and the overflow row.
+    const SPLIT: &str = concat!(
+        "depth_lo_nm,depth_hi_nm,electronic_by_ions_ev,electronic_by_recoils_ev,\
+         lattice_by_ions_ev,lattice_by_recoils_ev,electronic_by_ions_ev_per_ion_per_nm,\
+         electronic_by_recoils_ev_per_ion_per_nm,lattice_by_ions_ev_per_ion_per_nm,\
+         lattice_by_recoils_ev_per_ion_per_nm\n",
+        "0.0,10.0,30.0,12.0,3.0,6.0,0.5,0.2,0.05,0.1\n",
+        "10.0,20.0,12.0,12.0,6.0,24.0,0.2,0.2,0.1,0.4\n",
+        "20.0,30.0,6.0,6.0,3.0,9.0,0.1,0.1,0.05,0.15\n",
+        "-inf,0.0,0.0,0.0,0.0,0.0,,,,\n",
+        "30.0,inf,6.0,0.0,0.0,3.0,,,,\n",
+    );
+
+    /// `IONIZ.txt` of the fixture run: the table of Table 9-14 (p. 9-26).
+    /// The chapter omits the file's header; the two lines that open
+    /// `RANGE.TXT` stand in. Per Å is per nm divided by ten.
+    const IONIZ: &str = concat!(
+        "====== B into SiO2/Si =======\n",
+        "lindhard 0.0.1 (v0.0.1-134-g11fd0d45)\n",
+        "===========================================================\n",
+        "Total Ions calculated = 6\n",
+        "Ionization Units are >>>> eV / Angstrom / Ion <<<<\n",
+        "===============================================================\n",
+        "  TARGET       IONIZ.       IONIZ.\n",
+        "  DEPTH         by           by\n",
+        "  (Ang)        IONS         RECOILS\n",
+        "----------- ----------- -----------\n",
+        " .00000E+00  .50000E-01  .20000E-01\n",
+        " .10000E+03  .20000E-01  .20000E-01\n",
+        " .20000E+03  .10000E-01  .10000E-01\n",
+    );
+
     /// The first two lines of a kinetics file, in the layout of Table 9-9
     /// (p. 9-19).
     const KINETICS_OPEN: &str = concat!(
@@ -1283,6 +1565,11 @@ mod tests {
 
     fn rows(ions: &[Ion], fate: Fate) -> Vec<&Ion> {
         ions.iter().filter(|i| i.fate == fate).collect()
+    }
+
+    fn split() -> Vec<SplitBin> {
+        parse_energy_split(SPLIT, "energy_split_profile.csv", &summary().input.tally)
+            .expect("the fixture parses")
     }
 
     #[test]
@@ -1411,14 +1698,19 @@ mod tests {
     }
 
     #[test]
+    fn ioniz_txt_matches_the_hand_written_fixture() {
+        assert_eq!(ioniz_txt(&summary(), &split()), IONIZ);
+    }
+
+    #[test]
     fn note_names_every_file_and_value_left_out() {
         let s = summary();
         let d = depth();
-        let with = note(&s, &d, Some(&ions()));
+        let sp = split();
+        let with = note(&s, &d, Some(&ions()), Some(&sp));
         let named = |file: &str| with.iter().any(|item| item.contains(file));
         for file in [
             VACANCY_FILE,
-            IONIZ_FILE,
             PHONON_FILE,
             SPUTTER_FILE,
             RANGE_FILE,
@@ -1426,14 +1718,40 @@ mod tests {
         ] {
             assert!(named(file), "{file} is not named: {with:?}");
         }
-        let omitted = |file: &str| {
-            with.iter()
+        let omitted = |note: &[String], file: &str| {
+            note.iter()
                 .any(|item| item.contains(file) && item.contains("not written"))
         };
-        assert!(!omitted(LATERAL_FILE) && omitted(VACANCY_FILE) && omitted(IONIZ_FILE));
-        assert!(omitted(PHONON_FILE) && omitted(SPUTTER_FILE));
+        assert!(!omitted(&with, LATERAL_FILE) && omitted(&with, VACANCY_FILE));
         assert!(
-            !omitted(BACKSCAT_FILE),
+            !omitted(&with, IONIZ_FILE),
+            "a run with the split profile writes IONIZ.txt: {with:?}"
+        );
+        assert!(omitted(&with, PHONON_FILE) && omitted(&with, SPUTTER_FILE));
+        // The ionization outside the grid is in no row, and the note says so.
+        assert!(with.iter().any(|item| item.contains(
+            "IONIZ.txt: ionization of .10000E+01 eV per ion by ions and .00000E+00 eV per ion \
+             by recoils lies outside the depth grid"
+        )));
+        // A run made before the split was recorded leaves the file out.
+        let without = note(&s, &d, None, None);
+        assert!(omitted(&without, IONIZ_FILE));
+        assert!(without
+            .iter()
+            .any(|item| item.contains("energy_split_profile.csv")));
+        // Nothing outside the grid: no note about it.
+        let inside: Vec<_> = sp
+            .iter()
+            .map(|b| SplitBin {
+                ev: b.ev.map(|_| 0.0),
+                ..*b
+            })
+            .collect();
+        assert!(!note(&s, &d, None, Some(&inside))
+            .iter()
+            .any(|item| item.contains("outside the depth grid")));
+        assert!(
+            !omitted(&with, BACKSCAT_FILE),
             "a written file is in the note: {with:?}"
         );
         assert!(with
@@ -1443,7 +1761,7 @@ mod tests {
             .iter()
             .any(|item| item.contains("1 beam particles left through a lateral face")));
 
-        let without = note(&s, &d, None);
+        let without = note(&s, &d, None, None);
         assert!(without
             .iter()
             .any(|item| item.contains(BACKSCAT_FILE) && item.contains(TRANSMIT_FILE)));
@@ -1456,10 +1774,94 @@ mod tests {
     fn note_names_the_stopped_primaries_beyond_the_depth_grid() {
         let mut d = depth();
         d[2].stopped = 7;
-        let with = note(&summary(), &d, None);
+        let with = note(&summary(), &d, None, None);
         assert!(with
             .iter()
             .any(|item| item.contains("7 stopped primaries lie beyond the depth grid")));
+    }
+
+    #[test]
+    fn energy_split_profile_is_checked_against_the_grid_and_the_summary() {
+        let grid = summary().input.tally;
+        check_energy_split(Path::new("/never/written"), &summary(), Some(&split())).unwrap();
+        for (bad, complaint) in [
+            (
+                SPLIT.replace("0.0,10.0,30.0,12.0", "0.0,11.0,30.0,12.0"),
+                "depth edges",
+            ),
+            // A missing bin shows at the row that follows the bins.
+            (
+                SPLIT.replace("20.0,30.0,6.0,6.0,3.0,9.0,0.1,0.1,0.05,0.15\n", ""),
+                "follow the depth bins",
+            ),
+            // A missing underflow row shows at the overflow row.
+            (
+                SPLIT.replace("-inf,0.0,0.0,0.0,0.0,0.0,,,,\n", ""),
+                "follow the depth bins",
+            ),
+            (
+                SPLIT.replace(
+                    "30.0,inf,6.0,0.0,0.0,3.0,,,,",
+                    "40.0,inf,6.0,0.0,0.0,3.0,,,,",
+                ),
+                "depth edges",
+            ),
+            (
+                SPLIT.replace(
+                    "-inf,0.0,0.0,0.0,0.0,0.0,,,,",
+                    "-inf,0.0,0.0,0.0,0.0,0.0,0,0,0,0",
+                ),
+                "density in a row outside the grid",
+            ),
+            // The underflow row before the bins.
+            (
+                SPLIT.replacen(
+                    "0.0,10.0,30.0",
+                    "-inf,0.0,0.0,0.0,0.0,0.0,,,,\n0.0,10.0,30.0",
+                    1,
+                ),
+                "follow the depth bins",
+            ),
+            (
+                SPLIT.replacen(",0.5,0.2,0.05,0.1\n", ",,,,\n", 1),
+                "empty density in a row with finite edges",
+            ),
+            (
+                SPLIT.replacen(",0.5,0.2,0.05,0.1\n", ",0.5,0.2,0.05\n", 1),
+                "comma-separated fields",
+            ),
+        ] {
+            let e = parse_energy_split(&bad, "split", &grid)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(complaint), "{complaint}: {e}");
+        }
+        // A profile of another run: its totals are not the summary's budget.
+        let mut json: serde_json::Value = serde_json::from_str(SUMMARY).unwrap();
+        json["results"]["energy_budget_ev_per_ion"] = serde_json::json!({
+            "incident": 30.0, "electronic_nonlocal": 10.0, "electronic_local": 0.0,
+            "lattice": 9.0, "rest": 0.0});
+        let other: Summary = serde_json::from_value(json).unwrap();
+        let e = check_energy_split(Path::new("/never/written"), &other, Some(&split()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains(
+                "the split energy profile holds 84 eV of electronic loss, the summary says 60"
+            ),
+            "{e}"
+        );
+        // The lattice columns are checked the same way.
+        let mut json: serde_json::Value = serde_json::from_str(SUMMARY).unwrap();
+        json["results"]["energy_budget_ev_per_ion"]["rest"] = serde_json::json!(1.0);
+        let other: Summary = serde_json::from_value(json).unwrap();
+        let e = check_energy_split(Path::new("/never/written"), &other, Some(&split()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("holds 54 eV of energy left in the lattice, the summary says 60"),
+            "{e}"
+        );
     }
 
     #[test]
