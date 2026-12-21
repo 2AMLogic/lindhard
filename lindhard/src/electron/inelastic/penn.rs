@@ -236,6 +236,7 @@
 //! model approaches it.
 
 use super::bethe;
+use super::lindhard_gas::fermi_wavenumber_au;
 use super::quadrature::{integrate_segments, GaussLegendre};
 use super::shared::{
     check_energy, check_loss, check_relative_tolerance, diimfp_q_range, fermi_energy_hartree,
@@ -264,19 +265,11 @@ const EXCHANGE_OUTER_TOLERANCE_FACTOR: f64 = 100.0;
 /// Gauss-Legendre order of the adaptive integrals.
 const GL_ORDER: usize = 5;
 
-/// `(3π/4)^(1/3)`: `k_F(ω_p) = KF · ω_p^(2/3)` (S2017, below eq. (8)).
-fn kf_coefficient() -> f64 {
-    (0.75 * PI).cbrt()
-}
-
-/// `k_F(ω_p)` in atomic units.
-fn fermi_wavenumber(wp: f64) -> f64 {
-    kf_coefficient() * wp.cbrt() * wp.cbrt()
-}
-
-/// `c = k_F(ω_p)² / 3`, the coefficient of `q²` in S2017 eq. (8).
+/// `c = k_F(ω_p)² / 3`, the coefficient of `q²` in S2017 eq. (8), with
+/// `k_F(ω_p) = (3π/4)^(1/3) ω_p^(2/3)` (S2017, below eq. (8); the electron
+/// gas's [`fermi_wavenumber_au`]).
 fn dispersion_c(wp: f64) -> f64 {
-    let kf = fermi_wavenumber(wp);
+    let kf = fermi_wavenumber_au(wp);
     kf * kf / 3.0
 }
 
@@ -584,7 +577,7 @@ impl SinglePolePenn {
             return self.elf_au(w);
         }
         match pole_plasma_frequency(q, w) {
-            Some(w0) => self.elf_au(w0) / (1.0 + PI * q * q / (6.0 * fermi_wavenumber(w0))),
+            Some(w0) => self.elf_au(w0) / (1.0 + PI * q * q / (6.0 * fermi_wavenumber_au(w0))),
             None => 0.0,
         }
     }
@@ -670,7 +663,7 @@ impl SinglePolePenn {
     pub(super) fn q_integrand_au(&self, w: f64, u: f64) -> f64 {
         let q = u.exp();
         match pole_plasma_frequency(q, w) {
-            Some(w0) => self.elf_au(w0) / (1.0 + PI * q * q / (6.0 * fermi_wavenumber(w0))),
+            Some(w0) => self.elf_au(w0) / (1.0 + PI * q * q / (6.0 * fermi_wavenumber_au(w0))),
             None => 0.0,
         }
     }
