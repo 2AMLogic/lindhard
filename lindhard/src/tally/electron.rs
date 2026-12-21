@@ -21,7 +21,7 @@
 //!   has left at the point where it stopped. Both go into a per-layer total
 //!   and into optional 3D grids: a
 //!   Cartesian `x`-`y`-`z` grid ([`CartesianGrid`]) and a cylindrical `r`-`x`
-//!   grid about the beam axis ([`CylindricalGrid`]). Energy deposited outside
+//!   grid about the tally's depth axis ([`CylindricalGrid`]). Energy deposited outside
 //!   a grid is kept in that grid's `outside_ev`, so every grid sums to the
 //!   total deposited energy. Placing the loss at the collision point and the
 //!   sub-threshold remainder at the stopping point is this crate's bookkeeping
@@ -34,8 +34,9 @@
 //!   one of two channels, per layer and per cell of both grids, see
 //!   [the channel split](#the-ionisation-and-lattice-channels).
 //! - **Emission.** Every electron the `escaped` hook reports is counted at its
-//!   face, with its energy and its polar angle from the outward surface
-//!   normal. It is classed as *slow* (`E < split`, the secondary-electron
+//!   face, with its energy and its polar angle. The material tally measures
+//!   angles from the depth axis, and the region tally uses the outward
+//!   surface normal. It is classed as *slow* (`E < split`, the secondary-electron
 //!   class) or *fast* (`E >= split`, the backscattered class), see
 //!   [the split convention](#the-sebse-split). The front-face counts per
 //!   primary are the backscatter yield `η` (fast) and the secondary yield `δ`
@@ -43,9 +44,8 @@
 //!   are histograms per face.
 //! - **Generation-volume moments.** Energy-weighted mean and standard
 //!   deviation of the deposition position along `x`, `y`, `z` and of the
-//!   radial distance from the beam axis (the line `y = z = 0` through the
-//!   entry point), plus the energy-weighted RMS radius. See
-//!   [`GenerationVolume`].
+//!   radial distance from the tally's depth axis,
+//!   plus the energy-weighted RMS radius. See [`GenerationVolume`].
 //! - **Stopping points.** Unweighted moments of the depth and radial distance
 //!   of electrons that fell below the stopping threshold (an electron range
 //!   distribution), and the same moments for the primaries alone
@@ -345,9 +345,9 @@ impl CartesianGrid {
     }
 }
 
-/// A cylindrical deposition grid about the beam axis (the line `y = z = 0`
-/// through the entry point, along `x`): radial distance `r = (y² + z²)^(1/2)`
-/// and depth `x`, m.
+/// A cylindrical deposition grid about the tally's depth axis, in metres.
+/// The axis passes through the frame origin for [`FullElectronTally::new`]
+/// and the geometry's entry point for [`FullElectronTally::by_region`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CylindricalGrid {
     /// Radial bins, m; `r.lo` must be at least 0.
@@ -389,8 +389,8 @@ pub struct ElectronTallyConfig {
     pub cylindrical: Option<CylindricalGrid>,
     /// Energy of escaping electrons, eV.
     pub escape_energy: Binning,
-    /// Polar angle of escaping electrons from the outward surface normal, rad
-    /// (`0` along the normal, `π/2` grazing). Must lie within `[0, π]`.
+    /// Polar angle of escaping electrons, in rad, using the tally's angle
+    /// convention. Must lie within `[0, π]`.
     pub escape_polar: Binning,
     /// SE/BSE split, eV: escaping electrons below it are slow (secondary),
     /// at or above it fast (backscattered). See
@@ -428,10 +428,32 @@ impl ElectronTallyConfig {
     }
 }
 
+/// Which geometry index labels each row in a tally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LayerGrouping {
+    Material,
+    Region,
+}
+
+impl LayerGrouping {
+    fn index(self, state: &ElectronState) -> usize {
+        match self {
+            Self::Material => state.layer,
+            Self::Region => state.region,
+        }
+    }
+}
+
+fn relative_to_axis([x, y, z]: [f64; 3], axis: [f64; 2]) -> [f64; 3] {
+    [x, y - axis[0], z - axis[1]]
+}
+
 /// Deposition, emission and energy-balance tally for the electron transport
 /// loop. See the module docs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FullElectronTally {
+    grouping: LayerGrouping,
+    axis: [f64; 2],
     config: ElectronTallyConfig,
     cutoff_ev: f64,
     /// Stopping threshold per layer, eV, from the transport.
@@ -485,12 +507,28 @@ pub struct FullElectronTally {
 }
 
 impl FullElectronTally {
-    /// Empty tally for runs of `transport` (its per-layer stopping thresholds
-    /// classify `stopped` events, its secondary model decides which hook
-    /// carries an inelastic deposit, its stack sets the number of layers).
+    /// Empty tally for runs of `transport`, with one row per material.
+    /// Radial scores use the frame origin, and escape angles use the depth axis.
     pub fn new<G: Geometry>(
         transport: &Transport<G>,
         config: ElectronTallyConfig,
+    ) -> Result<Self, ElectronTallyError> {
+        Self::with_grouping(transport, config, LayerGrouping::Material)
+    }
+
+    /// Score each geometry region separately, including regions sharing a material.
+    /// Radial scores use the entry point, and escape angles use the surface normal.
+    pub fn by_region<G: Geometry>(
+        transport: &Transport<G>,
+        config: ElectronTallyConfig,
+    ) -> Result<Self, ElectronTallyError> {
+        Self::with_grouping(transport, config, LayerGrouping::Region)
+    }
+
+    fn with_grouping<G: Geometry>(
+        transport: &Transport<G>,
+        config: ElectronTallyConfig,
+        grouping: LayerGrouping,
     ) -> Result<Self, ElectronTallyError> {
         if !(config.se_bse_split_ev.is_finite() && config.se_bse_split_ev >= 0.0) {
             return Err(ElectronTallyError::Split(config.se_bse_split_ev));
@@ -538,23 +576,41 @@ impl FullElectronTally {
             FaceAcc::new(&config),
             FaceAcc::new(&config),
         );
-        let charge = ChargeAcc::new(
-            transport.n_materials(),
-            config.cartesian,
-            config.cylindrical,
+        let geometry = transport.geometry();
+        let (n_layers, axis) = match grouping {
+            LayerGrouping::Material => (transport.n_materials(), [0.0, 0.0]),
+            LayerGrouping::Region => {
+                let [_, y, z] = geometry.entry_point();
+                (geometry.n_regions(), [y, z])
+            }
+        };
+        let material_indices = (0..n_layers).map(|i| match grouping {
+            LayerGrouping::Material => i,
+            LayerGrouping::Region => geometry.material_index(i),
+        });
+        let table_coverage = TableCoverageTally::from_tables(
+            material_indices
+                .clone()
+                .map(|m| &transport.layer_tables()[m]),
         );
+        let thresholds = material_indices
+            .map(|m| transport.stopping_thresholds_ev()[m])
+            .collect();
+        let charge = ChargeAcc::new(n_layers, axis, config.cartesian, config.cylindrical);
         Ok(Self {
+            grouping,
+            axis,
             config,
             cutoff_ev: transport.config().cutoff_ev,
-            thresholds: transport.stopping_thresholds_ev().to_vec(),
+            thresholds,
             secondaries: transport.config().secondaries != SecondaryModel::Off,
             histories: 0,
             fates: FateCounts::default(),
             event_caps: EventCapCounts::default(),
             budget: Budget::default(),
-            layer_deposit_ev: vec![0.0; transport.n_materials()],
-            layer_ionisation_ev: vec![0.0; transport.n_materials()],
-            layer_lattice_ev: vec![0.0; transport.n_materials()],
+            layer_deposit_ev: vec![0.0; n_layers],
+            layer_ionisation_ev: vec![0.0; n_layers],
+            layer_lattice_ev: vec![0.0; n_layers],
             cartesian,
             cylindrical,
             psf,
@@ -570,7 +626,7 @@ impl FullElectronTally {
             side,
             voxel: None,
             charge,
-            table_coverage: TableCoverageTally::new(transport),
+            table_coverage,
             last: None,
             primary_last: None,
             in_secondary: false,
@@ -644,20 +700,22 @@ impl FullElectronTally {
         if let Some(v) = &mut self.voxel {
             v.add(pos, e, kind);
         }
-        self.layer_deposit_ev[at.layer] += e;
+        let layer = self.grouping.index(at);
+        self.layer_deposit_ev[layer] += e;
         let channel = kind.channel();
         match channel {
-            Channel::Ionisation => self.layer_ionisation_ev[at.layer] += e,
-            Channel::Lattice => self.layer_lattice_ev[at.layer] += e,
+            Channel::Ionisation => self.layer_ionisation_ev[layer] += e,
+            Channel::Lattice => self.layer_lattice_ev[layer] += e,
         }
         if let (Some(acc), Some(g)) = (&mut self.cartesian, &self.config.cartesian) {
             acc.add(g.locate(pos), e, channel);
         }
+        let relative = relative_to_axis(pos, self.axis);
         if let (Some(acc), Some(g)) = (&mut self.cylindrical, &self.config.cylindrical) {
-            acc.add(g.locate(pos), e, channel);
+            acc.add(g.locate(relative), e, channel);
         }
         if let Some(p) = &mut self.psf {
-            p.deposit(pos, e);
+            p.deposit(relative, e);
         }
         if let Some(d) = &mut self.dose {
             d.deposit(at.layer, pos[0], e);
@@ -665,8 +723,12 @@ impl FullElectronTally {
         if let Some(x) = &mut self.exposure {
             x.deposit(pos, e);
         }
-        let r = pos[1].hypot(pos[2]);
-        for (m, v) in self.generation.iter_mut().zip([pos[0], pos[1], pos[2], r]) {
+        let r = relative[1].hypot(relative[2]);
+        for (m, v) in self
+            .generation
+            .iter_mut()
+            .zip([relative[0], relative[1], relative[2], r])
+        {
             m.push(v, e);
         }
     }
@@ -686,7 +748,7 @@ impl FullElectronTally {
         let [gx, gy, gz, gr] = &self.generation;
         let generation_volume = (gx.weight > 0.0).then(|| GenerationVolume {
             energy_ev: gx.weight,
-            mean_m: [gx.mean, gy.mean, gz.mean],
+            mean_m: [gx.mean, gy.mean + self.axis[0], gz.mean + self.axis[1]],
             std_dev_m: [
                 gx.variance().sqrt(),
                 gy.variance().sqrt(),
@@ -784,7 +846,8 @@ impl ElectronTally for FullElectronTally {
     }
 
     fn table_lookup(&mut self, at: &ElectronState, channel: TableChannel, coverage: GridCoverage) {
-        self.table_coverage.record(at.layer, channel, coverage);
+        self.table_coverage
+            .record(self.grouping.index(at), channel, coverage);
     }
 
     fn elastic(&mut self, after: &ElectronState, _theta: f64) {
@@ -812,9 +875,11 @@ impl ElectronTally for FullElectronTally {
             // A hole is left where the electron was lifted out. A liberated
             // electron that is not followed was below the stopping threshold
             // and is dropped here, so it stops where its hole is.
-            self.charge.create(primary, self.in_secondary);
+            self.charge
+                .create(self.grouping.index(primary), primary.pos, self.in_secondary);
             if created.is_none() {
-                self.charge.stop(primary, true);
+                self.charge
+                    .stop(self.grouping.index(primary), primary.pos, true);
             }
         }
         // `W = secondary + binding + deposited` (module docs): the created
@@ -845,7 +910,8 @@ impl ElectronTally for FullElectronTally {
 
     fn polaron_trapped(&mut self, at: &ElectronState) {
         self.last = None;
-        self.charge.stop(at, self.in_secondary);
+        self.charge
+            .stop(self.grouping.index(at), at.pos, self.in_secondary);
         self.budget.polaron += at.energy_ev;
         self.deposit(at, at.energy_ev, DepositKind::Lattice);
     }
@@ -881,7 +947,7 @@ impl ElectronTally for FullElectronTally {
                 self.budget.event_cap += s.energy_ev;
             }
             if let Some(s) = self.last {
-                self.charge.stop(&s, true);
+                self.charge.stop(self.grouping.index(&s), s.pos, true);
             }
             self.event_caps.secondary_tracks += 1;
             self.history_capped = true;
@@ -893,12 +959,14 @@ impl ElectronTally for FullElectronTally {
         self.last = None;
         // Below the threshold or trapped without an interaction, the
         // electron ends inside the target either way.
-        self.charge.stop(at, self.in_secondary);
+        self.charge
+            .stop(self.grouping.index(at), at.pos, self.in_secondary);
         let e = at.energy_ev;
-        if e < self.thresholds[at.layer] {
+        if e < self.thresholds[self.grouping.index(at)] {
             self.budget.residual += e;
             self.deposit(at, e, DepositKind::Rest);
-            let r = at.pos[1].hypot(at.pos[2]);
+            let [_, y, z] = relative_to_axis(at.pos, self.axis);
+            let r = y.hypot(z);
             self.stop_depth.push(at.pos[0]);
             self.stop_radial.push(r);
             if !self.in_secondary {
@@ -913,9 +981,18 @@ impl ElectronTally for FullElectronTally {
     }
 
     fn escaped(&mut self, at: &ElectronState, face: Face) {
+        // The face-only hook retains the axial convention for slab events.
+        self.escaped_surface(at, face, [at.dir[0].signum(), 0.0, 0.0]);
+    }
+
+    fn escaped_surface(&mut self, at: &ElectronState, face: Face, normal: [f64; 3]) {
         self.last = None;
         let e = at.energy_ev;
-        let polar = at.dir[0].abs().min(1.0).acos();
+        let cos = match self.grouping {
+            LayerGrouping::Material => at.dir[0].abs().min(1.0),
+            LayerGrouping::Region => crate::vec3::dot(at.dir, normal).clamp(-1.0, 1.0),
+        };
+        let polar = cos.acos();
         self.charge.escaped(face, self.in_secondary);
         let acc = match face {
             Face::Front => {
@@ -944,7 +1021,8 @@ impl ElectronTally for FullElectronTally {
 
     fn absorbed(&mut self, at: &ElectronState) {
         self.last = None;
-        self.charge.stop(at, self.in_secondary);
+        self.charge
+            .stop(self.grouping.index(at), at.pos, self.in_secondary);
         self.budget.absorbed += at.energy_ev;
     }
 
@@ -976,7 +1054,7 @@ impl ElectronTally for FullElectronTally {
                 };
                 if let Some(s) = primary {
                     self.budget.event_cap += s.energy_ev;
-                    self.charge.stop(&s, false);
+                    self.charge.stop(self.grouping.index(&s), s.pos, false);
                 }
             }
         }
@@ -998,7 +1076,9 @@ impl ElectronTally for FullElectronTally {
     /// thresholds, secondary model or stack.
     fn merge(&mut self, o: Self) {
         assert!(
-            self.config == o.config
+            self.grouping == o.grouping
+                && self.axis == o.axis
+                && self.config == o.config
                 && self.cutoff_ev == o.cutoff_ev
                 && self.thresholds == o.thresholds
                 && self.secondaries == o.secondaries

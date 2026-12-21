@@ -6,7 +6,8 @@ use super::*;
 use crate::electron::inelastic::{FitWeighting, MerminFitOptions, PennAlgorithm, MAX_OSCILLATORS};
 use crate::electron::secondary::{KieftBoschOptions, SecondaryModel};
 use crate::electron::transport::BoundaryModel;
-use crate::input::InputError;
+use crate::geometry::Geometry;
+use crate::input::{InputError, Target};
 use crate::tally::{PsfModel, PsfNormalization};
 
 const ELF: &str = "material = \"synthetic\"\nprovenance = \"synthetic test ELF\"\n\
@@ -245,7 +246,7 @@ fn stack_shapes_build_regions_in_order() {
             "{shape}"
         );
         assert_eq!(r.layer_material, material, "{shape}");
-        let stack = &r.stack;
+        let stack = r.stack().expect("a layer stack");
         assert_eq!(stack.layers().len(), sources.len(), "{shape}");
         assert_eq!(stack.back_face_m(), back_face, "{shape}");
         for (i, l) in stack.layers().iter().enumerate() {
@@ -264,6 +265,201 @@ fn stack_shapes_build_regions_in_order() {
         InputError::Invalid {
             field: "target.layers[1].thickness_nm".to_string(),
             message: "-2.5 nm must be finite and positive".to_string(),
+        }
+    );
+}
+
+/// The `[[target.solids]]` block of an electron input: the regions in
+/// listing order, the geometry they build and the material each region
+/// points at (#1049).
+const SOLIDS: &str = "[[target.solids]]\nshape = \"cuboid\"\nmaterial = \"Si\"\n\
+                      lo_nm = [0.0, -500.0, -500.0]\nhi_nm = [30.0, 500.0, 500.0]\n";
+
+/// A one-cuboid electron target resolves to a CSG target: one region per
+/// solid, in listing order, each pointing at its material's entry; the beam
+/// enters at the centre of the scene's front face; and the echo round-trips.
+#[test]
+fn solids_target_resolves_regions_in_listing_order() {
+    let d = dir_with_elf("solids");
+    let text = GOOD.replace("[target]\nsubstrate = \"Si\"\n", SOLIDS);
+    let r = resolve(&d, &text).unwrap();
+    assert!(matches!(r.target, Target::Csg(_)));
+    assert!(r.stack().is_none());
+    assert_eq!(
+        r.layers
+            .iter()
+            .map(|l| l.source.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Si"]
+    );
+    assert_eq!(r.layer_material, vec![0]);
+    let Target::Csg(g) = &r.target else {
+        panic!("a CSG target");
+    };
+    assert_eq!(g.n_regions(), 1);
+    assert_eq!(g.n_materials(), 1);
+    assert_eq!(g.entry_point(), [0.0, 0.0, 0.0]);
+    assert_eq!(g.material(g.material_index(0)), &r.layers[0].material);
+    assert_eq!(r.materials[0].name, "Si");
+    let (lo, hi) = g.solid(0).bounds();
+    assert_eq!(lo, [0.0, -500.0 * 1e-9, -500.0 * 1e-9]);
+    assert_eq!(hi, [30.0 * 1e-9, 500.0 * 1e-9, 500.0 * 1e-9]);
+    let back = ElectronInput::from_toml_str(&r.input.to_toml_string().unwrap()).unwrap();
+    assert_eq!(back, r.input);
+}
+
+/// A mask over a block, as the ion example: the mask listed first owns the
+/// overlap, and two solids of one material share one material index.
+#[test]
+fn solids_keep_the_ion_priority_rule_and_share_a_material_index() {
+    let d = dir_with_elf("solids-priority");
+    let text = GOOD.replace(
+        "[target]\nsubstrate = \"Si\"\n",
+        "[[target.solids]]\nshape = \"cuboid\"\nmaterial = \"C\"\n\
+         lo_nm = [0.0, 0.0, -500.0]\nhi_nm = [40.0, 500.0, 500.0]\n\
+         [[target.solids]]\nshape = \"cuboid\"\nmaterial = \"Si\"\n\
+         lo_nm = [0.0, -500.0, -500.0]\nhi_nm = [500.0, 500.0, 500.0]\n\
+         [electron.materials.C]\noptical_elf = \"elf.toml\"\n",
+    );
+    let r = resolve(&d, &text).unwrap();
+    assert_eq!(
+        r.layers
+            .iter()
+            .map(|l| l.source.as_str())
+            .collect::<Vec<_>>(),
+        vec!["C", "Si"]
+    );
+    assert_eq!(r.layer_material, vec![0, 1]);
+    let Target::Csg(g) = &r.target else {
+        panic!("a CSG target");
+    };
+    assert_eq!(g.n_regions(), 2);
+    // The entry point, (0, 0, 0) nm, is in the mask, which is listed first.
+    assert_eq!(g.locate(g.entry_point()), Some(0));
+    // The same block split in two solids of one material: one material.
+    let split = GOOD.replace(
+        "[target]\nsubstrate = \"Si\"\n",
+        &format!(
+            "{SOLIDS}\
+             [[target.solids]]\nshape = \"cuboid\"\nmaterial = \"Si\"\n\
+             lo_nm = [30.0, -500.0, -500.0]\nhi_nm = [500.0, 500.0, 500.0]\n"
+        ),
+    );
+    let r = resolve(&d, &split).unwrap();
+    assert_eq!(r.layer_material, vec![0, 0]);
+    assert_eq!(r.materials.len(), 1);
+    assert_eq!(r.layers.len(), 2);
+}
+
+/// `[[target.solids]]` together with `target.substrate` (or
+/// `[[target.layers]]`) is refused naming `target.solids`: before, the
+/// solids were dropped without a message and the run went on the substrate
+/// alone.
+#[test]
+fn solids_with_a_substrate_are_refused_naming_the_key() {
+    let d = dir_with_elf("solids-mix");
+    for extra in [
+        format!("{GOOD}{SOLIDS}"),
+        GOOD.replace(
+            "[target]\nsubstrate = \"Si\"\n",
+            &format!("[[target.layers]]\nmaterial = \"Si\"\nthickness_nm = 10.0\n{SOLIDS}"),
+        ),
+    ] {
+        let e = resolve(&d, &extra).unwrap_err();
+        assert_eq!(
+            e,
+            InputError::Invalid {
+                field: "target.solids".to_string(),
+                message: "not supported together with [[target.layers]] or \
+                          target.substrate; give one target kind"
+                    .to_string()
+            }
+        );
+    }
+}
+
+/// The step barrier needs the face normal of a stack, so with solids the
+/// boundary must be `"transparent"`; any other choice is refused at
+/// resolution, naming `electron.transport.boundary`.
+#[test]
+fn solids_with_a_step_barrier_are_refused_naming_the_boundary_key() {
+    let d = dir_with_elf("solids-barrier");
+    let text = GOOD
+        .replace("[target]\nsubstrate = \"Si\"\n", SOLIDS)
+        .replace(
+            "cutoff_ev = 20.0",
+            "cutoff_ev = 20.0\nboundary = \"step-barrier\"",
+        );
+    let e = resolve(&d, &text).unwrap_err();
+    assert_eq!(
+        e,
+        InputError::Invalid {
+            field: "electron.transport.boundary".to_string(),
+            message: "must be \"transparent\" with [[target.solids]]: the step barrier needs \
+                      the face normal of a layer stack"
+                .to_string()
+        }
+    );
+}
+
+/// The dose tally is per layer of a stack (thickness, areal mass), so with
+/// solids `[electron.tally.dose]` is refused naming the key, at resolution
+/// and not when the tally is built.
+#[test]
+fn solids_with_a_dose_tally_are_refused_naming_the_key() {
+    let d = dir_with_elf("solids-dose");
+    let text = GOOD.replace(
+        "[target]\nsubstrate = \"Si\"\n",
+        &format!("{SOLIDS}\n[electron.tally.dose]\ntransmission = true\n"),
+    );
+    let e = resolve(&d, &text).unwrap_err();
+    assert_eq!(
+        e,
+        InputError::Invalid {
+            field: "electron.tally.dose".to_string(),
+            message: "needs a layer stack: a [[target.solids]] region has no thickness or \
+                      areal mass"
+                .to_string()
+        }
+    );
+}
+
+/// The solids' own errors name the key the ion input names: a scene whose
+/// front-face centre lies in vacuum, and a lone half-space.
+#[test]
+fn solids_errors_name_the_solid_key() {
+    let d = dir_with_elf("solids-errors");
+    let text = |solids: &str| GOOD.replace("[target]\nsubstrate = \"Si\"\n", solids);
+    let vacuum = "[[target.solids]]\nshape = \"cuboid\"\nmaterial = \"Si\"\n\
+                  lo_nm = [0.0, 10.0, -500.0]\nhi_nm = [30.0, 500.0, 500.0]\n\
+                  [[target.solids]]\nshape = \"cuboid\"\nmaterial = \"Si\"\n\
+                  lo_nm = [0.0, -500.0, -500.0]\nhi_nm = [30.0, -10.0, 500.0]\n";
+    let e = resolve(&d, &text(vacuum)).unwrap_err();
+    assert_eq!(
+        e,
+        InputError::Invalid {
+            field: "target.solids".to_string(),
+            message: "the default entry point [0.0, 0.0, 0.0] (the centre of the scene's \
+                      front face) lies in vacuum: no solid contains it"
+                .to_string()
+        }
+    );
+    let e = resolve(
+        &d,
+        &text(&SOLIDS.replace("cuboid", "half_space").replace(
+            "lo_nm = [0.0, -500.0, -500.0]\nhi_nm = [30.0, 500.0, 500.0]",
+            "normal = [1.0, 0.0, 0.0]\noffset_nm = 30.0",
+        )),
+    )
+    .unwrap_err();
+    assert_eq!(
+        e,
+        InputError::Invalid {
+            field: "target.solids[0]".to_string(),
+            message: "unbounded: a lone half-space has no back face; bound it with \
+                      shape = \"intersection\" or \"difference\" (e.g. with a cuboid), \
+                      or use a cuboid"
+                .to_string()
         }
     );
 }

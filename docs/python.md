@@ -136,9 +136,10 @@ bit at any thread count (`tests/test_exposure.py`).
   alpha_m, beta_m, eta, slab_hi_m, histories_per_shot, gamma_m=None, nu=None,
   blur_m=0.0, subsamples=16, replicas=8, seed=1, slab_lo_m=0.0,
   tolerance_sigmas=5.0, conv_rel_err=0.0, floor_fraction=0.01, threads=None)`:
-  the same shot list by electron transport (direct Monte Carlo) on the layered
-  target of an `ElectronRun` (its layers, tables and beam energy; the shots
-  set where the primaries land), compared with the superposition. Returns a
+  the same shot list by electron transport (direct Monte Carlo) on the target
+  of an `ElectronRun` (a layer stack or a `[[target.solids]]` scene; its
+  tables and beam energy; the shots set where the primaries land), compared
+  with the superposition. Returns a
   dict of `(ny, nx)` arrays: `dose_ev_per_m2` and `std_err_ev_per_m2`
   (transport, mean and standard error over `replicas`), `convolution_ev_per_m2`
   (averaged over each grid cell), `deviation_sigmas` and the boolean `flagged`

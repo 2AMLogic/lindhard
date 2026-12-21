@@ -38,7 +38,7 @@ use lindhard::input::{Input, InputError};
 
 /// Upper bound on the enumerated corpus. Exceeding it fails the test: the
 /// corpus is never silently truncated or sampled.
-const MAX_CASES: usize = 2_500;
+const MAX_CASES: usize = 3_000;
 /// Cases per child process before a fresh child is started.
 const BATCH: usize = 250;
 /// A child silent for this long is killed and its current case is a `Timeout`.

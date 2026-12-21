@@ -1295,6 +1295,151 @@ fn electron_resist_on_si_example_checks_and_runs() {
     }
 }
 
+/// The `[[target.solids]]` electron example (a patterned resist on Si,
+/// #1049) checks, naming its regions, runs on the CSG scene with the energy
+/// balance closed and the regions where a stack has layers, and is
+/// byte-identical at 1, 2 and 8 threads.
+#[test]
+fn electron_solids_example_checks_runs_and_is_byte_identical_across_thread_counts() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let o = lindhard(&["check", ex.to_str().unwrap()]);
+    ok(&o);
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert!(stdout.contains("electron run"));
+    assert!(stdout.contains("solid 0: Resist, x 0 to 40 nm"), "{stdout}");
+    assert!(stdout.contains("solid 1: Si, x 0 to 3000 nm"), "{stdout}");
+
+    let mut outs = Vec::new();
+    for threads in ["1", "2", "8"] {
+        let out = scratch(&format!("electron-solids-det-{threads}"));
+        run(&ex, &out, &["--histories", "96", "--threads", threads]);
+        outs.push(out);
+    }
+    for o in &outs[1..] {
+        assert_runs_match(
+            &outs[0],
+            o,
+            "electron_summary.json",
+            &[
+                "electron_escape_spectra.csv",
+                "electron_deposition_cartesian.csv",
+                "electron_charge_cartesian.csv",
+                "electron_tables.csv",
+            ],
+        );
+    }
+    assert_eq!(
+        json(&outs[0].join("electron_summary.json"))["run"]["threads"],
+        1
+    );
+    assert_eq!(
+        json(&outs[2].join("electron_summary.json"))["run"]["threads"],
+        8
+    );
+
+    let s = json(&outs[0].join("electron_summary.json"));
+    assert_eq!(s["results"]["histories"], 96);
+    let echo: lindhard::input::electron::ElectronInput =
+        serde_json::from_value(s["input"].clone()).unwrap();
+    echo.resolve_in(&examples_dir().join("electron")).unwrap();
+
+    // The target names the two regions (the solids, in listing order) where
+    // a stack names its layers; the per-layer reports are per region.
+    let target = s["physics"]["target"].as_array().unwrap();
+    assert_eq!(target.len(), 2);
+    assert_eq!(target[0]["source"], "Resist");
+    assert_eq!(target[0]["front_nm"], 0.0);
+    assert_eq!(target[0]["back_nm"], 40.0);
+    assert_eq!(target[1]["source"], "Si");
+    let r = &s["results"];
+    assert_eq!(r["deposition"]["per_layer_ev"].as_array().unwrap().len(), 2);
+    let damage = r["damage"]["layers"].as_array().unwrap();
+    assert_eq!(damage.len(), 2);
+    assert_eq!(damage[0]["material"], "Resist");
+    assert_eq!(damage[1]["material"], "Si");
+    assert_eq!(r["table_coverage"].as_array().unwrap().len(), 2);
+
+    // The scene is wide enough: no side escape, and the budget closes.
+    assert_eq!(r["fates"]["escaped_side"], 0);
+    assert_eq!(r["budget"]["escaped_side_ev"], 0.0);
+    assert!(r["budget"]["relative_imbalance"].as_f64().unwrap().abs() < 1e-9);
+    // Both regions hold energy, and the cells of the Cartesian grid sum to
+    // its `inside_ev`.
+    for e in r["deposition"]["per_layer_ev"].as_array().unwrap() {
+        assert!(e.as_f64().unwrap() > 0.0);
+    }
+    let cart =
+        std::fs::read_to_string(outs[0].join(s["files"]["deposition_cartesian"].as_str().unwrap()))
+            .unwrap();
+    let inside = r["deposition"]["cartesian"]["inside_ev"].as_f64().unwrap();
+    assert!((csv_sum(&cart, "", 9) / inside - 1.0).abs() < 1e-9);
+    // 20 depth, 40 lateral and 1 bin along z.
+    assert_eq!(cart.lines().count(), 1 + 20 * 40);
+    assert!(s["files"]["deposition_cylindrical"].is_null());
+    assert!(s["files"]["depth_dose"].is_null());
+    assert!(s["files"]["interface_transmission"].is_null());
+}
+
+/// `[[target.solids]]` together with a substrate, or with the step barrier,
+/// is refused at `check` naming the key, and `run` writes nothing.
+#[test]
+fn electron_solids_refuse_a_substrate_and_the_step_barrier_naming_the_key() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let text = std::fs::read_to_string(&ex).unwrap();
+    let dir = scratch("electron-solids-refused");
+    std::fs::copy(
+        examples_dir().join("electron/synthetic_plasmon_elf.toml"),
+        dir.join("synthetic_plasmon_elf.toml"),
+    )
+    .unwrap();
+    let resist = "[[target.solids]]\nshape = \"cuboid\"\nmaterial = \"Resist\"";
+    let cases = [
+        (
+            "substrate",
+            text.replace(resist, &format!("[target]\nsubstrate = \"Si\"\n\n{resist}")),
+            "target.solids",
+        ),
+        (
+            "barrier",
+            text.replace("boundary = \"transparent\"", "boundary = \"step-barrier\""),
+            "electron.transport.boundary",
+        ),
+        (
+            "dose",
+            text.replace(
+                "[electron.tally.cartesian]",
+                "[electron.tally.dose]\ntransmission = true\n\n[electron.tally.cartesian]",
+            ),
+            "electron.tally.dose",
+        ),
+        (
+            "exposure",
+            format!(
+                r#"{text}
+[electron.tally.exposure]
+lambda = 5.0
+beam = {{ model = "rectangle", width_y_nm = 240.0, width_z_nm = 240.0 }}
+[[electron.tally.exposure.volumes]]
+name = "offset"
+shape = "box"
+offset_y_nm = 100.0
+half_y_nm = 40.0
+half_z_nm = 40.0
+depth_lo_nm = 0.0
+depth_hi_nm = 5.0
+"#
+            ),
+            "electron.tally.exposure",
+        ),
+    ];
+    for (name, text, key) in cases {
+        let input = dir.join(format!("{name}.toml"));
+        std::fs::write(&input, text).unwrap();
+        let e = refused(&dir, &input);
+        assert!(e.contains(key), "{name}: {e}");
+    }
+}
+
 #[test]
 fn electron_output_is_byte_identical_across_thread_counts() {
     // 80 histories are five chunks of 16, so the threads really interleave.
@@ -2205,4 +2350,100 @@ fn successful_rerun_publishes_summary_without_temp_files() {
             "dynamic_summary.json"
         ]
     );
+}
+
+#[test]
+fn electron_solids_score_separate_regions_with_shared_tables_and_named_bands() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let dir = scratch("electron-solids-shared-material");
+    std::fs::copy(
+        ex.with_file_name("synthetic_plasmon_elf.toml"),
+        dir.join("synthetic_plasmon_elf.toml"),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&ex).unwrap();
+    let (head, _) = text.split_once("[materials.Resist]").unwrap();
+    let mut input = head.to_owned();
+    // The same chemical material and display name, with the two example bands.
+    for key in ["Si", "Resist"] {
+        input.push_str(&format!(
+            r#"
+[materials.{key}]
+name = "silicon"
+elements = [{{ symbol = "Si", atom_fraction = 1.0 }}]
+"#
+        ));
+    }
+    // The two edge strips share tables. Only the middle solid is irradiated.
+    for (key, lo, hi) in [
+        ("Si", -5000, -4000),
+        ("Si", 4000, 5000),
+        ("Resist", -4000, 4000),
+    ] {
+        input.push_str(&format!(
+            r#"
+[[target.solids]]
+shape = "cuboid"
+material = "{key}"
+lo_nm = [0, {lo}, -5000]
+hi_nm = [3000, {hi}, 5000]
+"#
+        ));
+    }
+    input.push_str("\n[run]\nhistories = 16\nseed = 1\n");
+    let path = dir.join("regions.toml");
+    std::fs::write(&path, input).unwrap();
+    run(&path, &dir, &[]);
+    let summary = json(&dir.join("electron_summary.json"));
+    let results = &summary["results"];
+    let energy = results["budget"]["deposited_ev"].as_f64().unwrap();
+    assert!(energy > 0.0);
+    let deposits = results["deposition"]["per_layer_ev"].as_array().unwrap();
+    assert_eq!(deposits.len(), 3);
+    assert_eq!(
+        (deposits[0].as_f64(), deposits[1].as_f64()),
+        (Some(0.0), Some(0.0))
+    );
+    assert!((deposits[2].as_f64().unwrap() / energy - 1.0).abs() < 1e-10);
+    assert_eq!(
+        results["damage"]["layers"][2]["ionisation_ev"],
+        results["deposition"]["per_layer_ionisation_ev"][2]
+    );
+    assert_eq!(results["damage"]["layers"][2]["material"], "Resist");
+    let coverage = results["table_coverage"].as_array().unwrap();
+    let charge = results["charge"]["per_layer"]["counts"].as_array().unwrap();
+    assert_eq!((coverage.len(), charge.len()), (3, 3));
+    for i in [0, 1] {
+        assert_eq!(coverage[i]["elastic"]["within"], 0);
+        assert_eq!(charge[i]["stopped_primary"], 0);
+    }
+    assert!(coverage[2]["elastic"]["within"].as_u64().unwrap() > 0);
+    assert!(charge[2]["stopped_primary"].as_u64().unwrap() > 0);
+    let layers = summary["physics"]["transport"]["layers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(layers.len(), 3);
+    assert_eq!(layers[0]["band_structure"], layers[1]["band_structure"]);
+    assert_ne!(layers[1]["band_structure"], layers[2]["band_structure"]);
+}
+
+#[test]
+fn electron_solids_report_a_missed_landing_as_a_run_error() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let dir = scratch("electron-solids-miss");
+    std::fs::copy(
+        ex.with_file_name("synthetic_plasmon_elf.toml"),
+        dir.join("synthetic_plasmon_elf.toml"),
+    )
+    .unwrap();
+    let path = dir.join("miss.toml");
+    let text = std::fs::read_to_string(ex).unwrap().replace(
+        "[electron.beam]",
+        "[electron.beam]\nlanding_nm = [2000.0, 0.0]",
+    );
+    std::fs::write(&path, text).unwrap();
+    let o = run_raw(&path, &dir, &["--histories", "1"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("beam landing point"));
+    assert!(!dir.join("electron_summary.json").exists());
 }
