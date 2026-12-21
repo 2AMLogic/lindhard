@@ -79,10 +79,12 @@ Sweeps that use the same run directory now take turns. Each holds the lock on
 `.run.lock` from the reuse check until it has read the result and published
 any new manifest. Runs in different directories can proceed in parallel.
 Each CLI launch writes to its own temporary input and output paths, then
-the driver publishes the completed output set to `out/`. A CLI surviving
-an interrupted driver can only write to its private paths. Interrupted
-drivers may leave `.launch-*` files and directories that can be removed
-after their CLI has exited.
+the driver publishes the completed output set to `out/`, removing stale
+optional files of that run mode and preserving unrelated files. A CLI
+surviving an interrupted driver can only write to its private paths.
+Interrupted drivers may leave `.launch-*` input files beside `input.toml`
+and temporary directories inside `out/` that can be removed after their
+CLI has exited.
 A required input that cannot be read (executable, data file) is an error.
 Before a rerun, the runner deletes the old manifest and summary. It writes a
 manifest only after the run succeeds and produces a fresh, readable summary.

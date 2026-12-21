@@ -132,6 +132,60 @@ class ResumeContract(Fixture):
         self.assertEqual((self.work / "input.toml").read_text(), lc.to_toml(p))
         self.assertEqual((self.work / "out" / "depth.csv").read_text(), "generated output")
         self.assertEqual(list(self.work.glob(".launch-*")), [])
+        self.assertEqual(list((self.work / "out").glob(".launch-*")), [])
+
+    def test_rerun_preserves_unowned_outputs_and_referenced_data(self):
+        for symlink in (False, True):
+            with self.subTest(symlink=symlink):
+                self.work = self.tmp / f"run-{symlink}"
+                self.work.mkdir()
+                out = self.work / "out"
+                if symlink:
+                    destination = self.tmp / "external-output"
+                    destination.mkdir()
+                    out.symlink_to(destination, target_is_directory=True)
+                else:
+                    out.mkdir()
+                table = out / "reference.toml"
+                table.write_text("input table")
+                (out / "notes.txt").write_text("user notes")
+                (out / "electron_charge_cartesian.csv").write_text("other mode")
+                (out / "electron_summary.json").write_text("other summary")
+                (out / "archive").mkdir()
+                (out / "archive" / "log.txt").write_text("archived")
+                p = problem(["out/reference.toml"])
+                calls = self.calls
+                self.go(p, exe_bytes=b"build-1")
+                # These optional ion files are absent from the next launch.
+                stale = ("ions.csv", "energy_split_profile.csv", "voxel_tally.csv",
+                         "voxel_tally.vtk", "damage_export.csv")
+                for name in stale:
+                    (out / name).write_text("previous run")
+                self.go(p, exe_bytes=b"build-2")
+                self.assertEqual(table.read_text(), "input table")
+                self.assertEqual((out / "notes.txt").read_text(), "user notes")
+                self.assertEqual((out / "electron_charge_cartesian.csv").read_text(), "other mode")
+                self.assertEqual((out / "electron_summary.json").read_text(), "other summary")
+                self.assertEqual((out / "archive" / "log.txt").read_text(), "archived")
+                for name in stale:
+                    self.assertFalse((out / name).exists(), name)
+                self.assertEqual(out.is_symlink(), symlink)
+                self.go(p)
+                self.assertEqual(self.calls, calls + 2)
+
+    def test_failed_output_publication_leaves_no_summary_or_manifest(self):
+        self.go()
+        out = self.work / "out"
+        # A stale reserved filename cannot be unlinked as a file.
+        (out / "ions.csv").mkdir()
+        with self.assertRaises(OSError):
+            self.go(exe_bytes=b"build-2")
+        self.assertFalse((out / "summary.json").exists())
+        self.assertFalse((self.work / lc.MANIFEST_NAME).exists())
+        (out / "ions.csv").rmdir()
+        self.go()
+        self.go()
+        self.assertEqual(self.calls, 3)
 
     def test_relative_stopping_table_reuse_tracks_the_input_directory(self):
         self.work.mkdir()

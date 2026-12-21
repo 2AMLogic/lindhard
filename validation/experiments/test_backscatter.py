@@ -381,6 +381,34 @@ class ReuseManifest(unittest.TestCase):
         self.run_it(binary_id)
         self.assertEqual(self.launches(), 2)
 
+    def test_rerun_reconciles_only_electron_outputs(self):
+        self.run_it(self.fake())
+        out = self.work / "out"
+        # The next CLI launch produces a new Cartesian grid and no other
+        # optional files. Outputs from another mode and user data survive.
+        grid = out / "electron_deposition_cartesian.csv"
+        grid.write_text("old grid")
+        stale = ("electron_deposition_cylindrical.csv", "electron_charge_cartesian.csv",
+                 "electron_charge_cylindrical.csv", "electron_psf_profile.csv",
+                 "electron_psf_parameters.csv", "electron_depth_dose.csv",
+                 "electron_interface_transmission.csv", "electron_exposure_histogram.csv",
+                 "damage_export.csv")
+        for name in stale:
+            (out / name).write_text("previous run")
+        (out / "ions.csv").write_text("ion data")
+        (out / "summary.json").write_text("ion summary")
+        (out / "notes.txt").write_text("user notes")
+        binary_id = self.fake(post='printf "new grid" > "$4/electron_deposition_cartesian.csv"\n')
+        self.run_it(binary_id, reuse=False)
+        self.assertEqual(grid.read_text(), "new grid")
+        for name in stale:
+            self.assertFalse((out / name).exists(), name)
+        self.assertEqual((out / "ions.csv").read_text(), "ion data")
+        self.assertEqual((out / "summary.json").read_text(), "ion summary")
+        self.assertEqual((out / "notes.txt").read_text(), "user notes")
+        self.run_it(binary_id)
+        self.assertEqual(self.launches(), 2)
+
     def test_elf_edited_during_run_writes_no_manifest(self):
         # The CLI "reads" data-1, the file becomes data-2 mid-run, the CLI
         # exits 0: the result must not be recorded as a run of data-2.

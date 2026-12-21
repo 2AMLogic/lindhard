@@ -107,6 +107,24 @@ OUT_NAME = "out"
 MANIFEST_NAME = "manifest.json"
 MANIFEST_VERSION = 5
 
+# Optional files owned by each run mode, matching the CLI's reconcile_optional
+# calls in lindhard-cli/src/publish.rs and lindhard-cli/src/main.rs. All files
+# produced in a fresh launch are published, but only these absent names are
+# removed from an existing output directory.
+_OPTIONAL_OUTPUTS = {
+    "summary.json": (
+        "ions.csv", "energy_split_profile.csv", "voxel_tally.csv",
+        "voxel_tally.vtk", "damage_export.csv",
+    ),
+    "electron_summary.json": (
+        "electron_deposition_cartesian.csv", "electron_deposition_cylindrical.csv",
+        "electron_charge_cartesian.csv", "electron_charge_cylindrical.csv",
+        "electron_psf_profile.csv", "electron_psf_parameters.csv",
+        "electron_depth_dose.csv", "electron_interface_transmission.csv",
+        "electron_exposure_histogram.csv", "damage_export.csv",
+    ),
+}
+
 
 def sha256_file(path: Path) -> str:
     """SHA-256 of a file's bytes; an unreadable file is an error, never a miss."""
@@ -260,6 +278,8 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
     CLI private input and output paths so a child surviving an interrupted
     driver cannot write into a later run. Only publish the completed outputs
     after verifying the summary and the pre-run hashes of `data_files`.
+    Preserve unrelated files in `out/` and remove stale optional outputs
+    for this run mode before publishing its new summary.
     Relative data files are interpreted next to the generated input, as in
     the CLI. The summary's `git_describe` is recorded as provenance only."""
     with _lock_run_directory(workdir):
@@ -274,12 +294,14 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
         manifest.unlink(missing_ok=True)  # invalidate before touching the outputs
         summary.unlink(missing_ok=True)  # the next launch must produce its own summary
         inp.write_text(text)
-        with tempfile.TemporaryDirectory(prefix=".launch-", dir=workdir) as scratch_dir:
-            scratch = Path(scratch_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        # Stage on the output filesystem so renames also work when out is
+        # a symlink or mount point on a different filesystem.
+        with tempfile.TemporaryDirectory(prefix=".launch-", dir=out) as scratch_dir:
+            private_out = Path(scratch_dir)
             # Keep the private input beside input.toml: the CLI resolves
             # relative data paths against the input's parent directory.
-            private_input = workdir / f"{scratch.name}.toml"
-            private_out = scratch / OUT_NAME
+            private_input = workdir / f"{private_out.name}.toml"
             private_summary = private_out / summary_name
             try:
                 private_input.write_text(text)
@@ -291,10 +313,15 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
                     if sha256_file(Path(f["path"])) != f["sha256"]:
                         die(f"{f['path']} changed during the run of {label}; no manifest written, rerun it")
                 summary_hash = sha256_file(private_summary)
-                # Publish the entire generated output set under the lock.
-                if out.exists():
-                    shutil.rmtree(out)
-                private_out.rename(out)
+                # Reconcile the mode's reserved optional names and publish
+                # the new files in place; the summary certifies them last.
+                for name in _OPTIONAL_OUTPUTS.get(summary_name, ()):
+                    if not (private_out / name).exists():
+                        (out / name).unlink(missing_ok=True)
+                for generated in private_out.iterdir():
+                    if generated.name != summary_name:
+                        generated.replace(out / generated.name)
+                private_summary.replace(summary)
             finally:
                 private_input.unlink(missing_ok=True)
         if binary_id is not None:
