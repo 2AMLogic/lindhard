@@ -200,7 +200,7 @@ impl RegionCheck<'_> {
 }
 
 impl BcaTally for RegionCheck<'_> {
-    fn lattice(&mut self, at: [f64; 3], region: usize, _: LatticeDeposit, _: f64) {
+    fn lattice(&mut self, at: [f64; 3], region: usize, _: LatticeDeposit, _: f64, _: u32) {
         self.check(at, region);
     }
 

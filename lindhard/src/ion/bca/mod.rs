@@ -1160,7 +1160,7 @@ impl<'a> Bca<'a> {
             let (t, _, _) = self.binary(p, j, b, azimuth, budget, tally)?;
             if t > 0.0 {
                 budget.lattice += t;
-                tally.lattice(p.pos, p.layer, LatticeDeposit::Weak, t);
+                tally.lattice(p.pos, p.layer, LatticeDeposit::Weak, t, p.generation);
             }
         }
 
@@ -1210,7 +1210,13 @@ impl<'a> Bca<'a> {
             let e_r = t - elem.e_b_ev;
             if elem.e_b_ev > 0.0 {
                 budget.lattice += elem.e_b_ev;
-                tally.lattice(pos, layer, LatticeDeposit::Binding, elem.e_b_ev);
+                tally.lattice(
+                    pos,
+                    layer,
+                    LatticeDeposit::Binding,
+                    elem.e_b_ev,
+                    parent_generation,
+                );
             }
             let sp = &self.species[elem.species];
             let r = Particle {
@@ -1233,7 +1239,13 @@ impl<'a> Bca<'a> {
             }
         } else if t > 0.0 {
             budget.lattice += t;
-            tally.lattice(pos, layer, LatticeDeposit::Subthreshold, t);
+            tally.lattice(
+                pos,
+                layer,
+                LatticeDeposit::Subthreshold,
+                t,
+                parent_generation,
+            );
         }
     }
 }

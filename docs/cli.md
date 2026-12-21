@@ -1167,6 +1167,34 @@ Which energy-by-depth quantities the ion tally reports (traced at `355ca35`,
 
 The Python `RunResult.energy_profile` holds the same three profiles as
 arrays.
+
+### `energy_split_profile.csv`
+
+`depth_lo_nm,depth_hi_nm,electronic_by_ions_ev,electronic_by_recoils_ev,lattice_by_ions_ev,lattice_by_recoils_ev,`
+then the same four per incident ion per nm (`*_ev_per_ion_per_nm`): the
+electronic and the lattice profile of `energy_profile.csv`, each split
+into the part lost by the beam particles (`*_by_ions_ev`) and the part
+lost by the recoil atoms (`*_by_recoils_ev`), on the same depth grid and
+in the same layout (the body, then an `underflow` row with
+`depth_lo_nm = -inf` and an `overflow` row with `depth_hi_nm = inf`,
+with empty densities). The split is always on; there is no input key.
+
+| Column | Lost by | With | Equals in every row |
+|---|---|---|---|
+| `electronic_by_ions_ev` | the beam particles | `electronic_by_recoils_ev` | `electronic_ev` |
+| `lattice_by_ions_ev` | the beam particles: its subthreshold and weak-collision transfers, the binding energy of the recoils it displaces and its rest energy | `lattice_by_recoils_ev` | `lattice_ev` |
+
+`*_by_recoils_ev` is energy lost by recoil atoms of any generation, not
+the transfer to primary knock-on atoms (`recoil_ev`). In every row,
+including the underflow and overflow rows, the two parts of a profile
+add up to its all-particle column up to floating-point rounding: the
+three sums are kept separately, so `energy_profile.csv` keeps its bytes.
+With `physics.follow_recoils = false` no recoil moves, so
+`electronic_by_recoils_ev` is zero and `lattice_by_recoils_ev` holds the
+whole energy of every recoil, at the depth where it was created.
+
+The Python `RunResult.energy_split` holds the same four profiles as
+arrays, keyed like the columns.
 ### `nrt_profile.csv`
 
 `depth_lo_nm,depth_hi_nm,nrt_displacements,kinchin_pease_displacements,` then
@@ -1751,7 +1779,8 @@ behind each line, is in [SRIM-style export format](srim-export-format.md).
 | `TRANSMIT.txt` | Table 9-10 | with `tally.per_ion = true` | `ions.csv`, rows with fate `transmitted` |
 | `LATERAL.txt` | Table 9-7 | with `tally.per_ion = true` | final positions of stopped primaries in `ions.csv`, grouped by depth |
 | `VACANCY.txt` | Table 9-16 | not today | vacancies are summed over the elements and knock-ons are not counted by depth |
-| `IONIZ.txt`, `PHONON.txt` | Tables 9-14 and 9-15 | not today | `energy_profile.csv` does not split ions from recoils |
+| `IONIZ.txt` | Table 9-14 | always | `energy_split_profile.csv`: the electronic loss per ion by ions and by recoils |
+| `PHONON.txt` | Table 9-15 | not today | the lattice energy of a run is not the chapter's phonon energy ([SRIM-style export format](srim-export-format.md#phonontxt)) |
 | `SPUTTER.txt` | Tables 9-11 and 9-12 | not today | sputtered atoms are tallied as spectra, not one line per atom |
 
 **A file is written only when the run holds its quantity.** Whatever the run
@@ -1759,7 +1788,11 @@ does not hold is left out and named in one note on stderr, never zero-filled.
 `RANGE.TXT` always carries its header and the ion column. Its recoil-atom
 columns are left out. With per-ion output, the lateral range and straggling
 come from the coordinates of stopped primaries. Without those coordinates,
-both fields are blank and the note names them. `BACKSCAT.txt` and `TRANSMIT.txt` need
+both fields are blank and the note names them. `IONIZ.txt` comes from
+`energy_split_profile.csv`; a run made before that file existed lists none
+in its summary, and the file is left out and named. Its rows are the depth
+bins: the ionization in the underflow and overflow rows of the CSV is in no
+row, and the note gives those energies per ion. `BACKSCAT.txt` and `TRANSMIT.txt` need
 `ions.csv`, which a run with `tally.per_ion = false` does not have; they hold
 beam particles only, and the note counts the target atoms that left through
 the back face, which are not recorded one by one. Stopped primaries beyond
@@ -1782,6 +1815,8 @@ the book's files are in Å):
 | `RANGE.TXT` | `Total Ions calculated` | `results.histories` | none |
 | `RANGE.TXT` | `Transmitted Ions`, `Backscattered Ions` | `results.primaries.transmitted`, `.backscattered` | none |
 | `RANGE.TXT` | `Ion`, `Energy` | `input.beam.ion`, `input.beam.energy_ev` | keV = eV ÷ 1000 |
+| `IONIZ.txt` | `DEPTH (Ang)` | `energy_split_profile.csv` `depth_hi_nm` | Upper (deeper) edge in Å = nm × 10 |
+| `IONIZ.txt` | `IONIZ. by IONS`, `by RECOILS` | `energy_split_profile.csv` `electronic_by_ions_ev_per_ion_per_nm`, `electronic_by_recoils_ev_per_ion_per_nm` | per Å = per nm ÷ 10 |
 | `RANGE.TXT` | `TARGET MATERIAL` | `physics.target[]` | width Å = (`back_nm` − `front_nm`) × 10; atomic % = `atom_fraction` × 100; mass % from the standard atomic weights |
 | `BACKSCAT.txt`, `TRANSMIT.txt` | #1 | `ions.csv` `fate` | `backscattered` → `B`, `transmitted` → `T` |
 | | #2 `Ion Numb` | `index` | + 1 |

@@ -62,7 +62,7 @@ struct Counts {
 }
 
 impl BcaTally for Counts {
-    fn lattice(&mut self, _: [f64; 3], _: usize, _: LatticeDeposit, e: f64) {
+    fn lattice(&mut self, _: [f64; 3], _: usize, _: LatticeDeposit, e: f64, _: u32) {
         self.collisions += 1;
         self.energy += e;
     }
