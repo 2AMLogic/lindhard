@@ -63,7 +63,7 @@ instead of rerun. A git description is not a build identity (two dirty builds,
 or an explicit stamp override, share one), so a run is reused only if all of
 these agree:
 
-- `manifest.json` in the run directory is a version-3 manifest marked complete;
+- `manifest.json` in the run directory is a version-4 manifest marked complete;
 - its recorded SHA-256 of the `lindhard` executable equals the current one
   (hashed once per sweep when `lindhard_cli.SweepBinary` is created);
 - its recorded hash of the generated `input.toml` equals the current input;
@@ -73,9 +73,11 @@ these agree:
 - the run's summary (`summary.json`, or `electron_summary.json` for the
   backscatter sweep) has the recorded hash and is complete enough to read.
 
-A missing, malformed or obsolete manifest triggers a rerun. Directories with
-version-1 or version-2 manifests rerun once because those manifests could
-certify a previous run's summary or a result from a different executable.
+A missing, malformed or obsolete manifest triggers a rerun. Versions 1 through
+3 could certify a previous run's summary or a result from a different executable.
+Sweeps that use the same run directory now take turns. Each holds the lock on
+`.run.lock` from the reuse check until it has read the result and published
+any new manifest. Runs in different directories can proceed in parallel.
 A required input that cannot be read (executable, data file) is an error.
 Before a rerun, the runner deletes the old manifest and summary. It writes a
 manifest only after the run succeeds and produces a fresh, readable summary.

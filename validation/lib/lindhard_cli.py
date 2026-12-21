@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -103,7 +104,7 @@ def to_toml(problem: dict) -> str:
 INPUT_NAME = "input.toml"
 OUT_NAME = "out"
 MANIFEST_NAME = "manifest.json"
-MANIFEST_VERSION = 3
+MANIFEST_VERSION = 4
 
 
 def sha256_file(path: Path) -> str:
@@ -214,6 +215,30 @@ def reusable(workdir: Path, text: str, summary_name: str,
     return s
 
 
+@contextmanager
+def _lock_run_directory(workdir: Path):
+    workdir.mkdir(parents=True, exist_ok=True)
+    # Keep the file in place so waiters and newcomers lock the same file.
+    # Closing our handle releases the lock, including on a failed launch.
+    with (workdir / ".run.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            import time
+
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except PermissionError:
+                    time.sleep(0.25)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summary_name: str,
             read_summary: Callable[[Path], dict | None], label: str, binary_id: str | None = None,
             data_files: Iterable[Path | str] = (), *, reuse: bool = True) -> tuple[dict, bool]:
@@ -235,38 +260,38 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
     pre-run hashes before returning the result or writing a manifest. Relative
     data files are interpreted next to the generated input, as in the CLI.
     The summary's `git_describe` is recorded as provenance only."""
-    out = workdir / OUT_NAME
-    inp, manifest, summary = workdir / INPUT_NAME, workdir / MANIFEST_NAME, out / summary_name
-    input_dir = workdir.absolute()
-    want = fingerprints(text, binary_id, (input_dir / path for path in data_files))
-    if reuse and binary_id is not None:
-        s = reusable(workdir, text, summary_name, read_summary, want)
-        if s is not None:
-            return s, True
-    workdir.mkdir(parents=True, exist_ok=True)
-    manifest.unlink(missing_ok=True)  # invalidate before touching the outputs
-    summary.unlink(missing_ok=True)  # the next launch must produce its own summary
-    inp.write_text(text)
-    launch(inp, out)
-    s = read_summary(summary)
-    if s is None:
-        die(f"lindhard produced no complete {summary_name} for {label}")
-    for f in want["data_files"]:
-        if sha256_file(Path(f["path"])) != f["sha256"]:
-            die(f"{f['path']} changed during the run of {label}; no manifest written, rerun it")
-    if binary_id is not None:
-        record = {
-            "manifest_version": MANIFEST_VERSION,
-            "complete": True,
-            **want,
-            "summary": summary_name,
-            "summary_sha256": sha256_file(summary),
-            "git_describe": s["software"]["git_describe"],  # provenance only
-        }
-        tmp = workdir / (MANIFEST_NAME + ".tmp")
-        tmp.write_text(json.dumps(record, indent=2) + "\n")
-        os.replace(tmp, manifest)
-    return s, False
+    with _lock_run_directory(workdir):
+        out = workdir / OUT_NAME
+        inp, manifest, summary = workdir / INPUT_NAME, workdir / MANIFEST_NAME, out / summary_name
+        input_dir = workdir.absolute()
+        want = fingerprints(text, binary_id, (input_dir / path for path in data_files))
+        if reuse and binary_id is not None:
+            s = reusable(workdir, text, summary_name, read_summary, want)
+            if s is not None:
+                return s, True
+        manifest.unlink(missing_ok=True)  # invalidate before touching the outputs
+        summary.unlink(missing_ok=True)  # the next launch must produce its own summary
+        inp.write_text(text)
+        launch(inp, out)
+        s = read_summary(summary)
+        if s is None:
+            die(f"lindhard produced no complete {summary_name} for {label}")
+        for f in want["data_files"]:
+            if sha256_file(Path(f["path"])) != f["sha256"]:
+                die(f"{f['path']} changed during the run of {label}; no manifest written, rerun it")
+        if binary_id is not None:
+            record = {
+                "manifest_version": MANIFEST_VERSION,
+                "complete": True,
+                **want,
+                "summary": summary_name,
+                "summary_sha256": sha256_file(summary),
+                "git_describe": s["software"]["git_describe"],  # provenance only
+            }
+            tmp = workdir / (MANIFEST_NAME + ".tmp")
+            tmp.write_text(json.dumps(record, indent=2) + "\n")
+            os.replace(tmp, manifest)
+        return s, False
 
 
 def run(problem: dict, workdir: Path, binary: Path | SweepBinary | None = None,

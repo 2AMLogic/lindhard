@@ -10,6 +10,7 @@ Standard library only; no simulation is run:
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import stat
 import sys
@@ -80,6 +81,12 @@ class SecondaryInputs(unittest.TestCase):
             self.assertEqual(sec, plain)
             self.assertEqual(sec["electron"]["beam"]["energy_ev"], 5000.0)
             self.assertEqual(sec["run"]["histories"], 1000)
+
+
+def _run_competing_build(binary, text, work, ready, eta):
+    build = lc.SweepBinary(binary)
+    ready.set()
+    eta.value = bs.run_one(build, build.sha256, text, work, None)["eta"]
 
 
 class ReuseManifest(unittest.TestCase):
@@ -216,6 +223,40 @@ class ReuseManifest(unittest.TestCase):
         # Another build of the same commit reports another coefficient.
         self.assertEqual(self.run_it(self.fake(eta=0.75))["eta"], 0.75)
         self.assertEqual(self.launches(), 2)
+
+    def test_resume_after_overlapping_builds_returns_its_own_result(self):
+        self.fake(eta=0.75)
+        binary_b = self.binary.rename(self.root / "build-b")
+        build_a = self.fake(eta=0.25)
+        ctx = multiprocessing.get_context("spawn")
+        ready, eta_b = ctx.Event(), ctx.Value("d", 0)
+        other = ctx.Process(target=_run_competing_build, args=(binary_b, self.text, self.work, ready, eta_b))
+        invoke = lc.invoke
+
+        def overlap(binary, args):
+            result = invoke(binary, args)
+            # A has written its summary. Give B a chance to finish in the
+            # same directory before A reads that summary and publishes it.
+            other.start()
+            self.assertTrue(ready.wait(10), "build B did not start")
+            other.join(timeout=1)
+            return result
+
+        try:
+            with mock.patch.object(lc, "invoke", overlap):
+                first = self.run_it(build_a, reuse=False)
+            other.join(timeout=10)
+            self.assertEqual(other.exitcode, 0)
+        finally:
+            if other.is_alive():
+                other.terminate()
+                other.join()
+        self.assertEqual(self.run_it(build_a)["eta"], 0.25)
+        self.assertEqual(first["eta"], 0.25)
+        self.assertEqual(eta_b.value, 0.75)
+        self.assertEqual(self.launches(), 3)
+        self.assertEqual(self.run_it(build_a)["eta"], 0.25)
+        self.assertEqual(self.launches(), 3)
 
     def test_changed_input_reruns(self):
         binary_id = self.fake()

@@ -174,7 +174,7 @@ class ResumeContract(Fixture):
         self.go(p)
         m = json.loads((self.work / lc.MANIFEST_NAME).read_text())
         self.assertEqual(m, {
-            "manifest_version": 3,
+            "manifest_version": 4,
             "complete": True,
             **lc.fingerprints(lc.to_toml(p), lc.binary_sha256(self.exe), [t]),
             "summary": "summary.json",
@@ -189,6 +189,7 @@ class ResumeContract(Fixture):
         n = 1
         for bad in (None, "{not json", "[]", json.dumps({**good, "manifest_version": 1}),
                     json.dumps({**good, "manifest_version": 2}),
+                    json.dumps({**good, "manifest_version": 3}),
                     json.dumps({**good, "complete": False}),
                     json.dumps({k: v for k, v in good.items() if k != "binary_sha256"})):
             if bad is None:
