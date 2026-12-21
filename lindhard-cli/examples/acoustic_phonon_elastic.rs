@@ -349,6 +349,13 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    let stack = r
+        .stack()
+        .context(format!(
+            "the {mode} mode needs a layer stack: a [[target.solids]] target has no layers; \
+             use [[target.layers]] or target.substrate"
+        ))?
+        .clone();
     let band = material
         .band
         .clone()
@@ -375,7 +382,7 @@ fn main() -> Result<()> {
         _ => bail!("unknown mode {mode} (module docs)"),
     };
     let transport = Transport::with_band_structures(
-        r.stack().expect("a layered target").clone(),
+        stack,
         vec![LayerTables {
             elastic,
             inelastic: sim.tables[0].inelastic.clone(),
