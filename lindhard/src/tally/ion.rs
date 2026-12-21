@@ -277,6 +277,12 @@ pub struct IonTally {
     electronic_energy: WeightedHistogram,
     lattice_energy: WeightedHistogram,
     recoil_energy: WeightedHistogram,
+    /// The electronic and the lattice profile by who lost the energy: the
+    /// beam particles or the recoils.
+    electronic_by_ions: WeightedHistogram,
+    electronic_by_recoils: WeightedHistogram,
+    lattice_by_ions: WeightedHistogram,
+    lattice_by_recoils: WeightedHistogram,
     /// NRT displacements by PKA depth.
     nrt_hist: WeightedHistogram,
     /// Kinchin-Pease displacements by PKA depth.
@@ -354,6 +360,10 @@ impl IonTally {
             electronic_energy: WeightedHistogram::new(config.depth),
             lattice_energy: WeightedHistogram::new(config.depth),
             recoil_energy: WeightedHistogram::new(config.depth),
+            electronic_by_ions: WeightedHistogram::new(config.depth),
+            electronic_by_recoils: WeightedHistogram::new(config.depth),
+            lattice_by_ions: WeightedHistogram::new(config.depth),
+            lattice_by_recoils: WeightedHistogram::new(config.depth),
             nrt_hist: WeightedHistogram::new(config.depth),
             kp_hist: WeightedHistogram::new(config.depth),
             escapes: species_z
@@ -489,6 +499,12 @@ impl IonTally {
             electronic: self.electronic_energy.clone(),
             lattice: self.lattice_energy.clone(),
             recoil: self.recoil_energy.clone(),
+            split: EnergySplitReport {
+                electronic_by_ions: self.electronic_by_ions.clone(),
+                electronic_by_recoils: self.electronic_by_recoils.clone(),
+                lattice_by_ions: self.lattice_by_ions.clone(),
+                lattice_by_recoils: self.lattice_by_recoils.clone(),
+            },
         };
         IonReport {
             histories: h,
@@ -514,17 +530,39 @@ impl BcaTally for IonTally {
         channel: ElectronicChannel,
         energy_ev: f64,
     ) {
+        let (all, part) = if p.is_primary() {
+            (&mut self.electronic_energy, &mut self.electronic_by_ions)
+        } else {
+            (&mut self.electronic_energy, &mut self.electronic_by_recoils)
+        };
         match channel {
             ElectronicChannel::NonLocal => {
-                self.electronic_energy
-                    .fill_segment(from[0], p.pos[0], energy_ev);
+                let x0 = from[0];
+                let x1 = p.pos[0];
+                all.fill_segment(x0, x1, energy_ev);
+                part.fill_segment(x0, x1, energy_ev);
             }
-            ElectronicChannel::Local => self.electronic_energy.fill(p.pos[0], energy_ev),
+            ElectronicChannel::Local => {
+                all.fill(p.pos[0], energy_ev);
+                part.fill(p.pos[0], energy_ev);
+            }
         }
     }
 
-    fn lattice(&mut self, at: [f64; 3], _layer: usize, kind: LatticeDeposit, energy_ev: f64) {
+    fn lattice(
+        &mut self,
+        at: [f64; 3],
+        _layer: usize,
+        kind: LatticeDeposit,
+        energy_ev: f64,
+        generation: u32,
+    ) {
         self.lattice_energy.fill(at[0], energy_ev);
+        if generation == 0 {
+            self.lattice_by_ions.fill(at[0], energy_ev);
+        } else {
+            self.lattice_by_recoils.fill(at[0], energy_ev);
+        }
         if kind == LatticeDeposit::Subthreshold {
             self.last_site.clear();
         }
@@ -562,6 +600,11 @@ impl BcaTally for IonTally {
         // The rest energy of every stopped particle is lattice energy, so the
         // profile integrates to `budget.lattice + budget.rest`.
         self.lattice_energy.fill(x, p.energy_ev);
+        if p.is_primary() {
+            self.lattice_by_ions.fill(x, p.energy_ev);
+        } else {
+            self.lattice_by_recoils.fill(x, p.energy_ev);
+        }
         if replaced {
             self.layers[p.layer].defects.replacements += 1;
             self.replacement_hist.fill(x);
@@ -643,6 +686,10 @@ impl BcaTally for IonTally {
         self.electronic_energy.merge(&o.electronic_energy);
         self.lattice_energy.merge(&o.lattice_energy);
         self.recoil_energy.merge(&o.recoil_energy);
+        self.electronic_by_ions.merge(&o.electronic_by_ions);
+        self.electronic_by_recoils.merge(&o.electronic_by_recoils);
+        self.lattice_by_ions.merge(&o.lattice_by_ions);
+        self.lattice_by_recoils.merge(&o.lattice_by_recoils);
         self.nrt_hist.merge(&o.nrt_hist);
         self.kp_hist.merge(&o.kp_hist);
         for (a, b) in self.escapes.iter_mut().zip(&o.escapes) {
@@ -739,6 +786,34 @@ pub struct EnergyProfileReport {
     /// share of the other two profiles in a later stage, not an extra
     /// channel: do not add it to them.
     pub recoil: WeightedHistogram,
+    /// The electronic and the lattice profile again, each split into the
+    /// part lost by the beam particles and the part lost by the recoils.
+    pub split: EnergySplitReport,
+}
+
+/// Who lost the energy of [`EnergyProfileReport`]: the beam particle of a
+/// history (generation 0, "ions") or a recoil of any generation. Each pair
+/// sums to the all-particle profile of the same name, bin by bin and in the
+/// underflow and overflow, up to floating-point rounding (the three sums are
+/// accumulated separately).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnergySplitReport {
+    /// Electronic loss of the beam particles. With
+    /// [`Self::electronic_by_recoils`] it sums to
+    /// [`EnergyProfileReport::electronic`].
+    pub electronic_by_ions: WeightedHistogram,
+    /// Electronic loss of the recoils.
+    pub electronic_by_recoils: WeightedHistogram,
+    /// Energy left in the lattice by the beam particles: its subthreshold
+    /// and weak-collision transfers, the binding energy of the recoils it
+    /// displaces, and its rest energy. With [`Self::lattice_by_recoils`] it
+    /// sums to [`EnergyProfileReport::lattice`].
+    pub lattice_by_ions: WeightedHistogram,
+    /// Energy left in the lattice by the recoils: their subthreshold and
+    /// weak-collision transfers, the binding energy of the recoils they
+    /// displace, and their rest energy where they stop, including a recoil
+    /// that is not followed.
+    pub lattice_by_recoils: WeightedHistogram,
 }
 
 /// Damage, as two separate kinds of result. See [`crate::ion::damage`].

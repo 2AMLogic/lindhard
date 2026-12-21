@@ -434,6 +434,95 @@ fn energy_profiles_close_against_the_budget() {
     assert!(r3.energy.electronic.overflow > 0.0 && r3.energy.lattice.overflow > 0.0);
 }
 
+/// In every bin, and in the underflow and overflow, the ion part plus the
+/// recoil part of each profile is the all-particle profile.
+fn assert_energy_split_sums(r: &IonReport) {
+    let e = &r.energy;
+    let s = &e.split;
+    let tol = 1e-9 * r.budget.incident;
+    for ((ion, recoil), all) in [
+        (&s.electronic_by_ions, &s.electronic_by_recoils),
+        (&s.lattice_by_ions, &s.lattice_by_recoils),
+    ]
+    .into_iter()
+    .zip([&e.electronic, &e.lattice])
+    {
+        assert_eq!((ion.binning, recoil.binning), (all.binning, all.binning));
+        assert_eq!(ion.sums.len(), all.sums.len());
+        for i in 0..all.sums.len() {
+            assert!(
+                (ion.sums[i] + recoil.sums[i] - all.sums[i]).abs() <= tol,
+                "bin {i}"
+            );
+        }
+        assert!((ion.underflow + recoil.underflow - all.underflow).abs() <= tol);
+        assert!((ion.overflow + recoil.overflow - all.overflow).abs() <= tol);
+    }
+}
+
+#[test]
+fn energy_profiles_split_into_ion_and_recoil_parts() {
+    // A self-ion cascade: both the beam particle and the recoils lose energy
+    // to the electrons and leave energy in the lattice.
+    let stack = Stack::semi_infinite(si());
+    let (r, _) = run_ion(&stack, 14, 5e3, 400, 2.0, 2);
+    let s = &r.energy.split;
+    assert_energy_split_sums(&r);
+    assert!(s.electronic_by_ions.total() > 0.0 && s.electronic_by_recoils.total() > 0.0);
+    assert!(s.lattice_by_ions.total() > 0.0 && s.lattice_by_recoils.total() > 0.0);
+    // The split of the profiles that escape, span two layers and overflow
+    // the grid sums the same way.
+    let film = Stack::new(vec![(si(), 20.0 * NM)], None).unwrap();
+    let (r1, _) = run_ion(&film, 5, 5e3, 400, 2.0, 2);
+    assert_energy_split_sums(&r1);
+    let two = Stack::new(vec![(si(), 8.0 * NM), (si(), 40.0 * NM)], None).unwrap();
+    let (r2, _) = run_ion(&two, 5, 3e3, 200, 2.0, 2);
+    assert_energy_split_sums(&r2);
+    let (r3, _) = run_ion(&stack, 5, 4e4, 100, 2.0, 2);
+    assert_energy_split_sums(&r3);
+    assert!(r3.energy.split.electronic_by_ions.overflow > 0.0);
+    assert!(r3.energy.split.lattice_by_recoils.overflow > 0.0);
+}
+
+#[test]
+fn without_followed_recoils_the_recoil_part_of_the_ionization_is_empty() {
+    let r = run_pka_only(1);
+    let s = &r.energy.split;
+    assert_energy_split_sums(&r);
+    assert_eq!(s.electronic_by_recoils.sums.iter().sum::<f64>(), 0.0);
+    assert_eq!(
+        (
+            s.electronic_by_recoils.underflow,
+            s.electronic_by_recoils.overflow
+        ),
+        (0.0, 0.0)
+    );
+    // No recoil moves, so the ionization is all the beam particles'.
+    assert!(s.electronic_by_ions.total() > 0.0);
+    assert!(
+        (s.electronic_by_ions.total() - r.energy.electronic.total()).abs()
+            < 1e-9 * r.budget.incident
+    );
+    // Every recoil stops where it was created with all of its energy
+    // (`E_b` is 0 here), and that energy is left there by a recoil.
+    let pka = r.damage.nrt.pka_energy_ev;
+    assert!((s.lattice_by_recoils.total() - pka).abs() <= 1e-9 * r.budget.incident);
+}
+
+#[test]
+fn energy_split_is_bit_identical_across_threads() {
+    let stack = Stack::semi_infinite(si());
+    let (r1, _) = run_ion(&stack, 14, 5e3, 400, 2.0, 1);
+    for t in [2, 4] {
+        let (r, _) = run_ion(&stack, 14, 5e3, 400, 2.0, t);
+        assert_eq!(r1.energy.split, r.energy.split, "{t} threads");
+    }
+    let r1 = run_pka_only(1);
+    for t in [2, 4] {
+        assert_eq!(r1.energy.split, run_pka_only(t).energy.split, "{t} threads");
+    }
+}
+
 #[test]
 fn replacements_are_counted_for_self_ions() {
     // Si into Si with the recoil cutoff at E_d: moving Si atoms that stop

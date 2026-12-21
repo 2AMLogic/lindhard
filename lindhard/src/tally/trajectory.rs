@@ -328,8 +328,8 @@ impl<T: BcaTally> BcaTally for Recorded<T> {
         self.inner.partner(p, b, n);
         self.recorder.partner(p, b, n);
     }
-    fn lattice(&mut self, at: [f64; 3], layer: usize, kind: LatticeDeposit, e: f64) {
-        self.inner.lattice(at, layer, kind, e);
+    fn lattice(&mut self, at: [f64; 3], layer: usize, kind: LatticeDeposit, e: f64, g: u32) {
+        self.inner.lattice(at, layer, kind, e, g);
     }
     fn recoil(&mut self, r: &Particle) {
         self.inner.recoil(r);

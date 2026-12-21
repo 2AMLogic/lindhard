@@ -53,9 +53,16 @@ impl BcaTally for Both {
         self.voxel.electronic(p, from, c, e);
         self.summary.electronic(p, from, c, e);
     }
-    fn lattice(&mut self, at: [f64; 3], l: usize, k: lindhard::ion::bca::LatticeDeposit, e: f64) {
-        self.voxel.lattice(at, l, k, e);
-        self.summary.lattice(at, l, k, e);
+    fn lattice(
+        &mut self,
+        at: [f64; 3],
+        l: usize,
+        k: lindhard::ion::bca::LatticeDeposit,
+        e: f64,
+        g: u32,
+    ) {
+        self.voxel.lattice(at, l, k, e, g);
+        self.summary.lattice(at, l, k, e, g);
     }
     fn recoil(&mut self, r: &Particle) {
         self.voxel.recoil(r);
@@ -446,9 +453,16 @@ impl BcaTally for IonAndVoxel {
         self.ion.begin_history(i);
         self.voxel.begin_history(i);
     }
-    fn lattice(&mut self, at: [f64; 3], l: usize, k: lindhard::ion::bca::LatticeDeposit, e: f64) {
-        self.ion.lattice(at, l, k, e);
-        self.voxel.lattice(at, l, k, e);
+    fn lattice(
+        &mut self,
+        at: [f64; 3],
+        l: usize,
+        k: lindhard::ion::bca::LatticeDeposit,
+        e: f64,
+        g: u32,
+    ) {
+        self.ion.lattice(at, l, k, e, g);
+        self.voxel.lattice(at, l, k, e, g);
     }
     fn recoil(&mut self, r: &Particle) {
         self.ion.recoil(r);

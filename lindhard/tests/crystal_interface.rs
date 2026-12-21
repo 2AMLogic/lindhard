@@ -206,7 +206,7 @@ impl BcaTally for Layers {
         }
         self.recoil_by_layer[r.layer.min(1)] += 1;
     }
-    fn lattice(&mut self, at: [f64; 3], layer: usize, _kind: LatticeDeposit, _e: f64) {
+    fn lattice(&mut self, at: [f64; 3], layer: usize, _kind: LatticeDeposit, _e: f64, _g: u32) {
         self.expect("lattice deposit", at[0], layer);
         self.lattice_by_layer[layer.min(1)] += 1;
     }
