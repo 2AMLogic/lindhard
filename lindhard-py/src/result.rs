@@ -364,7 +364,7 @@ impl RunResult {
     /// `electronic_by_recoils`, `lattice_by_ions` and `lattice_by_recoils`
     /// (electronic loss and lattice energy of the beam particles, and of
     /// the recoils), as in `energy_split_profile.csv`. Each pair sums to
-    /// the all-particle profile of `energy_profile`, as the run records it.
+    /// the all-particle profile of `energy_profile` up to rounding.
     #[getter]
     fn energy_split<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let s = &self.sim.report.energy.split;
