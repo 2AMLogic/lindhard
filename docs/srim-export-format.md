@@ -144,10 +144,9 @@ Three things in the chapter's table are not in lindhard's:
   the note says how many stopped primaries it holds. The chapter's table has
   exactly 100 rows over its viewing window (p. 9-12); lindhard has the grid of
   the run (`tally.depth_bin_nm`, `tally.depth_bins`).
-- **The depth column's notation.** The chapter prints the first row of a 70 Å
-  grid as `700100.E-04`; lindhard prints the lower edge of the bin in the
-  notation below. That it is the lower edge is the chapter's rule for all its
-  tables (p. 9-26: "the depth of the bottom of each bin").
+- **The depth column.** On a 70 Å grid the chapter prints the first depth as
+  `700100.E-04` (70.01 Å). The `RANGE.TXT` export uses the shallow edge
+  from `depth_lo_nm`, so its first depth is zero.
 
 ## `LATERAL.txt`
 
@@ -238,7 +237,7 @@ From `lindhard run examples/b_5keV_si.toml` (abridged):
 
 ```text
 ====== B into Si =======
-lindhard 0.0.1 (v0.0.1-240-g87981bfd-dirty)
+lindhard 0.0.1 (v0.0.1-245-g6375afee-dirty)
 ===========================================================
 Total Ions calculated = 10000
 Ionization Units are >>>> eV / Angstrom / Ion <<<<
@@ -247,10 +246,10 @@ Ionization Units are >>>> eV / Angstrom / Ion <<<<
   DEPTH         by           by
   (Ang)        IONS         RECOILS
 ----------- ----------- -----------
- .00000E+00  .49260E+01  .74935E+00
- .50000E+01  .50340E+01  .11843E+01
+ .50000E+01  .49260E+01  .74935E+00
+ .10000E+02  .50340E+01  .11843E+01
  ...
- .99500E+03  .00000E+00  .00000E+00
+ .10000E+04  .00000E+00  .00000E+00
 ```
 
 Line by line against Table 9-14 (p. 9-26). "Run" names the file of the run
@@ -265,7 +264,7 @@ a value comes from.
 | 63 `=` | verbatim | |
 | `  TARGET       IONIZ.       IONIZ.`, `  DEPTH         by           by`, `  (Ang)        IONS         RECOILS` | verbatim. The chapter sets these titles by hand rather than on the grid of the rows; the export keeps them as its table prints them | |
 | `----------- ----------- -----------` | verbatim | |
-| `700100.E-04 7770.18E-02 2116.60E-03` | one row per depth bin of the run, three fields of eleven columns: the lower edge of the bin in Å, then the energy lost to the target electrons by the beam particles and by the recoils, in eV per ion per Å | `energy_split_profile.csv` |
+| `700100.E-04 7770.18E-02 2116.60E-03` | one row per finite bin, with three eleven-column fields giving its deeper edge in Å and the ion and recoil contributions to electronic energy loss in eV per ion per Å | `energy_split_profile.csv` |
 
 - **The two data columns.** "IONIZ. by IONS" is the electronic loss of the
   beam particles and "by RECOILS" that of the recoil atoms of every
@@ -283,9 +282,10 @@ a value comes from.
   (`tally.depth_bin_nm`, `tally.depth_bins`), every bin including the last.
   The ionization in the underflow and overflow rows of the CSV has no row,
   and the note gives those two energies per ion.
-- **The depth column's notation.** As in `RANGE.TXT`: the lower edge of the
-  bin, in the notation below, where the chapter prints `700100.E-04` for
-  the first row of a 70 Å grid.
+- **The depth column.** Table 9-14 gives "the depth of the bottom of each
+  bin" (p. 9-26). For a 70 Å bin the chapter prints `700100.E-04`
+  (70.01 Å) in its first row. The export takes `depth_hi_nm` from each
+  finite CSV row and multiplies it by ten.
 
 ## `PHONON.txt`
 

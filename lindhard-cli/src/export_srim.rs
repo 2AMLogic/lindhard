@@ -516,14 +516,14 @@ fn parse_ions(text: &str, what: &str) -> Result<Vec<Ion>> {
     Ok(ions)
 }
 
-/// One row of `energy_split_profile.csv`, from its lower edge `lo_nm`.
+/// One row of `energy_split_profile.csv`, with its upper depth edge in nm.
 /// `ev` is the energy summed over all histories in eV, in the order
 /// electronic by ions, electronic by recoils, lattice by ions, lattice by
 /// recoils; `per_nm` the same per ion per nm, `None` in the underflow and
 /// overflow rows, whose densities are empty.
 #[derive(Debug)]
 struct SplitBin {
-    lo_nm: f64,
+    hi_nm: f64,
     ev: [f64; 4],
     per_nm: Option<[f64; 4]>,
 }
@@ -573,11 +573,11 @@ fn parse_energy_split(text: &str, what: &str, summary: &Summary) -> Result<Vec<S
         } else {
             finite(f[0], &at)?
         };
-        let hi = number(f[1], &at)?;
-        if hi.is_nan() || hi < lo_nm {
-            bail!("{at}: the upper edge {hi} is not at or above the lower edge {lo_nm}");
+        let hi_nm = number(f[1], &at)?;
+        if hi_nm.is_nan() || hi_nm < lo_nm {
+            bail!("{at}: the upper edge {hi_nm} is not at or above the lower edge {lo_nm}");
         }
-        let above = hi == f64::INFINITY;
+        let above = hi_nm == f64::INFINITY;
         let empty = f[6..].iter().all(|d| d.is_empty());
         // Only the two rows outside the grid have empty densities.
         if empty != (below || above) {
@@ -608,7 +608,7 @@ fn parse_energy_split(text: &str, what: &str, summary: &Summary) -> Result<Vec<S
             if overflow || underflow == below || body != grid.depth_bins {
                 bail!("{at}: the underflow and overflow rows follow the depth bins, in that order");
             }
-            let edge = if below { hi } else { lo_nm };
+            let edge = if below { hi_nm } else { lo_nm };
             if !matches_edge(edge, if below { 0 } else { grid.depth_bins }) {
                 bail!("{at}: depth edges disagree with the grid in summary.json");
             }
@@ -617,10 +617,10 @@ fn parse_energy_split(text: &str, what: &str, summary: &Summary) -> Result<Vec<S
             } else {
                 overflow = true;
             }
-        } else if !matches_edge(lo_nm, i) || !matches_edge(hi, i + 1) {
+        } else if !matches_edge(lo_nm, i) || !matches_edge(hi_nm, i + 1) {
             bail!("{at}: depth edges disagree with the grid in summary.json");
         }
-        bins.push(SplitBin { lo_nm, ev, per_nm });
+        bins.push(SplitBin { hi_nm, ev, per_nm });
     }
     if bins.len() != grid.depth_bins + 2 || !underflow || !overflow {
         bail!(
@@ -1083,7 +1083,7 @@ fn ioniz_txt(summary: &Summary, split: &[SplitBin]) -> String {
         writeln!(
             out,
             "{:>11} {:>11} {:>11}",
-            e_format(bin.lo_nm * ANGSTROM_PER_NM),
+            e_format(bin.hi_nm * ANGSTROM_PER_NM),
             e_format(per_nm[0] / ANGSTROM_PER_NM),
             e_format(per_nm[1] / ANGSTROM_PER_NM)
         )
@@ -1523,9 +1523,9 @@ mod tests {
         "  DEPTH         by           by\n",
         "  (Ang)        IONS         RECOILS\n",
         "----------- ----------- -----------\n",
-        " .00000E+00  .50000E-01  .20000E-01\n",
-        " .10000E+03  .20000E-01  .20000E-01\n",
-        " .20000E+03  .10000E-01  .10000E-01\n",
+        " .10000E+03  .50000E-01  .20000E-01\n",
+        " .20000E+03  .20000E-01  .20000E-01\n",
+        " .30000E+03  .10000E-01  .10000E-01\n",
     );
 
     /// The first two lines of a kinetics file, in the layout of Table 9-9

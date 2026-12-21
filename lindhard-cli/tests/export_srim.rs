@@ -152,9 +152,9 @@ fn ioniz_rows(dir: &Path) -> Vec<(f64, f64, f64)> {
         .collect()
 }
 
-/// The body rows of `energy_split_profile.csv`: the ionization per ion per
-/// nm by ions and by recoils, and the same for the lattice energy.
-fn split_rows(dir: &Path) -> Vec<[f64; 4]> {
+/// The bin bottom in nm and ionization by ions and recoils in eV per ion
+/// per nm for each finite row of `energy_split_profile.csv`.
+fn split_rows(dir: &Path) -> Vec<(f64, f64, f64)> {
     std::fs::read_to_string(dir.join("energy_split_profile.csv"))
         .unwrap()
         .lines()
@@ -163,7 +163,11 @@ fn split_rows(dir: &Path) -> Vec<[f64; 4]> {
         .map(|l| {
             let f: Vec<&str> = l.split(',').collect();
             assert_eq!(f.len(), 10, "{l}");
-            std::array::from_fn(|k| f[6 + k].parse().unwrap())
+            (
+                f[1].parse().unwrap(),
+                f[6].parse().unwrap(),
+                f[7].parse().unwrap(),
+            )
         })
         .collect()
 }
@@ -323,15 +327,18 @@ fn writes_what_the_run_holds_and_names_the_rest() {
     let csv = split_rows(&dir);
     assert_eq!(rows.len(), 8, "one row per depth bin");
     assert_eq!(rows.len(), csv.len());
-    for (k, ((depth, ions, recoils), csv)) in rows.iter().zip(&csv).enumerate() {
-        assert!((depth - k as f64 * 5.0).abs() < 1e-9, "{rows:?}");
+    for ((depth, ions, recoils), (hi_nm, ion_density, recoil_density)) in rows.iter().zip(&csv) {
+        assert!(
+            (depth - hi_nm * 10.0).abs() < 1e-9,
+            "{depth} Å for bin ending at {hi_nm} nm"
+        );
         // Five significant digits against the run's own file.
         assert!(
-            (ions - csv[0] / 10.0).abs() <= 1e-4 * csv[0] / 10.0,
+            (ions - ion_density / 10.0).abs() <= 1e-4 * ion_density / 10.0,
             "{rows:?}"
         );
         assert!(
-            (recoils - csv[1] / 10.0).abs() <= 1e-4 * csv[1] / 10.0,
+            (recoils - recoil_density / 10.0).abs() <= 1e-4 * recoil_density / 10.0,
             "{rows:?}"
         );
     }

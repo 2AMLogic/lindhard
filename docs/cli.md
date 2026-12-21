@@ -1769,7 +1769,7 @@ the book's files are in Å):
 | `RANGE.TXT` | `Total Ions calculated` | `results.histories` | none |
 | `RANGE.TXT` | `Transmitted Ions`, `Backscattered Ions` | `results.primaries.transmitted`, `.backscattered` | none |
 | `RANGE.TXT` | `Ion`, `Energy` | `input.beam.ion`, `input.beam.energy_ev` | keV = eV ÷ 1000 |
-| `IONIZ.txt` | `DEPTH (Ang)` | `energy_split_profile.csv` `depth_lo_nm` | Å = nm × 10; the lower edge of the bin |
+| `IONIZ.txt` | `DEPTH (Ang)` | `energy_split_profile.csv` `depth_hi_nm` | Upper (deeper) edge in Å = nm × 10 |
 | `IONIZ.txt` | `IONIZ. by IONS`, `by RECOILS` | `energy_split_profile.csv` `electronic_by_ions_ev_per_ion_per_nm`, `electronic_by_recoils_ev_per_ion_per_nm` | per Å = per nm ÷ 10 |
 | `RANGE.TXT` | `TARGET MATERIAL` | `physics.target[]` | width Å = (`back_nm` − `front_nm`) × 10; atomic % = `atom_fraction` × 100; mass % from the standard atomic weights |
 | `BACKSCAT.txt`, `TRANSMIT.txt` | #1 | `ions.csv` `fate` | `backscattered` → `B`, `transmitted` → `T` |
