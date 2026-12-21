@@ -58,8 +58,8 @@ def lindhard_binary() -> Path:
     return Path(exe)
 
 
-def version(binary: Path) -> str:
-    out = subprocess.run([str(binary), "--version"], capture_output=True, text=True)
+def version(binary: Path | SweepBinary) -> str:
+    out = invoke(binary, ["--version"])
     return out.stdout.strip() or "unknown"
 
 
@@ -103,7 +103,7 @@ def to_toml(problem: dict) -> str:
 INPUT_NAME = "input.toml"
 OUT_NAME = "out"
 MANIFEST_NAME = "manifest.json"
-MANIFEST_VERSION = 2
+MANIFEST_VERSION = 3
 
 
 def sha256_file(path: Path) -> str:
@@ -123,6 +123,38 @@ def binary_sha256(binary: Path) -> str:
     as `binary_id` (`run` forwards it); it is the build identity (a git
     description is not)."""
     return sha256_file(Path(binary))
+
+
+class SweepBinary:
+    """Hash once and refuse to use a changed executable during the sweep."""
+
+    def __init__(self, path: Path):
+        self.path = path.absolute()
+        self._initial_stat = self._file_identity()
+        self.sha256 = binary_sha256(self.path)
+        self.check()
+
+    def _file_identity(self) -> tuple[int, int, int, int, int]:
+        try:
+            s = self.path.stat()
+        except OSError as e:
+            die(f"cannot stat {self.path} during the sweep: {e}")
+        return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+    def check(self) -> None:
+        if self._file_identity() != self._initial_stat:
+            die(f"{self.path} changed during the sweep; restart with a stable executable")
+
+
+def invoke(binary: Path | SweepBinary, args: list[str]) -> subprocess.CompletedProcess[str]:
+    """Check a sweep's executable before launch and before accepting its output."""
+    if isinstance(binary, SweepBinary):
+        binary.check()
+        try:
+            return subprocess.run([str(binary.path), *args], capture_output=True, text=True)
+        finally:
+            binary.check()
+    return subprocess.run([str(binary), *args], capture_output=True, text=True)
 
 
 def fingerprints(text: str, binary_id: str | None, data_files: Iterable[Path | str] = ()) -> dict:
@@ -200,11 +232,13 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
 
     Before each launch, remove the previous manifest and summary. Read the
     new summary and verify that the files in `data_files` still match their
-    pre-run hashes before returning the result or writing a manifest.
+    pre-run hashes before returning the result or writing a manifest. Relative
+    data files are interpreted next to the generated input, as in the CLI.
     The summary's `git_describe` is recorded as provenance only."""
     out = workdir / OUT_NAME
     inp, manifest, summary = workdir / INPUT_NAME, workdir / MANIFEST_NAME, out / summary_name
-    want = fingerprints(text, binary_id, data_files)
+    input_dir = workdir.absolute()
+    want = fingerprints(text, binary_id, (input_dir / path for path in data_files))
     if reuse and binary_id is not None:
         s = reusable(workdir, text, summary_name, read_summary, want)
         if s is not None:
@@ -235,7 +269,8 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
     return s, False
 
 
-def run(problem: dict, workdir: Path, binary: Path | None = None, binary_id: str | None = None) -> dict:
+def run(problem: dict, workdir: Path, binary: Path | SweepBinary | None = None,
+        binary_id: str | None = None) -> dict:
     """Run `lindhard` on a problem; return its summary metrics.
 
     `binary_id`: the executable's SHA-256 (`binary_sha256`, computed once per
@@ -247,7 +282,7 @@ def run(problem: dict, workdir: Path, binary: Path | None = None, binary_id: str
     text = to_toml(problem)
 
     def launch(inp: Path, out: Path) -> None:
-        proc = subprocess.run([str(binary), "run", str(inp), "--out", str(out)], capture_output=True, text=True)
+        proc = invoke(binary, ["run", str(inp), "--out", str(out)])
         if proc.returncode != 0:
             die(f"lindhard failed on {problem['id']}:\n{proc.stderr}")
 

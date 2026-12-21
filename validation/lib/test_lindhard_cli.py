@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest import mock
 
@@ -108,6 +109,28 @@ class ResumeContract(Fixture):
             lc.run(problem([self.tmp / "nope.toml"]), self.work, self.exe, binary_id="x")
         self.assertEqual(self.calls, 0)
 
+    def test_relative_stopping_table_without_reuse(self):
+        self.work.mkdir()
+        (self.work / "stop.toml").write_text("input table")
+        with chdir(self.tmp), mock.patch.object(lc.subprocess, "run", self.fake):
+            result = lc.run(problem(["stop.toml"]), self.work, self.exe)
+        self.assertEqual(result["ions"], 10)
+        self.assertEqual(self.calls, 1)
+
+    def test_relative_stopping_table_reuse_tracks_the_input_directory(self):
+        self.work.mkdir()
+        input_table = self.work / "stop.toml"
+        input_table.write_text("input table")
+        (self.tmp / "stop.toml").write_text("unrelated table in the caller's directory")
+        p = problem(["stop.toml"])
+        with chdir(self.tmp):
+            self.go(p)
+            self.go(p)
+            self.assertEqual(self.calls, 1)
+            input_table.write_text("edited input table")
+            self.go(p)
+        self.assertEqual(self.calls, 2)
+
     def test_unreadable_binary_is_an_error(self):
         with self.assertRaises(SystemExit):
             lc.binary_sha256(self.tmp / "absent")
@@ -115,7 +138,8 @@ class ResumeContract(Fixture):
     def test_data_edited_during_run_publishes_nothing(self):
         # lindhard "reads" the table, the file changes while it runs, it exits
         # 0: the result is not reported and not certified as a run of either.
-        t = self.tmp / "t.toml"
+        self.work.mkdir()
+        t = self.work / "t.toml"
         t.write_text("a")
         fake = self.fake
 
@@ -123,8 +147,24 @@ class ResumeContract(Fixture):
             t.write_text("b")
             return fake(argv, **kw)
 
-        with mock.patch.object(lc.subprocess, "run", editing), self.assertRaises(SystemExit):
-            lc.run(problem([t]), self.work, self.exe, binary_id=lc.binary_sha256(self.exe))
+        with chdir(self.tmp), mock.patch.object(lc.subprocess, "run", editing), self.assertRaises(SystemExit):
+            lc.run(problem(["t.toml"]), self.work, self.exe, binary_id=lc.binary_sha256(self.exe))
+        self.assertEqual(self.calls, 1)
+        self.assertFalse((self.work / lc.MANIFEST_NAME).exists())
+
+    def test_executable_replaced_during_ion_run_publishes_nothing(self):
+        build = lc.SweepBinary(self.exe)
+        replacement = self.tmp / "rebuilt"
+        replacement.write_bytes(b"build-2")
+
+        def rebuild(argv, **kw):
+            result = self.fake(argv, **kw)
+            replacement.replace(self.exe)
+            return result
+
+        with mock.patch.object(lc.subprocess, "run", rebuild), self.assertRaises(SystemExit):
+            lc.run(problem(), self.work, build, binary_id=build.sha256)
+        self.assertEqual(self.calls, 1)
         self.assertFalse((self.work / lc.MANIFEST_NAME).exists())
 
     def test_manifest_records_the_fingerprints_and_the_summary(self):
@@ -134,7 +174,7 @@ class ResumeContract(Fixture):
         self.go(p)
         m = json.loads((self.work / lc.MANIFEST_NAME).read_text())
         self.assertEqual(m, {
-            "manifest_version": 2,
+            "manifest_version": 3,
             "complete": True,
             **lc.fingerprints(lc.to_toml(p), lc.binary_sha256(self.exe), [t]),
             "summary": "summary.json",
@@ -148,6 +188,7 @@ class ResumeContract(Fixture):
         good = json.loads(m.read_text())
         n = 1
         for bad in (None, "{not json", "[]", json.dumps({**good, "manifest_version": 1}),
+                    json.dumps({**good, "manifest_version": 2}),
                     json.dumps({**good, "complete": False}),
                     json.dumps({k: v for k, v in good.items() if k != "binary_sha256"})):
             if bad is None:

@@ -422,7 +422,7 @@ def tabulated_e_s(ion: str, target: str, binary: Path) -> float:
     return probe_target(ion, target, binary)[0]
 
 
-def probe_target(ion: str, target: str, binary: Path) -> tuple[float, float]:
+def probe_target(ion: str, target: str, binary: Path | lindhard_cli.SweepBinary) -> tuple[float, float]:
     """lindhard's default E_s of `target` and its atomic mass (amu), both from a
     probe run's echo; the mass is density x N_A / atom density of the echoed
     pure-element target, i.e. the weight lindhard uses."""
@@ -754,22 +754,21 @@ def run_tuning_fit(binary: Path) -> None:
     paths = {d["id"]: str(f.relative_to(lindhard_cli.REPO)) for f, d in datasets}
     split = tuning_split(datasets)  # step 1: fixed before any run
     runs = lindhard_cli.RUNS / "experiments" / "tuning"
-    version = lindhard_cli.version(binary)
     # Resume: a run already in `runs` is reused only if its manifest matches this
     # executable's bytes (hashed once here), input and tables (validation/README.md).
-    binary_id = lindhard_cli.binary_sha256(binary)
+    build = lindhard_cli.SweepBinary(binary)
 
     def sim(target, energies, ions, e_s, factor):
         out, se = {}, {}
         for e in sorted(set(energies)):
             p = tuned_problem(target, e, ions, e_s, factor)
-            r = lindhard_cli.run(p, runs / p["id"], binary, binary_id=binary_id)
+            r = lindhard_cli.run(p, runs / p["id"], build, binary_id=build.sha256)
             out[e], se[e] = r["sputter_yield"], r["sputter_yield_se"]
         return out, se
 
     targets = {}
     for target, s in split.items():
-        e_s, _ = probe_target(TUNING_ION, target, binary)
+        e_s, _ = probe_target(TUNING_ION, target, build)
         train = tuning_observations(datasets, s["train"])
         energies = [o["run_energy_ev"] for o in train]
         sims = {}
@@ -804,6 +803,7 @@ def run_tuning_fit(binary: Path) -> None:
             "holdout_points": hold,
             "evaluation": ev,
         }
+    version = lindhard_cli.version(build)
     head = subprocess.run(["git", "-C", str(lindhard_cli.REPO), "rev-parse", "HEAD"], capture_output=True, text=True)
     TUNING_RESULTS.write_text(json.dumps({
         "format": "lindhard-tuning-fit/1",

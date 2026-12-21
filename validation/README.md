@@ -63,9 +63,9 @@ instead of rerun. A git description is not a build identity (two dirty builds,
 or an explicit stamp override, share one), so a run is reused only if all of
 these agree:
 
-- `manifest.json` in the run directory is a version-2 manifest marked complete;
+- `manifest.json` in the run directory is a version-3 manifest marked complete;
 - its recorded SHA-256 of the `lindhard` executable equals the current one
-  (hashed once per sweep by `lindhard_cli.binary_sha256` and passed in);
+  (hashed once per sweep when `lindhard_cli.SweepBinary` is created);
 - its recorded hash of the generated `input.toml` equals the current input;
 - each referenced data file (same path) still has the recorded bytes: every
   stopping table for the tuning sweep, every `optical_elf` file for the
@@ -74,13 +74,16 @@ these agree:
   backscatter sweep) has the recorded hash and is complete enough to read.
 
 A missing, malformed or obsolete manifest triggers a rerun. Directories with
-version-1 manifests rerun once because those manifests could certify a
-previous run's summary.
+version-1 or version-2 manifests rerun once because those manifests could
+certify a previous run's summary or a result from a different executable.
 A required input that cannot be read (executable, data file) is an error.
 Before a rerun, the runner deletes the old manifest and summary. It writes a
 manifest only after the run succeeds and produces a fresh, readable summary.
 If a data file's hash changes during the run, the runner rejects the result
 and leaves the directory without a manifest.
+Relative stopping table paths are resolved from the generated input's directory.
+Both sweeps check the executable's file metadata around each launch and version
+query. If it changes, the sweep stops and rejects any affected run.
 `software.git_describe` is recorded in the manifest as provenance only.
 By default, the backscatter sweep reruns each input and records each success.
 Pass `--reuse` to resume it. Ion callers opt into both recording

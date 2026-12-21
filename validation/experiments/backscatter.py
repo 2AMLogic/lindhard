@@ -49,7 +49,6 @@ import json
 import math
 import re
 import statistics
-import subprocess
 import sys
 from pathlib import Path
 
@@ -246,7 +245,7 @@ def read_summary(path: Path) -> dict | None:
     return s
 
 
-def run_one(binary: Path, binary_id: str, text: str, workdir: Path, threads: int | None,
+def run_one(binary: Path | lindhard_cli.SweepBinary, binary_id: str, text: str, workdir: Path, threads: int | None,
             *, reuse: bool = True) -> dict:
     """Run the input `text` with `binary` in `workdir`, or reuse the finished
     run there; return the metrics of its summary.
@@ -261,10 +260,10 @@ def run_one(binary: Path, binary_id: str, text: str, workdir: Path, threads: int
         # energy grid (electron.tables.max_energy_ev), so every run of a
         # material reads the tables the first one stored.
         TABLE_CACHE.mkdir(parents=True, exist_ok=True)
-        cmd = [str(binary), "run", str(inp), "--out", str(out), "--table-cache", str(TABLE_CACHE)]
+        args = ["run", str(inp), "--out", str(out), "--table-cache", str(TABLE_CACHE)]
         if threads:
-            cmd += ["--threads", str(threads)]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+            args += ["--threads", str(threads)]
+        proc = lindhard_cli.invoke(binary, args)
         if proc.returncode != 0:
             lindhard_cli.die(f"lindhard failed on {inp}:\n{proc.stderr}")
 
@@ -293,7 +292,7 @@ def run_one(binary: Path, binary_id: str, text: str, workdir: Path, threads: int
     }
 
 
-def run_secondaries(binary: Path, entry: dict, histories: int, threads: int | None, binary_id: str,
+def run_secondaries(binary: lindhard_cli.SweepBinary, entry: dict, histories: int, threads: int | None, binary_id: str,
                     verify_baseline: bool, baseline_only: bool = False, *, reuse: bool) -> None:
     """Fill entry["secondary_sensitivity"] for a target with band inputs.
 
@@ -334,9 +333,9 @@ def run_secondaries(binary: Path, entry: dict, histories: int, threads: int | No
         entry["secondary_sensitivity"] = out
 
 
-def secondary_meta(binary: Path) -> dict:
+def secondary_meta(version: str) -> dict:
     return {
-        "lindhard": lindhard_cli.version(binary),
+        "lindhard": version,
         "energies_kev": SECONDARY_ENERGIES_KEV,
         "secondaries": "kieft-bosch",
         "boundary": "step-barrier",
@@ -375,9 +374,9 @@ def main() -> int:
     if args.check:
         print(f"{len(datasets)} backscatter datasets OK")
         return 0
-    binary = lindhard_cli.lindhard_binary()
     # Record the build identity even on a forced sweep so it can be resumed.
-    binary_id = lindhard_cli.binary_sha256(binary)
+    binary = lindhard_cli.SweepBinary(lindhard_cli.lindhard_binary())
+    binary_id = binary.sha256
     if args.secondaries_only or args.verify_baseline_only:
         res = json.loads(RESULTS.read_text())
         if res["histories"] != args.histories:
@@ -391,11 +390,12 @@ def main() -> int:
                 run_secondaries(binary, entry, args.histories, args.threads, binary_id, True,
                                 baseline_only=args.verify_baseline_only, reuse=args.reuse)
         if args.verify_baseline_only:
+            binary.check()
             print("baseline reproduces the committed eta and delta bit for bit")
             return 0
         # Each run keeps the `version` of the binary that produced it; the
         # top-level entry names the binary of this invocation.
-        res["secondary_sensitivity"] = secondary_meta(binary)
+        res["secondary_sensitivity"] = secondary_meta(lindhard_cli.version(binary))
         res["secondary_sensitivity"]["baseline_reproduced"] = True
         RESULTS.write_text(json.dumps(res, indent=1) + "\n")
         print(f"updated {RESULTS.relative_to(lindhard_cli.REPO)}")
@@ -426,9 +426,10 @@ def main() -> int:
         if t in SECONDARY_TARGETS and inp.is_file() and not args.skip_secondaries:
             run_secondaries(binary, entry, args.histories, args.threads, binary_id, False, reuse=args.reuse)
         targets.append(entry)
+    version = lindhard_cli.version(binary)
     out = {
         "format": "lindhard-backscatter-results/1",
-        "lindhard": lindhard_cli.version(binary),
+        "lindhard": version,
         "histories": args.histories,
         "seed": 1,
         "energies_kev": ENERGIES_KEV,
@@ -439,7 +440,7 @@ def main() -> int:
         "targets": targets,
     }
     if not args.skip_secondaries:
-        out["secondary_sensitivity"] = secondary_meta(binary)
+        out["secondary_sensitivity"] = secondary_meta(version)
     RESULTS.write_text(json.dumps(out, indent=1) + "\n")
     print(f"wrote {RESULTS.relative_to(lindhard_cli.REPO)}")
     return 0

@@ -87,8 +87,8 @@ class ReuseManifest(unittest.TestCase):
     validation/lib/lindhard_cli.py (validation/README.md, "Resuming a sweep"):
     only a run of this executable's bytes, this exact input and these
     optical_elf bytes. The stand-in for the CLI is a throwaway script, and
-    every stand-in reports the git describe "v1", as two builds of one commit
-    do (#1046)."""
+    by default stand-ins share the git description "v1", as two builds of
+    one commit do (#1046)."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -101,16 +101,18 @@ class ReuseManifest(unittest.TestCase):
         self.binary = self.root / "fake"
         self.log = self.root / "launches"
 
-    def fake(self, code: int = 0, write_summary: bool = True, pre: str = "", eta: float = 0.5) -> str:
+    def fake(self, code: int = 0, write_summary: bool = True, pre: str = "", eta: float = 0.5,
+             git_describe: str = "v1") -> str:
         """Write the stand-in executable and return the SHA-256 of its bytes."""
-        summary = '{"software":{"git_describe":"v1"},"results":{"histories":100,' \
+        summary = f'{{"software":{{"git_describe":"{git_describe}"}},"results":{{"histories":100,' \
                   f'"yields":{{"backscatter_eta":{eta},"secondary_delta":0.0}},' \
                   '"front":{"fast":{"count":1}},' \
                   '"budget":{"relative_imbalance":0.0}},"physics":{"transport":{"layers":[{"elastic_model":"m"}]}},' \
                   '"run":{"table_build_s":0.0}}'
         body = f'mkdir -p "$4"\necho run >> {json.dumps(str(self.log))}\n' + (
             f"echo '{summary}' > \"$4/{bs.SUMMARY}\"\n" if write_summary else "")
-        self.binary.write_text(f"#!/bin/sh\n{pre}{body}exit {code}\n")
+        version = f'if [ "$1" = --version ]; then echo "lindhard {git_describe}"; exit 0; fi\n'
+        self.binary.write_text(f"#!/bin/sh\n{version}{pre}{body}exit {code}\n")
         self.binary.chmod(self.binary.stat().st_mode | stat.S_IXUSR)
         return lc.binary_sha256(self.binary)
 
@@ -154,6 +156,60 @@ class ReuseManifest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_it(build_b)
         self.assertEqual(self.launches(), 2)
+
+    def test_replacement_between_runs_keeps_only_the_first_result_for_resume(self):
+        self.fake(eta=0.75, git_describe="v2")
+        rebuilt = self.binary.rename(self.root / "rebuilt")
+        build_a = self.fake(eta=0.25)
+        original = self.root / "original"
+        results = self.root / "results.json"
+        input_dir = self.root / "inputs"
+        input_dir.mkdir()
+        (input_dir / "eta_si.toml").write_text(
+            f'energy_ev = 1000.0\nhistories = 100\nexchange = true\n'
+            f'optical_elf = {json.dumps(str(self.elf))}\n'
+        )
+        run_one = bs.run_one
+
+        def replace_after_first(*args, **kwargs):
+            result = run_one(*args, **kwargs)
+            if self.launches() == 1:
+                self.binary.rename(original)
+                rebuilt.replace(self.binary)
+            return result
+
+        argv = ["backscatter.py", "--skip-secondaries"]
+        with (
+            mock.patch.dict(os.environ, LINDHARD_BIN=str(self.binary)),
+            mock.patch.object(lc, "REPO", self.root),
+            mock.patch.object(lc, "RUNS", self.root),
+            mock.patch.object(bs, "TABLE_CACHE", self.root / "tables"),
+            mock.patch.object(bs, "RESULTS", results),
+            mock.patch.object(bs, "INPUTS", input_dir),
+            mock.patch.object(bs, "TARGETS", ["Si"]),
+            mock.patch.object(bs, "ENERGIES_KEV", [1.0, 5.0]),
+            mock.patch.object(bs, "SENSITIVITY_ENERGIES_KEV", []),
+        ):
+            with (
+                mock.patch.object(bs, "run_one", replace_after_first),
+                mock.patch.object(sys, "argv", argv),
+                self.assertRaises(SystemExit),
+            ):
+                bs.main()
+            self.assertEqual(self.launches(), 1)
+            self.assertFalse(results.exists())
+            first = self.root / "backscatter" / "Si_1keV_both" / lc.MANIFEST_NAME
+            self.assertEqual(json.loads(first.read_text())["binary_sha256"], build_a)
+            second = self.root / "backscatter" / "Si_5keV_both" / lc.MANIFEST_NAME
+            self.assertFalse(second.exists())
+
+            original.replace(self.binary)
+            with mock.patch.object(sys, "argv", argv + ["--reuse"]):
+                self.assertEqual(bs.main(), 0)
+            self.assertEqual(self.launches(), 2)  # only the second result needed a launch
+            out = json.loads(results.read_text())
+            self.assertEqual(out["lindhard"], "lindhard v1")
+            self.assertEqual([row["eta"] for row in out["targets"][0]["runs"].values()], [0.25, 0.25])
 
     def test_rebuilt_executable_reports_its_own_result(self):
         self.assertEqual(self.run_it(self.fake(eta=0.25))["eta"], 0.25)
