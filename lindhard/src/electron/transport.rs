@@ -668,17 +668,7 @@ impl<G: Geometry> Transport<G> {
         }
     }
 
-    /// The region and material a primary starts in: at the geometry's
-    /// [`Geometry::entry_point`].
-    fn start(&self) -> Result<(usize, usize), TransportError> {
-        match self.geometry.locate(self.geometry.entry_point()) {
-            Some(region) => Ok((region, self.geometry.material_index(region))),
-            None => invalid("entry point", "lies outside the target"),
-        }
-    }
-
     fn check_primary(&self, p: &Primary) -> Result<[f64; 3], TransportError> {
-        let (_, m0) = self.start()?;
         if !(p.energy_ev.is_finite() && p.energy_ev > self.config.cutoff_ev) {
             return invalid(
                 "primary energy",
@@ -690,24 +680,10 @@ impl<G: Geometry> Transport<G> {
             return invalid("primary direction", "must be finite and nonzero");
         }
         let dir = [p.direction[0] / n, p.direction[1] / n, p.direction[2] / n];
-        let inside = if self.step_barrier().is_some() {
-            if dir[0] <= 0.0 {
-                return invalid(
-                    "primary direction",
-                    "must point into the target (positive x) with the step barrier",
-                );
-            }
-            p.energy_ev + self.inner[m0]
-        } else {
-            p.energy_ev
-        };
-        if inside <= self.threshold[m0] {
+        if self.step_barrier().is_some() && dir[0] <= 0.0 {
             return invalid(
-                "primary energy",
-                format!(
-                    "{inside} eV inside the first layer must exceed its stopping threshold {} eV",
-                    self.threshold[m0]
-                ),
+                "primary direction",
+                "must point into the target (positive x) with the step barrier",
             );
         }
         Ok(dir)
@@ -792,7 +768,8 @@ impl<G: Geometry> Transport<G> {
     }
 
     /// [`Self::run`] with a finite beam: each history starts at a position
-    /// and direction drawn from `beam` ([`BeamSpread`]).
+    /// and direction drawn from `beam` ([`BeamSpread`]). Its energy must
+    /// exceed the stopping threshold of the material where it lands.
     pub fn run_beam<T, N>(
         &self,
         seed: u64,
@@ -855,7 +832,6 @@ impl<G: Geometry> Transport<G> {
     {
         let dir = self.check_primary(primary)?;
         let [y, z] = beam.sample_position(rng);
-        let dir = beam.sample_direction(dir, rng)?;
         // The beam's lateral landing point is an offset from the
         // geometry's entry point, and the start region is the one
         // containing the landing point itself.
@@ -868,10 +844,24 @@ impl<G: Geometry> Transport<G> {
             );
         };
         let material = self.geometry.material_index(region);
+        let inside = if self.step_barrier().is_some() {
+            primary.energy_ev + self.inner[material]
+        } else {
+            primary.energy_ev
+        };
+        let threshold = self.threshold[material];
+        if inside <= threshold {
+            return invalid(
+                "primary energy",
+                format!(
+                    "{inside} eV inside the starting material for history {index} must exceed its stopping threshold {threshold} eV"
+                ),
+            );
+        }
         let mut st = ElectronState {
             region,
             pos,
-            dir,
+            dir: beam.sample_direction(dir, rng)?,
             energy_ev: primary.energy_ev,
             layer: material,
         };

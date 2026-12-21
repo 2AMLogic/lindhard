@@ -773,8 +773,9 @@ scene runs through `Transport::on_geometry`, with the following input rules:
 - `electron.transport.boundary` must be `"transparent"` (the default). The
   surface barrier is applied to the face normal of a layer stack, which the
   faces of a scene do not have; any other choice is an error naming
-  `electron.transport.boundary`. The beam energy is then the energy inside
-  the first solid.
+  `electron.transport.boundary`. The beam energy is the energy inside the
+  solid where each primary lands and must exceed that material's stopping
+  threshold. This check also applies to direct exposure shots.
 - `[electron.tally.dose]` is an error naming `electron.tally.dose`: the dose
   is per layer of a stack (its thickness and areal mass, its interfaces),
   which a solid's region has none of.

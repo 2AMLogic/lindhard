@@ -5,8 +5,8 @@
 //!
 //! A [`RadialAccumulator`] bins the energy deposited by the electron
 //! transport in a depth slab `depth_lo <= x < depth_hi` by the distance
-//! `r = (Δy² + Δz²)^(1/2)` from the depth axis through the geometry's entry
-//! point (the axis of [`CylindricalGrid`](super::CylindricalGrid)). The radial bins are
+//! `r = (Δy² + Δz²)^(1/2)` from the tally's depth axis (the axis of
+//! [`CylindricalGrid`](super::CylindricalGrid)). The radial bins are
 //! log-spaced ([`LogRadialBinning`]) so that one profile spans nanometres to
 //! the backscatter range; bin 0 is the inner disc `[0, r_min)`. Deposits at
 //! `r >= r_max` in the slab are kept in [`RadialProfile::beyond_ev`], so the

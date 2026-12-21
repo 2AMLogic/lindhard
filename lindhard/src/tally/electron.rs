@@ -21,7 +21,7 @@
 //!   has left at the point where it stopped. Both go into a per-layer total
 //!   and into optional 3D grids: a
 //!   Cartesian `x`-`y`-`z` grid ([`CartesianGrid`]) and a cylindrical `r`-`x`
-//!   grid about the beam axis ([`CylindricalGrid`]). Energy deposited outside
+//!   grid about the tally's depth axis ([`CylindricalGrid`]). Energy deposited outside
 //!   a grid is kept in that grid's `outside_ev`, so every grid sums to the
 //!   total deposited energy. Placing the loss at the collision point and the
 //!   sub-threshold remainder at the stopping point is this crate's bookkeeping
@@ -34,8 +34,9 @@
 //!   one of two channels, per layer and per cell of both grids, see
 //!   [the channel split](#the-ionisation-and-lattice-channels).
 //! - **Emission.** Every electron the `escaped` hook reports is counted at its
-//!   face, with its energy and its polar angle from the outward surface
-//!   normal. It is classed as *slow* (`E < split`, the secondary-electron
+//!   face, with its energy and its polar angle. The material tally measures
+//!   angles from the depth axis, and the region tally uses the outward
+//!   surface normal. It is classed as *slow* (`E < split`, the secondary-electron
 //!   class) or *fast* (`E >= split`, the backscattered class), see
 //!   [the split convention](#the-sebse-split). The front-face counts per
 //!   primary are the backscatter yield `η` (fast) and the secondary yield `δ`
@@ -43,7 +44,7 @@
 //!   are histograms per face.
 //! - **Generation-volume moments.** Energy-weighted mean and standard
 //!   deviation of the deposition position along `x`, `y`, `z` and of the
-//!   radial distance from the beam axis through the geometry's entry point,
+//!   radial distance from the tally's depth axis,
 //!   plus the energy-weighted RMS radius. See [`GenerationVolume`].
 //! - **Stopping points.** Unweighted moments of the depth and radial distance
 //!   of electrons that fell below the stopping threshold (an electron range
@@ -344,8 +345,9 @@ impl CartesianGrid {
     }
 }
 
-/// A cylindrical deposition grid about the beam axis (parallel to `x` through the
-/// geometry's entry point): radial distance and depth in metres.
+/// A cylindrical deposition grid about the tally's depth axis, in metres.
+/// The axis passes through the frame origin for [`FullElectronTally::new`]
+/// and the geometry's entry point for [`FullElectronTally::by_region`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CylindricalGrid {
     /// Radial bins, m; `r.lo` must be at least 0.
@@ -387,8 +389,8 @@ pub struct ElectronTallyConfig {
     pub cylindrical: Option<CylindricalGrid>,
     /// Energy of escaping electrons, eV.
     pub escape_energy: Binning,
-    /// Polar angle of escaping electrons from the outward surface normal, rad
-    /// (`0` along the normal, `π/2` grazing). Must lie within `[0, π]`.
+    /// Polar angle of escaping electrons, in rad, using the tally's angle
+    /// convention. Must lie within `[0, π]`.
     pub escape_polar: Binning,
     /// SE/BSE split, eV: escaping electrons below it are slow (secondary),
     /// at or above it fast (backscattered). See
@@ -505,9 +507,8 @@ pub struct FullElectronTally {
 }
 
 impl FullElectronTally {
-    /// Empty tally for runs of `transport` (its per-layer stopping thresholds
-    /// classify `stopped` events, its secondary model decides which hook
-    /// carries an inelastic deposit, its stack sets the number of layers).
+    /// Empty tally for runs of `transport`, with one row per material.
+    /// Radial scores use the frame origin, and escape angles use the depth axis.
     pub fn new<G: Geometry>(
         transport: &Transport<G>,
         config: ElectronTallyConfig,
@@ -516,6 +517,7 @@ impl FullElectronTally {
     }
 
     /// Score each geometry region separately, including regions sharing a material.
+    /// Radial scores use the entry point, and escape angles use the surface normal.
     pub fn by_region<G: Geometry>(
         transport: &Transport<G>,
         config: ElectronTallyConfig,
@@ -575,9 +577,12 @@ impl FullElectronTally {
             FaceAcc::new(&config),
         );
         let geometry = transport.geometry();
-        let n_layers = match grouping {
-            LayerGrouping::Material => transport.n_materials(),
-            LayerGrouping::Region => geometry.n_regions(),
+        let (n_layers, axis) = match grouping {
+            LayerGrouping::Material => (transport.n_materials(), [0.0, 0.0]),
+            LayerGrouping::Region => {
+                let [_, y, z] = geometry.entry_point();
+                (geometry.n_regions(), [y, z])
+            }
         };
         let material_indices = (0..n_layers).map(|i| match grouping {
             LayerGrouping::Material => i,
@@ -591,8 +596,6 @@ impl FullElectronTally {
         let thresholds = material_indices
             .map(|m| transport.stopping_thresholds_ev()[m])
             .collect();
-        let [_, y, z] = geometry.entry_point();
-        let axis = [y, z];
         let charge = ChargeAcc::new(n_layers, axis, config.cartesian, config.cylindrical);
         Ok(Self {
             grouping,
@@ -985,7 +988,11 @@ impl ElectronTally for FullElectronTally {
     fn escaped_surface(&mut self, at: &ElectronState, face: Face, normal: [f64; 3]) {
         self.last = None;
         let e = at.energy_ev;
-        let polar = crate::vec3::dot(at.dir, normal).clamp(-1.0, 1.0).acos();
+        let cos = match self.grouping {
+            LayerGrouping::Material => at.dir[0].abs().min(1.0),
+            LayerGrouping::Region => crate::vec3::dot(at.dir, normal).clamp(-1.0, 1.0),
+        };
+        let polar = cos.acos();
         self.charge.escaped(face, self.in_secondary);
         let acc = match face {
             Face::Front => {

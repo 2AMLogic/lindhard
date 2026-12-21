@@ -19,6 +19,9 @@
 
 use std::path::{Path, PathBuf};
 
+use lindhard::electron::beam::BeamProfile;
+use lindhard::electron::transport::SummaryTally;
+use lindhard::exposure::{direct_dose, DirectConfig, Grid, Shot};
 use lindhard::input::electron::{assemble, ElectronInput, ResolvedElectron};
 use lindhard::input::{InputError, Target};
 use lindhard::tally::ElectronReport;
@@ -148,6 +151,100 @@ fn report(e: &assemble::Engine, r: &ResolvedElectron, n: u64, seed: u64) -> Elec
         .unwrap()
         .tally
         .report()
+}
+
+fn threshold_target(
+    resist_affinity: f64,
+    si_affinity: f64,
+) -> (ResolvedElectron, assemble::Engine) {
+    let text = include_str!("../../examples/electron/e_10keV_si_masked.toml")
+        .replace(
+            "energy_ev = 10000.0",
+            "energy_ev = 17.0\nlanding_nm = [-100.0, 0.0]",
+        )
+        .replace(
+            "affinity_ev = 1.0",
+            &format!("affinity_ev = {resist_affinity:.1}"),
+        )
+        .replace(
+            "affinity_ev = 3.0",
+            &format!("affinity_ev = {si_affinity:.1}"),
+        )
+        .replace("40.0, 1500.0", "2.0, 1500.0")
+        .replace("3000.0, 1500.0", "2.0, 1500.0");
+    engine(&text)
+}
+
+#[test]
+fn offset_beams_and_direct_shots_use_the_landing_material_threshold() {
+    let grid = Grid {
+        x0_m: -1e-7,
+        y0_m: 0.0,
+        dx_m: 2e-8,
+        dy_m: 2e-8,
+        nx: 1,
+        ny: 1,
+    };
+    let config = DirectConfig {
+        histories_per_shot: 16,
+        replicas: 2,
+        chunk_size: 8,
+        seed: 1,
+        depth_lo_m: 0.0,
+        depth_hi_m: 2e-9,
+    };
+    // The entry point belongs to Resist. The beam and the shot land in Si.
+    for (resist_affinity, si_affinity, expected_error) in
+        [(6.0, 3.0, None), (1.0, 6.0, Some("19 eV"))]
+    {
+        let (r, e) = threshold_target(resist_affinity, si_affinity);
+        let run = e.run_beam(1, 16, 8, &r.primary, &r.beam, SummaryTally::default);
+        let dose = direct_dose(
+            e.csg().unwrap(),
+            &r.primary,
+            &[Shot::point(r.beam.landing_m[0], r.beam.landing_m[1], 1.0)],
+            0.0,
+            &grid,
+            &config,
+        );
+        if let Some(threshold) = expected_error {
+            for error in [run.unwrap_err().to_string(), dose.unwrap_err().to_string()] {
+                assert!(
+                    error.contains("primary energy") && error.contains(threshold),
+                    "{error}"
+                );
+            }
+        } else {
+            assert_eq!(run.unwrap().tally.histories, 16);
+            assert!(dose.is_ok(), "{dose:?}");
+        }
+    }
+}
+
+#[test]
+fn each_sample_of_a_finite_beam_uses_its_landing_material_threshold() {
+    let (r, e) = threshold_target(6.0, 3.0);
+    let mut beam = r.beam;
+    beam.profile = BeamProfile::Rectangle {
+        width_y_m: 100e-9,
+        width_z_m: 100e-9,
+    };
+    // The whole beam lands in Si at first, then the wider profile reaches
+    // Resist even though its centre still lies in Si.
+    e.run_beam(1, 32, 8, &r.primary, &beam, SummaryTally::default)
+        .unwrap();
+    beam.profile = BeamProfile::Rectangle {
+        width_y_m: 400e-9,
+        width_z_m: 100e-9,
+    };
+    let error = e
+        .run_beam(1, 32, 8, &r.primary, &beam, SummaryTally::default)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("primary energy") && error.contains("21 eV"),
+        "{error}"
+    );
 }
 
 #[test]

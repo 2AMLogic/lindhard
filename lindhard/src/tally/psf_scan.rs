@@ -21,8 +21,8 @@
 //! slab totals `x_h` (the primary and all its secondaries), standard error
 //! `(N/(N-1) (Q - S²/N))^(1/2)` of the sum `S = Σ x_h`, `Q = Σ x_h²`, see
 //! [`super::psf`]. The energy per electron is `S / N` with error `SE / N`.
-//! The radial bins of that accumulator are centred on the geometry's entry
-//! point. The scan reports the slab total at each requested landing point.
+//! The radial bins of that accumulator are centred on the target frame
+//! origin. The scan reports the slab total at each requested landing point.
 //!
 //! # Determinism
 //!
