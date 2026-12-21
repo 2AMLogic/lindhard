@@ -4,9 +4,10 @@
 //! [`ElectronInput::resolve_in`](super::ElectronInput::resolve_in) validates a
 //! run description and returns [`ResolvedElectron`]; this module turns that
 //! into the elastic and inelastic tables of every material, the optional
-//! inner-shell channels, and the [`Transport`] built on them. Nothing here is
-//! physics: every model is [`crate::electron`]'s, chosen and parameterised by
-//! the input.
+//! inner-shell channels, and the [`Engine`] built on them: a [`Transport`] on
+//! the input's layer stack, or on its `[[target.solids]]` scene through
+//! [`Transport::on_geometry`]. Nothing here is physics: every model is
+//! [`crate::electron`]'s, chosen and parameterised by the input.
 //!
 //! It lives in the library rather than in `lindhard-cli` so that the library's
 //! own benches, examples and tests build the same tables `lindhard run` builds
@@ -30,8 +31,11 @@
 //! let input = ElectronInput::from_toml_str(&std::fs::read_to_string("run.toml")?)?;
 //! let resolved = input.resolve_in(std::path::Path::new("."))?;
 //! let tables = assemble::material_tables(&resolved)?;
-//! let transport = assemble::transport(&resolved, &tables)?;
-//! # let _ = transport;
+//! let engine = assemble::transport(&resolved, &tables)?;
+//! let run = engine.run(1, 100, 16, &resolved.primary, || {
+//!     engine.tally(resolved.tally.clone()).expect("a valid tally config")
+//! })?;
+//! # let _ = run;
 //! # Ok(())
 //! # }
 //! ```
@@ -50,10 +54,15 @@ use crate::electron::inelastic::{
     hydrogenic_shell_elfs, PennAlgorithm, PennInelastic, ShellElfGrid, ShellResolvedChannels,
     SinglePolePenn,
 };
-use crate::electron::transport::{LayerTables, Transport, TransportError};
+use crate::electron::transport::{
+    BeamSpread, ElectronTally, LayerTables, Primary, Transport, TransportError, TransportRun,
+};
+use crate::geometry::{CsgGeometry, Geometry};
 use crate::material::{Material, MaterialError};
+use crate::tally::{ElectronTallyConfig, ElectronTallyError, FullElectronTally};
 
 use super::{PotentialChoice, ResolvedElectron, ResolvedElectronMaterial};
+use crate::input::Target;
 
 /// Errors from assembling the tables or the transport of a resolved electron
 /// input.
@@ -78,30 +87,33 @@ pub enum ElectronAssemblyError {
     /// A material lookup failed (an element's number density).
     #[error(transparent)]
     Material(#[from] MaterialError),
-    /// The stack, the tables and the configuration are not a valid transport.
+    /// The target, the tables and the configuration are not a valid
+    /// transport.
     #[error("setting up the electron transport: {source}")]
     Transport {
         /// The engine's error.
         #[source]
         source: TransportError,
     },
-    /// Attaching the insulator channels of a layer failed.
+    /// Attaching the insulator channels of a material failed.
     #[error("electron.materials.{material}.channels: layer {layer}: {source}")]
     InsulatorChannels {
-        /// The material of the layer.
+        /// The material whose channels were attached.
         material: String,
-        /// Index of the layer in the stack.
+        /// Index of the layer in the stack, or of the material of a
+        /// `[[target.solids]]` target.
         layer: usize,
         /// The engine's error.
         #[source]
         source: TransportError,
     },
-    /// Attaching the inner-shell channels of a layer failed.
+    /// Attaching the inner-shell channels of a material failed.
     #[error("electron.materials.{material}.inner_shells: layer {layer}: {source}")]
     InnerShells {
-        /// The material of the layer.
+        /// The material whose channels were attached.
         material: String,
-        /// Index of the layer in the stack.
+        /// Index of the layer in the stack, or of the material of a
+        /// `[[target.solids]]` target.
         layer: usize,
         /// The engine's error.
         #[source]
@@ -335,15 +347,109 @@ pub fn material_tables(r: &ResolvedElectron) -> Result<MaterialTables, ElectronA
     MaterialTables::new(r, tables, shells)
 }
 
-/// The transport engine of `r` on `tables`, with the band parameters, the
-/// insulator channels and the inner-shell channels the input asks for.
+/// The transport engine of a resolved input on the target it names: the
+/// layered [`Transport`] of a stack, or the one [`Transport::on_geometry`]
+/// builds on the CSG scene of a `[[target.solids]]` target (transparent
+/// faces only, which the input enforces). Both carry the same tables, band
+/// parameters and channels; [`transport`] returns the one the input asks
+/// for, and a caller drives either through this type.
+#[derive(Debug, Clone)]
+pub enum Engine {
+    /// A `[[target.layers]]` / `target.substrate` target.
+    Stack(Transport),
+    /// A `[[target.solids]]` target.
+    Csg(Transport<CsgGeometry>),
+}
+
+impl Engine {
+    /// The engine on the layer stack; `None` for a `[[target.solids]]`
+    /// target.
+    pub fn stack(&self) -> Option<&Transport> {
+        match self {
+            Self::Stack(t) => Some(t),
+            Self::Csg(_) => None,
+        }
+    }
+
+    /// The engine on the CSG scene; `None` for a layer stack.
+    pub fn csg(&self) -> Option<&Transport<CsgGeometry>> {
+        match self {
+            Self::Stack(_) => None,
+            Self::Csg(t) => Some(t),
+        }
+    }
+
+    /// The target geometry.
+    pub fn geometry(&self) -> &dyn Geometry {
+        match self {
+            Self::Stack(t) => t.geometry(),
+            Self::Csg(t) => t.geometry(),
+        }
+    }
+
+    /// An empty [`FullElectronTally`] of `config` for runs of this engine
+    /// ([`FullElectronTally::new`]).
+    pub fn tally(
+        &self,
+        config: ElectronTallyConfig,
+    ) -> Result<FullElectronTally, ElectronTallyError> {
+        match self {
+            Self::Stack(t) => FullElectronTally::new(t, config),
+            Self::Csg(t) => FullElectronTally::new(t, config),
+        }
+    }
+
+    /// [`Transport::run`] on either engine: the point beam.
+    pub fn run<T, N>(
+        &self,
+        seed: u64,
+        n_histories: u64,
+        chunk_size: u64,
+        primary: &Primary,
+        new_tally: N,
+    ) -> Result<TransportRun<T>, TransportError>
+    where
+        T: ElectronTally,
+        N: Fn() -> T + Sync,
+    {
+        match self {
+            Self::Stack(t) => t.run(seed, n_histories, chunk_size, primary, new_tally),
+            Self::Csg(t) => t.run(seed, n_histories, chunk_size, primary, new_tally),
+        }
+    }
+
+    /// [`Transport::run_beam`] on either engine.
+    pub fn run_beam<T, N>(
+        &self,
+        seed: u64,
+        n_histories: u64,
+        chunk_size: u64,
+        primary: &Primary,
+        beam: &BeamSpread,
+        new_tally: N,
+    ) -> Result<TransportRun<T>, TransportError>
+    where
+        T: ElectronTally,
+        N: Fn() -> T + Sync,
+    {
+        match self {
+            Self::Stack(t) => t.run_beam(seed, n_histories, chunk_size, primary, beam, new_tally),
+            Self::Csg(t) => t.run_beam(seed, n_histories, chunk_size, primary, beam, new_tally),
+        }
+    }
+}
+
+/// The transport engine of `r` on `tables` (an [`Engine`]: the layer stack
+/// of the input, or its `[[target.solids]]` scene), with the band
+/// parameters, the insulator channels and the inner-shell channels the input
+/// asks for.
 ///
-/// `tables` is indexed by material; the engine is built per layer through
+/// `tables` is indexed by material; the engine is built per region through
 /// [`ResolvedElectron::layer_material`].
 pub fn transport(
     r: &ResolvedElectron,
     tables: &MaterialTables,
-) -> Result<Transport, ElectronAssemblyError> {
+) -> Result<Engine, ElectronAssemblyError> {
     if tables.tables.len() != r.materials.len() {
         return Err(ElectronAssemblyError::MaterialCount {
             materials: r.materials.len(),
@@ -358,38 +464,77 @@ pub fn transport(
             given: tables.shells.len(),
         });
     }
-    let layer_tables: Vec<LayerTables> = r
-        .layer_material
-        .iter()
-        .map(|&i| tables.tables[i].clone())
-        .collect();
-    let bands: Option<Vec<_>> = r
-        .layer_material
-        .iter()
-        .map(|&i| r.materials[i].band.clone())
-        .collect();
-    let mut t = match bands {
-        Some(b) => Transport::with_band_structures(r.stack.clone(), layer_tables, b, r.config),
-        None => Transport::new(r.stack.clone(), layer_tables, r.config),
-    }
-    .map_err(|source| ElectronAssemblyError::Transport { source })?;
-    for (layer, &i) in r.layer_material.iter().enumerate() {
+    // A stack takes its tables and band parameters per layer; a CSG scene
+    // takes them per material (everything on it is indexed by material).
+    let engine = match &r.target {
+        Target::Stack(stack) => {
+            let layer_tables: Vec<LayerTables> = r
+                .layer_material
+                .iter()
+                .map(|&i| tables.tables[i].clone())
+                .collect();
+            let bands: Option<Vec<_>> = r
+                .layer_material
+                .iter()
+                .map(|&i| r.materials[i].band.clone())
+                .collect();
+            let t = match bands {
+                Some(b) => {
+                    Transport::with_band_structures(stack.clone(), layer_tables, b, r.config)
+                }
+                None => Transport::new(stack.clone(), layer_tables, r.config),
+            }
+            .map_err(|source| ElectronAssemblyError::Transport { source })?;
+            let slots = r.layer_material.iter().copied().enumerate();
+            attach_channels(t, r, tables, slots).map(Engine::Stack)
+        }
+        Target::Csg(g) => {
+            let bands: Option<Vec<_>> = r.materials.iter().map(|m| m.band.clone()).collect();
+            let t = match bands {
+                Some(b) => Transport::on_geometry_with_band_structures(
+                    g.clone(),
+                    tables.tables.clone(),
+                    b,
+                    r.config,
+                ),
+                None => Transport::on_geometry(g.clone(), tables.tables.clone(), r.config),
+            }
+            .map_err(|source| ElectronAssemblyError::Transport { source })?;
+            let slots = (0..r.materials.len()).map(|m| (m, m));
+            attach_channels(t, r, tables, slots).map(Engine::Csg)
+        }
+    }?;
+    Ok(engine)
+}
+
+/// Give the engine the insulator and inner-shell channels of every material
+/// it transports through: each `(slot, material)` pair of `slots` names a
+/// slot of the engine (a layer of a stack, a material of a CSG scene) and
+/// the material whose channels it takes. A material without channels and
+/// without inner shells leaves its slot as it is.
+fn attach_channels<G: Geometry>(
+    mut t: Transport<G>,
+    r: &ResolvedElectron,
+    tables: &MaterialTables,
+    slots: impl IntoIterator<Item = (usize, usize)>,
+) -> Result<Transport<G>, ElectronAssemblyError> {
+    for (slot, i) in slots {
         let c = &r.materials[i].channels;
         if c.any() {
             t = t
-                .with_insulator_channels(layer, c.clone())
+                .with_insulator_channels(slot, c.clone())
                 .map_err(|source| ElectronAssemblyError::InsulatorChannels {
                     material: r.materials[i].name.clone(),
-                    layer,
+                    layer: slot,
                     source,
                 })?;
         }
         if !tables.shells[i].is_empty() {
             t = t
-                .with_inner_shells(layer, tables.shells[i].clone())
+                .with_inner_shells(slot, tables.shells[i].clone())
                 .map_err(|source| ElectronAssemblyError::InnerShells {
                     material: r.materials[i].name.clone(),
-                    layer,
+                    layer: slot,
                     source,
                 })?;
         }

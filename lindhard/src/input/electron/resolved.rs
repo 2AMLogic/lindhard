@@ -15,7 +15,7 @@ use crate::electron::phonon::InsulatorChannels;
 use crate::electron::secondary::SecondaryModel;
 use crate::electron::transport::{BoundaryModel, Primary, TransportConfig};
 use crate::geometry::Stack;
-use crate::input::{DataFile, ModelInfo, ResolvedLayer};
+use crate::input::{DataFile, ModelInfo, ResolvedLayer, Target};
 use crate::material::Material;
 use crate::tally::electron::SE_BSE_SPLIT_SOURCE;
 use crate::tally::{ElectronTallyConfig, PsfModel, PsfNormalization, VoxelTallyGrid};
@@ -137,11 +137,15 @@ pub struct ResolvedEPair {
 pub struct ResolvedElectron {
     /// The input as echoed: defaults filled in, `run.threads` removed.
     pub input: ElectronInput,
-    /// The target.
-    pub stack: Stack,
-    /// Layers in stack order, with where each material came from.
+    /// The target: a layer stack (`[[target.layers]]` with an optional
+    /// `target.substrate`), or the CSG scene of a `[[target.solids]]`
+    /// target with one region per solid, in listing order (the first listed
+    /// owns an overlap).
+    pub target: Target,
+    /// Regions in region order — the stack's layers with the substrate last,
+    /// or the solids — with where each material came from.
     pub layers: Vec<ResolvedLayer>,
-    /// For each layer, the index of its material in `materials`.
+    /// For each region, the index of its material in `materials`.
     pub layer_material: Vec<usize>,
     /// The materials the target uses, by name, with their electron data.
     pub materials: Vec<ResolvedElectronMaterial>,
@@ -175,6 +179,13 @@ pub struct ResolvedElectron {
 }
 
 impl ResolvedElectron {
+    /// The layer stack, when the target is one. `None` for a
+    /// `[[target.solids]]` target: paths that need layers (the step barrier,
+    /// the dose tally) refuse the rest at resolution.
+    pub fn stack(&self) -> Option<&Stack> {
+        self.target.stack()
+    }
+
     /// Every model in use, with its published source, for the output
     /// metadata. Data provenance (the ELF files, band, phonon and polaron
     /// parameters, and the tables built from them) is recorded separately.

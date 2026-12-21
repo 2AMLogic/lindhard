@@ -1,8 +1,8 @@
-//! The resolved run: [`Resolved`], its parts, and the material and planar
-//! layer resolvers shared with the electron input.
+//! The resolved run: [`Resolved`], its parts, and the material, layer and
+//! solids resolvers shared with the electron input.
 
 use crate::elements::element_by_symbol;
-use crate::geometry::{CsgGeometry, Geometry, Stack};
+use crate::geometry::{Csg, CsgGeometry, Geometry, GeometryError, Stack};
 use crate::ion::bca::{Bca, BcaConfig, BcaError, Beam, CrystalTarget, MeanFreePath};
 use crate::ion::potential::{Potential, Screening, ScreeningLength};
 use crate::ion::scattering::{ScatteringTable, TableSpec};
@@ -192,9 +192,9 @@ pub fn resolve_material(
 }
 
 /// The planar part of a `[target]` resolved: its finite layers, front to
-/// back, and its optional substrate behind them. Shared by the ion input and
-/// the electron input ([`super::electron`]), whose layer stacks are
-/// collected the same way.
+/// back, and its optional substrate behind them. Collected by
+/// [`TargetParts::resolve`] for the ion input and the electron input
+/// ([`super::electron`]) alike.
 pub(crate) struct PlanarLayers {
     /// The resolved layers in region order, the substrate last.
     pub(crate) layers: Vec<ResolvedLayer>,
@@ -246,7 +246,7 @@ impl PlanarLayers {
 /// layer, if any, is the semi-infinite substrate behind them. Separate from
 /// [`PlanarLayers::resolve`] so the ion input can apply its energy overrides
 /// and tuning to the layers first and build its geometry from the tuned
-/// materials.
+/// materials. [`build_target`] calls it for a stack target.
 pub(crate) fn planar_stack(layers: &[ResolvedLayer], thick: &[f64]) -> Result<Stack, InputError> {
     let (finite, rest) = layers.split_at(thick.len());
     debug_assert!(rest.len() <= 1, "at most a substrate behind the layers");
@@ -259,6 +259,228 @@ pub(crate) fn planar_stack(layers: &[ResolvedLayer], thick: &[f64]) -> Result<St
         rest.first().map(|l| l.material.clone()),
     )
     .map_err(|e| invalid("target", e.to_string()))
+}
+
+/// Check that `t` names one target kind: `[[target.solids]]` on its own, or
+/// `[[target.layers]]` with an optional `target.substrate`; a mix is refused
+/// naming `target.solids`, and a target with none of them naming `target`.
+/// Returns whether the target is a solids target. Shared by the ion input
+/// and the electron input ([`super::electron`]).
+pub(crate) fn check_target_kind(t: &TargetSpec) -> Result<bool, InputError> {
+    if !t.solids.is_empty() {
+        if !t.layers.is_empty() || t.substrate.is_some() {
+            return Err(invalid(
+                "target.solids",
+                "not supported together with [[target.layers]] or \
+                 target.substrate; give one target kind",
+            ));
+        }
+        Ok(true)
+    } else if t.layers.is_empty() && t.substrate.is_none() {
+        Err(invalid(
+            "target",
+            "needs at least one [[target.layers]] entry, a substrate, or \
+             [[target.solids]]",
+        ))
+    } else {
+        Ok(false)
+    }
+}
+
+/// Convert a solid's [`SolidShape`] (lengths in nm) into the engine's
+/// [`Csg`] (lengths in m), checking every value. `field` is the dotted key
+/// of the solid, so an error names the offending key.
+fn solid_csg(shape: &SolidShape, field: &str) -> Result<Csg, InputError> {
+    const NM: f64 = 1e-9;
+    let scale3 = |v: &[f64; 3]| [v[0] * NM, v[1] * NM, v[2] * NM];
+    let finite3 = |key: &str, v: &[f64; 3]| -> Result<(), InputError> {
+        if v.iter().all(|c| c.is_finite()) {
+            Ok(())
+        } else {
+            Err(invalid(format!("{field}.{key}"), "must be finite"))
+        }
+    };
+    let unit = |key: &str, v: &[f64; 3]| -> Result<[f64; 3], InputError> {
+        finite3(key, v)?;
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if !(l > 0.0 && l.is_finite()) {
+            return Err(invalid(
+                format!("{field}.{key}"),
+                "must be a non-zero direction",
+            ));
+        }
+        Ok([v[0] / l, v[1] / l, v[2] / l])
+    };
+    Ok(match shape {
+        SolidShape::Cuboid { lo_nm, hi_nm } => {
+            finite3("lo_nm", lo_nm)?;
+            finite3("hi_nm", hi_nm)?;
+            if (0..3).any(|k| lo_nm[k] >= hi_nm[k]) {
+                return Err(invalid(field, "a cuboid needs lo_nm < hi_nm on every axis"));
+            }
+            Csg::cuboid(scale3(lo_nm), scale3(hi_nm))
+        }
+        SolidShape::Cylinder {
+            base_nm,
+            axis,
+            radius_nm,
+            height_nm,
+        } => {
+            finite3("base_nm", base_nm)?;
+            let axis = unit("axis", axis)?;
+            if !(radius_nm.is_finite() && *radius_nm > 0.0) {
+                return Err(invalid(
+                    format!("{field}.radius_nm"),
+                    format!("{radius_nm} nm must be finite and positive"),
+                ));
+            }
+            if !(height_nm.is_finite() && *height_nm > 0.0) {
+                return Err(invalid(
+                    format!("{field}.height_nm"),
+                    format!("{height_nm} nm must be finite and positive"),
+                ));
+            }
+            Csg::cylinder(scale3(base_nm), axis, radius_nm * NM, height_nm * NM)
+        }
+        SolidShape::HalfSpace { normal, offset_nm } => {
+            let normal = unit("normal", normal)?;
+            if !offset_nm.is_finite() {
+                return Err(invalid(format!("{field}.offset_nm"), "must be finite"));
+            }
+            Csg::half_space(normal, offset_nm * NM)
+        }
+        SolidShape::Union { of } => {
+            if of.is_empty() {
+                return Err(invalid(
+                    format!("{field}.of"),
+                    "a union needs at least one shape",
+                ));
+            }
+            Csg::Union(
+                of.iter()
+                    .enumerate()
+                    .map(|(i, s)| solid_csg(s, &format!("{field}.of[{i}]")))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        }
+        SolidShape::Intersection { of } => {
+            if of.is_empty() {
+                return Err(invalid(
+                    format!("{field}.of"),
+                    "an intersection needs at least one shape",
+                ));
+            }
+            Csg::Intersection(
+                of.iter()
+                    .enumerate()
+                    .map(|(i, s)| solid_csg(s, &format!("{field}.of[{i}]")))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        }
+        SolidShape::Difference { keep, cut } => Csg::Difference(
+            Box::new(solid_csg(keep, &format!("{field}.keep"))?),
+            Box::new(solid_csg(cut, &format!("{field}.cut"))?),
+        ),
+    })
+}
+
+/// The collected target regions before the geometry is built: the solids'
+/// shapes, every region's resolved material with the input key it came from,
+/// and the finite layers' thicknesses. Shared by the ion input and the
+/// electron input ([`super::electron`]).
+pub(crate) struct TargetParts {
+    /// One [`Csg`] per `[[target.solids]]` entry (empty for a stack).
+    pub(crate) shapes: Vec<Csg>,
+    /// Every region in region order: the layers with the substrate last, or
+    /// the solids.
+    pub(crate) layers: Vec<ResolvedLayer>,
+    /// The input key of each region's material, for error messages.
+    pub(crate) fields: Vec<String>,
+    /// The thickness of each finite layer, in metres (stack targets only).
+    pub(crate) thick: Vec<f64>,
+}
+
+impl TargetParts {
+    /// Collect the regions of `t` against `materials`: the planar layers
+    /// ([`PlanarLayers::resolve`]) and, for a solids target, one [`Csg`] and
+    /// one resolved material per solid, in listing order. Which kinds of
+    /// target are allowed is [`check_target_kind`] and the caller's check.
+    pub(crate) fn resolve(
+        materials: &BTreeMap<String, MaterialSpec>,
+        t: &TargetSpec,
+    ) -> Result<Self, InputError> {
+        let planar = PlanarLayers::resolve(materials, t)?;
+        let mut parts = Self {
+            shapes: Vec::with_capacity(t.solids.len()),
+            layers: planar.layers,
+            fields: planar.fields,
+            thick: planar.thick,
+        };
+        for (i, s) in t.solids.iter().enumerate() {
+            let field = format!("target.solids[{i}]");
+            parts.shapes.push(solid_csg(&s.shape(), &field)?);
+            parts.layers.push(resolve_material(
+                materials,
+                &format!("{field}.material"),
+                s.material(),
+            )?);
+            parts.fields.push(format!("{field}.material"));
+        }
+        Ok(parts)
+    }
+}
+
+/// Build the engine's target from the collected regions: the CSG scene of a
+/// `[[target.solids]]` target, or the layer stack of a
+/// layers-and-substrate target. Shared by the ion input and the electron
+/// input ([`super::electron`]).
+pub(crate) fn build_target(parts: &TargetParts) -> Result<Target, InputError> {
+    if !parts.shapes.is_empty() {
+        // One region per solid; two solids that resolve to an equal
+        // material share one material index, so crossing between them is
+        // not an event (the same rule as for solids of one material in
+        // the engine's own tests).
+        let mut materials: Vec<Material> = Vec::new();
+        let mut solids = Vec::with_capacity(parts.shapes.len());
+        for (shape, l) in parts.shapes.iter().zip(&parts.layers) {
+            let idx = materials
+                .iter()
+                .position(|m| *m == l.material)
+                .unwrap_or_else(|| {
+                    materials.push(l.material.clone());
+                    materials.len() - 1
+                });
+            solids.push((shape.clone(), idx as u32));
+        }
+        let g = CsgGeometry::new(materials, solids).map_err(|e| match e {
+            GeometryError::CsgInvalid { solid, reason } => invalid(
+                format!("target.solids[{solid}]"),
+                format!("invalid shape: {reason}"),
+            ),
+            GeometryError::CsgUnbounded { solid } => invalid(
+                format!("target.solids[{solid}]"),
+                "unbounded: a lone half-space has no back face; bound it with \
+                 shape = \"intersection\" or \"difference\" (e.g. with a cuboid), \
+                 or use a cuboid",
+            ),
+            other => invalid("target.solids", other.to_string()),
+        })?;
+        // The engine rejects an entry point in vacuum, but without naming
+        // the key; pre-check here so the error does.
+        let ep = g.entry_point();
+        if g.locate(ep).is_none() {
+            return Err(invalid(
+                "target.solids",
+                format!(
+                    "the default entry point {ep:?} (the centre of the scene's \
+                     front face) lies in vacuum: no solid contains it"
+                ),
+            ));
+        }
+        Ok(Target::Csg(g))
+    } else {
+        planar_stack(&parts.layers, &parts.thick).map(Target::Stack)
+    }
 }
 
 /// The electronic stopping model for a choice. For

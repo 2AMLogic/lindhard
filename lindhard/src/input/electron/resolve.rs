@@ -16,10 +16,9 @@ use crate::electron::transport::{
     BoundaryModel, CutoffReference, EscapeRule, Primary, TransportConfig,
 };
 use crate::elements::element_by_symbol;
-use crate::geometry::Stack;
 use crate::input::{
-    divergence_from_spec, invalid, planar_stack, read_data_file, InputError, PlanarLayers,
-    ResolvedLayer,
+    build_target, check_target_kind, divergence_from_spec, invalid, read_data_file, InputError,
+    ResolvedLayer, Target, TargetParts,
 };
 use crate::ion::crystal::Divergence;
 use crate::material::Material;
@@ -551,7 +550,7 @@ impl ElectronInput {
                 .map_err(|err| invalid(format!("materials.{name}"), err.to_string()))?;
         }
 
-        let (stack, layers, fields) = self.resolve_target()?;
+        let (target, layers, fields) = self.resolve_target()?;
 
         let (materials, layer_material) =
             self.resolve_layer_materials(base_dir, &layers, &fields, needs_bands, &mut warnings)?;
@@ -578,7 +577,7 @@ impl ElectronInput {
 
         Ok(ResolvedElectron {
             input: echo,
-            stack,
+            target,
             layers,
             layer_material,
             materials,
@@ -611,20 +610,34 @@ impl ElectronInput {
         Ok(())
     }
 
-    /// Validate `[target]` and build the stack. Returns the stack, the
-    /// layers in stack order (the substrate last) and the input key of each
-    /// layer's material, for error messages.
-    fn resolve_target(&self) -> Result<(Stack, Vec<ResolvedLayer>, Vec<String>), InputError> {
+    /// Validate `[target]` and build its geometry: a layer stack, or the
+    /// CSG scene of a `[[target.solids]]` target, resolved by the ion
+    /// input's rules. A solids target needs `boundary = "transparent"` (the
+    /// step barrier is applied to the face normal of a stack) and takes no
+    /// dose tally (dose is per layer of a stack). Returns the target, the
+    /// regions in order and the input key of each region's material, for
+    /// error messages.
+    fn resolve_target(&self) -> Result<(Target, Vec<ResolvedLayer>, Vec<String>), InputError> {
         let tg = &self.target;
-        if tg.layers.is_empty() && tg.substrate.is_none() {
-            return Err(invalid(
-                "target",
-                "needs at least one [[target.layers]] entry or a substrate",
-            ));
+        if check_target_kind(tg)? {
+            if self.electron.transport.boundary != BoundaryChoice::Transparent {
+                return Err(invalid(
+                    "electron.transport.boundary",
+                    "must be \"transparent\" with [[target.solids]]: the step barrier needs \
+                     the face normal of a layer stack",
+                ));
+            }
+            if self.electron.tally.dose.is_some() {
+                return Err(invalid(
+                    "electron.tally.dose",
+                    "needs a layer stack: a [[target.solids]] region has no thickness or \
+                     areal mass",
+                ));
+            }
         }
-        let planar = PlanarLayers::resolve(&self.materials, tg)?;
-        let stack = planar_stack(&planar.layers, &planar.thick)?;
-        Ok((stack, planar.layers, planar.fields))
+        let parts = TargetParts::resolve(&self.materials, tg)?;
+        let target = build_target(&parts)?;
+        Ok((target, parts.layers, parts.fields))
     }
 
     /// Electron data, one entry per material name the target uses. Returns

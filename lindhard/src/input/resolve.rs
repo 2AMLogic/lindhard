@@ -1,7 +1,6 @@
 //! Validation and resolution: turns an [`Input`] into the engine's types.
 
 use crate::elements::{element_by_symbol, symbol};
-use crate::geometry::{Csg, CsgGeometry, Geometry, GeometryError};
 use crate::ion::bca::{
     BcaConfig, Beam, CrystalTarget, ElectronicLoss, EnergySpectrum, MeanFreePath, Thermal,
     MAX_WEAK_COLLISIONS,
@@ -52,103 +51,6 @@ pub(crate) fn divergence_from_spec(
     })
 }
 
-/// Convert a solid's [`SolidShape`] (lengths in nm) into the engine's
-/// [`Csg`] (lengths in m), checking every value. `field` is the dotted key
-/// of the solid, so an error names the offending key.
-fn solid_csg(shape: &SolidShape, field: &str) -> Result<Csg, InputError> {
-    const NM: f64 = 1e-9;
-    let scale3 = |v: &[f64; 3]| [v[0] * NM, v[1] * NM, v[2] * NM];
-    let finite3 = |key: &str, v: &[f64; 3]| -> Result<(), InputError> {
-        if v.iter().all(|c| c.is_finite()) {
-            Ok(())
-        } else {
-            Err(invalid(format!("{field}.{key}"), "must be finite"))
-        }
-    };
-    let unit = |key: &str, v: &[f64; 3]| -> Result<[f64; 3], InputError> {
-        finite3(key, v)?;
-        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        if !(l > 0.0 && l.is_finite()) {
-            return Err(invalid(
-                format!("{field}.{key}"),
-                "must be a non-zero direction",
-            ));
-        }
-        Ok([v[0] / l, v[1] / l, v[2] / l])
-    };
-    Ok(match shape {
-        SolidShape::Cuboid { lo_nm, hi_nm } => {
-            finite3("lo_nm", lo_nm)?;
-            finite3("hi_nm", hi_nm)?;
-            if (0..3).any(|k| lo_nm[k] >= hi_nm[k]) {
-                return Err(invalid(field, "a cuboid needs lo_nm < hi_nm on every axis"));
-            }
-            Csg::cuboid(scale3(lo_nm), scale3(hi_nm))
-        }
-        SolidShape::Cylinder {
-            base_nm,
-            axis,
-            radius_nm,
-            height_nm,
-        } => {
-            finite3("base_nm", base_nm)?;
-            let axis = unit("axis", axis)?;
-            if !(radius_nm.is_finite() && *radius_nm > 0.0) {
-                return Err(invalid(
-                    format!("{field}.radius_nm"),
-                    format!("{radius_nm} nm must be finite and positive"),
-                ));
-            }
-            if !(height_nm.is_finite() && *height_nm > 0.0) {
-                return Err(invalid(
-                    format!("{field}.height_nm"),
-                    format!("{height_nm} nm must be finite and positive"),
-                ));
-            }
-            Csg::cylinder(scale3(base_nm), axis, radius_nm * NM, height_nm * NM)
-        }
-        SolidShape::HalfSpace { normal, offset_nm } => {
-            let normal = unit("normal", normal)?;
-            if !offset_nm.is_finite() {
-                return Err(invalid(format!("{field}.offset_nm"), "must be finite"));
-            }
-            Csg::half_space(normal, offset_nm * NM)
-        }
-        SolidShape::Union { of } => {
-            if of.is_empty() {
-                return Err(invalid(
-                    format!("{field}.of"),
-                    "a union needs at least one shape",
-                ));
-            }
-            Csg::Union(
-                of.iter()
-                    .enumerate()
-                    .map(|(i, s)| solid_csg(s, &format!("{field}.of[{i}]")))
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-        }
-        SolidShape::Intersection { of } => {
-            if of.is_empty() {
-                return Err(invalid(
-                    format!("{field}.of"),
-                    "an intersection needs at least one shape",
-                ));
-            }
-            Csg::Intersection(
-                of.iter()
-                    .enumerate()
-                    .map(|(i, s)| solid_csg(s, &format!("{field}.of[{i}]")))
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-        }
-        SolidShape::Difference { keep, cut } => Csg::Difference(
-            Box::new(solid_csg(keep, &format!("{field}.keep"))?),
-            Box::new(solid_csg(cut, &format!("{field}.cut"))?),
-        ),
-    })
-}
-
 /// The validated `[beam]` and `[run]`: the beam, its energy spectrum and
 /// spread, and the span of the primary energies.
 struct ResolvedBeam {
@@ -163,73 +65,6 @@ struct ResolvedBeam {
     e_min: f64,
     /// The largest primary energy.
     e_max: f64,
-}
-
-/// The collected target regions before the geometry is built: the solids'
-/// shapes, every region's resolved material with the input key it came from,
-/// and the finite layers' thicknesses.
-struct TargetParts {
-    /// One [`Csg`] per `[[target.solids]]` entry (empty for a stack).
-    shapes: Vec<Csg>,
-    /// Every region in region order: the layers with the substrate last, or
-    /// the solids.
-    layers: Vec<ResolvedLayer>,
-    /// The input key of each region's material, for error messages.
-    fields: Vec<String>,
-    /// The thickness of each finite layer, in metres (stack targets only).
-    thick: Vec<f64>,
-}
-
-/// Build the engine's target from the collected regions: the CSG scene of a
-/// `[[target.solids]]` target, or the layer stack of a
-/// layers-and-substrate target.
-fn build_target(parts: &TargetParts) -> Result<Target, InputError> {
-    if !parts.shapes.is_empty() {
-        // One region per solid; two solids that resolve to an equal
-        // material share one material index, so crossing between them is
-        // not an event (the same rule as for solids of one material in
-        // the engine's own tests).
-        let mut materials: Vec<Material> = Vec::new();
-        let mut solids = Vec::with_capacity(parts.shapes.len());
-        for (shape, l) in parts.shapes.iter().zip(&parts.layers) {
-            let idx = materials
-                .iter()
-                .position(|m| *m == l.material)
-                .unwrap_or_else(|| {
-                    materials.push(l.material.clone());
-                    materials.len() - 1
-                });
-            solids.push((shape.clone(), idx as u32));
-        }
-        let g = CsgGeometry::new(materials, solids).map_err(|e| match e {
-            GeometryError::CsgInvalid { solid, reason } => invalid(
-                format!("target.solids[{solid}]"),
-                format!("invalid shape: {reason}"),
-            ),
-            GeometryError::CsgUnbounded { solid } => invalid(
-                format!("target.solids[{solid}]"),
-                "unbounded: a lone half-space has no back face; bound it with \
-                 shape = \"intersection\" or \"difference\" (e.g. with a cuboid), \
-                 or use a cuboid",
-            ),
-            other => invalid("target.solids", other.to_string()),
-        })?;
-        // The engine rejects an entry point in vacuum, but without naming
-        // the key; pre-check here so the error does.
-        let ep = g.entry_point();
-        if g.locate(ep).is_none() {
-            return Err(invalid(
-                "target.solids",
-                format!(
-                    "the default entry point {ep:?} (the centre of the scene's \
-                     front face) lies in vacuum: no solid contains it"
-                ),
-            ));
-        }
-        Ok(Target::Csg(g))
-    } else {
-        planar_stack(&parts.layers, &parts.thick).map(Target::Stack)
-    }
 }
 
 impl Input {
@@ -538,10 +373,6 @@ impl Input {
         Ok(())
     }
 
-    fn material(&self, field: &str, r: &MaterialRef) -> Result<ResolvedLayer, InputError> {
-        resolve_material(&self.materials, field, r)
-    }
-
     /// Validate everything and build the engine's inputs. Errors name the
     /// offending key.
     pub fn resolve(&self) -> Result<Resolved, InputError> {
@@ -679,18 +510,11 @@ impl Input {
     }
 
     /// Validate the target's kind (layers with a substrate, or solids — not
-    /// a mix) and collect its regions, then validate `[dynamic]` when
+    /// a mix), refuse what a solids target cannot carry (`[[crystal]]`,
+    /// `[dynamic]`), collect its regions, then validate `[dynamic]` when
     /// present.
     fn resolve_target_layers(&self) -> Result<TargetParts, InputError> {
-        let t = &self.target;
-        if !t.solids.is_empty() {
-            if !t.layers.is_empty() || t.substrate.is_some() {
-                return Err(invalid(
-                    "target.solids",
-                    "not supported together with [[target.layers]] or \
-                     target.substrate; give one target kind",
-                ));
-            }
+        if check_target_kind(&self.target)? {
             if !self.crystal.is_empty() {
                 return Err(invalid(
                     "crystal",
@@ -704,29 +528,8 @@ impl Input {
                     "not supported with a [dynamic] target; use a static run",
                 ));
             }
-        } else if t.layers.is_empty() && t.substrate.is_none() {
-            return Err(invalid(
-                "target",
-                "needs at least one [[target.layers]] entry, a substrate, or \
-                 [[target.solids]]",
-            ));
         }
-        let planar = PlanarLayers::resolve(&self.materials, t)?;
-        let mut parts = TargetParts {
-            shapes: Vec::with_capacity(t.solids.len()),
-            layers: planar.layers,
-            fields: planar.fields,
-            thick: planar.thick,
-        };
-        for (i, s) in t.solids.iter().enumerate() {
-            let field = format!("target.solids[{i}]");
-            parts.shapes.push(solid_csg(&s.shape(), &field)?);
-            parts
-                .layers
-                .push(self.material(&format!("{field}.material"), s.material())?);
-            parts.fields.push(format!("{field}.material"));
-        }
-
+        let parts = TargetParts::resolve(&self.materials, &self.target)?;
         if let Some(d) = &self.dynamic {
             self.check_dynamic(d)?;
         }
