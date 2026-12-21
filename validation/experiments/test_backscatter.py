@@ -228,6 +228,15 @@ class ReuseManifest(unittest.TestCase):
         self.run_it(self.fake())
         self.assertEqual(self.launches(), 2)
 
+    def test_elf_edited_during_run_without_reuse_is_rejected(self):
+        self.run_it(self.fake())
+        self.fake(pre=f"printf data-2 > {json.dumps(str(self.elf))}\n")
+        with self.assertRaises(SystemExit):
+            self.run_it(None)
+        self.assertEqual(self.launches(), 2)
+        self.assertEqual(self.elf.read_bytes(), b"data-2")
+        self.assertFalse(self.manifest().exists())
+
     def test_incomplete_summary_publishes_nothing(self):
         binary_id = self.fake(write_summary=False)
         with self.assertRaises(SystemExit):

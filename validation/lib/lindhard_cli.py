@@ -121,10 +121,9 @@ def binary_sha256(binary: Path) -> str:
     return sha256_file(Path(binary))
 
 
-def fingerprints(text: str, binary_id: str, data_files: Iterable[Path | str] = ()) -> dict:
-    """What a reusable result depends on: the executable (`binary_id`, the
-    SHA-256 of its bytes), the input text and every referenced data file, by
-    path and by the SHA-256 of its bytes."""
+def fingerprints(text: str, binary_id: str | None, data_files: Iterable[Path | str] = ()) -> dict:
+    """Fingerprint the input text and referenced data files. Include the
+    executable's SHA-256 when the caller enables reuse."""
     return {
         "binary_sha256": binary_id,
         "input_sha256": hashlib.sha256(text.encode()).hexdigest(),
@@ -203,8 +202,8 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
     `binary_id` the run is always executed and no manifest is kept."""
     out = workdir / OUT_NAME
     inp, manifest, summary = workdir / INPUT_NAME, workdir / MANIFEST_NAME, out / summary_name
-    want = fingerprints(text, binary_id, data_files) if binary_id is not None else None
-    if want is not None:
+    want = fingerprints(text, binary_id, data_files)
+    if binary_id is not None:
         s = reusable(workdir, text, summary_name, read_summary, want)
         if s is not None:
             return s, True
@@ -215,10 +214,10 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
     s = read_summary(summary)
     if s is None:
         die(f"lindhard produced no complete {summary_name} for {label}")
-    if want is not None:
-        for f in want["data_files"]:
-            if sha256_file(Path(f["path"])) != f["sha256"]:
-                die(f"{f['path']} changed during the run of {label}; no manifest written, rerun it")
+    for f in want["data_files"]:
+        if sha256_file(Path(f["path"])) != f["sha256"]:
+            die(f"{f['path']} changed during the run of {label}; no manifest written, rerun it")
+    if binary_id is not None:
         record = {
             "manifest_version": MANIFEST_VERSION,
             "complete": True,
