@@ -24,6 +24,7 @@ pub mod constants;
 pub mod contour;
 pub mod electron;
 pub mod elements;
+mod endf6;
 pub mod exposure;
 pub mod geometry;
 pub mod input;
