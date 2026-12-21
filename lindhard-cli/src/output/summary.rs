@@ -439,6 +439,8 @@ struct Files {
     lateral_profile: &'static str,
     damage_profile: &'static str,
     energy_profile: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    energy_split_profile: Option<&'static str>,
     nrt_profile: &'static str,
     escape_spectra: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -601,6 +603,7 @@ pub fn summary_json(
             lateral_profile: LATERAL_FILE,
             damage_profile: DAMAGE_FILE,
             energy_profile: ENERGY_FILE,
+            energy_split_profile: report.energy.split.is_some().then_some(ENERGY_SPLIT_FILE),
             nrt_profile: NRT_FILE,
             escape_spectra: ESCAPES_FILE,
             voxel_tally_csv: t.voxel.is_some().then_some(VOXEL_CSV_FILE),

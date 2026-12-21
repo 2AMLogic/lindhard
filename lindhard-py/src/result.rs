@@ -229,7 +229,8 @@ impl EnergyHistogram {
 /// `lateral_y`, `lateral_z` and `radial` (stopped primaries by lateral
 /// position and radial distance), `vacancies`, `interstitials` and
 /// `replacements` (cascade defects by depth), `energy_profile` (energy by
-/// depth) and `escapes` (energy and
+/// depth), `energy_split` (the same, split into the energy lost by the
+/// beam particles and by the recoils) and `escapes` (energy and
 /// polar-angle spectra of every escaping species). `summary()` is the
 /// command's `summary.json` as a dict; `ions` holds the final state of every
 /// primary as arrays (or `None` if `Tally.per_ion` is false).
@@ -352,6 +353,34 @@ impl RunResult {
             ("electronic", &e.electronic),
             ("lattice", &e.lattice),
             ("recoil", &e.recoil),
+        ] {
+            d.set_item(k, Py::new(py, EnergyHistogram::from_lib(h, n))?)?;
+        }
+        Ok(d)
+    }
+
+    /// Where the beam's energy went, by depth and by who lost it: a dict
+    /// of `EnergyHistogram`s with keys `electronic_by_ions`,
+    /// `electronic_by_recoils`, `lattice_by_ions` and `lattice_by_recoils`
+    /// (electronic loss and lattice energy of the beam particles, and of
+    /// the recoils), as in `energy_split_profile.csv`. Each pair sums to
+    /// the all-particle profile of `energy_profile` up to rounding.
+    #[getter]
+    fn energy_split<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let s = self
+            .sim
+            .report
+            .energy
+            .split
+            .as_ref()
+            .ok_or_else(|| errors::run(&"the report has no ion/recoil energy split"))?;
+        let n = self.sim.report.histories;
+        let d = PyDict::new(py);
+        for (k, h) in [
+            ("electronic_by_ions", &s.electronic_by_ions),
+            ("electronic_by_recoils", &s.electronic_by_recoils),
+            ("lattice_by_ions", &s.lattice_by_ions),
+            ("lattice_by_recoils", &s.lattice_by_recoils),
         ] {
             d.set_item(k, Py::new(py, EnergyHistogram::from_lib(h, n))?)?;
         }

@@ -135,11 +135,18 @@ impl BcaTally for CliTally {
         }
     }
 
-    fn lattice(&mut self, at: [f64; 3], layer: usize, kind: LatticeDeposit, energy_ev: f64) {
-        self.summary.lattice(at, layer, kind, energy_ev);
-        self.ion.lattice(at, layer, kind, energy_ev);
+    fn lattice(
+        &mut self,
+        at: [f64; 3],
+        layer: usize,
+        kind: LatticeDeposit,
+        energy_ev: f64,
+        generation: u32,
+    ) {
+        self.summary.lattice(at, layer, kind, energy_ev, generation);
+        self.ion.lattice(at, layer, kind, energy_ev, generation);
         if let Some(v) = &mut self.voxel {
-            v.lattice(at, layer, kind, energy_ev);
+            v.lattice(at, layer, kind, energy_ev, generation);
         }
     }
 

@@ -103,6 +103,17 @@ def test_arrays_equal_the_csv_values(cli, example, tmp_path):
         assert hist.underflow == float(rows[-2][k])
         assert hist.overflow == float(rows[-1][k])
 
+    _, rows = read_csv(tmp_path / "energy_split_profile.csv")
+    body = list(zip(*rows[:-2]))
+    for k, key in ((2, "electronic_by_ions"), (3, "electronic_by_recoils"),
+                   (4, "lattice_by_ions"), (5, "lattice_by_recoils")):
+        hist = res.energy_split[key]
+        assert np.array_equal(hist.energy, floats(body[k]))
+        assert np.array_equal(hist.density, floats(body[k + 4]))
+        assert np.array_equal(hist.edges[:-1], floats(body[0]))
+        assert hist.underflow == float(rows[-2][k])
+        assert hist.overflow == float(rows[-1][k])
+
     _, rows = read_csv(tmp_path / "escape_spectra.csv")
     assert res.escapes
     for esc in res.escapes:
@@ -170,6 +181,24 @@ def test_energy_profiles_independent_of_thread_count(example):
     one, three = python_run(example, 1), python_run(example, 3)
     for key in ("electronic", "lattice", "recoil"):
         assert np.array_equal(one.energy_profile[key].energy, three.energy_profile[key].energy)
+    for key in ("electronic_by_ions", "electronic_by_recoils", "lattice_by_ions",
+                "lattice_by_recoils"):
+        assert np.array_equal(one.energy_split[key].energy, three.energy_split[key].energy)
+
+
+def test_energy_split_parts_sum_to_the_profiles(example):
+    res = python_run(example)
+    ep, sp = res.energy_profile, res.energy_split
+    assert set(sp) == {"electronic_by_ions", "electronic_by_recoils",
+                       "lattice_by_ions", "lattice_by_recoils"}
+    incident = res.summary()["results"]["energy_budget_ev_per_ion"]["incident"] * res.histories
+    for (ions, recoils), whole in ((("electronic_by_ions", "electronic_by_recoils"), "electronic"),
+                                   (("lattice_by_ions", "lattice_by_recoils"), "lattice")):
+        a, b, w = sp[ions], sp[recoils], ep[whole]
+        parts = a.energy + b.energy
+        assert np.all(np.abs(parts - w.energy) <= 1e-9 * incident)
+        assert abs(a.underflow + b.underflow - w.underflow) <= 1e-9 * incident
+        assert abs(a.overflow + b.overflow - w.overflow) <= 1e-9 * incident
 
 
 def test_per_ion_false_has_no_ions():
@@ -231,7 +260,7 @@ def test_write_failure_on_reused_dir_leaves_no_old_summary(tmp_path):
 
 def test_write_failed_summary_invalidation_changes_no_csv(tmp_path):
     names = ["depth_profile.csv", "lateral_profile.csv", "damage_profile.csv",
-             "energy_profile.csv", "escape_spectra.csv"]
+             "energy_profile.csv", "energy_split_profile.csv", "escape_spectra.csv"]
     for n in names:
         (tmp_path / n).write_text("old")
     (tmp_path / "summary.json").mkdir()
