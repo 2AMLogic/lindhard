@@ -275,6 +275,7 @@ impl Geometry for VoxelGrid {
                 pos[1] + t * dir[1],
                 pos[2] + t * dir[2],
             ];
+            let from_region = self.flat_unchecked(cell);
             let mut wrapped = false;
             let mut escape: Option<(usize, bool)> = None;
             let mut new_pos = at;
@@ -326,6 +327,7 @@ impl Geometry for VoxelGrid {
                 let mut normal = [0.0; 3];
                 normal[axis] = if positive { 1.0 } else { -1.0 };
                 return Flight::Event(Exit {
+                    from_region,
                     distance: t,
                     at,
                     outcome: ExitOutcome::Escape { face, normal },
@@ -336,6 +338,7 @@ impl Geometry for VoxelGrid {
                 // A periodic image is the same voxel set: ownership puts the
                 // wrapped coordinate in the voxel just entered.
                 return Flight::Event(Exit {
+                    from_region,
                     distance: t,
                     at,
                     outcome: ExitOutcome::Enter {

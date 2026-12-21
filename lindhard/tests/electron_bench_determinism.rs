@@ -25,7 +25,6 @@ mod electron_common;
 
 use electron_common as ec;
 use lindhard::input::electron::assemble;
-use lindhard::tally::FullElectronTally;
 
 mod common;
 use common::with_threads;
@@ -47,7 +46,7 @@ fn digest_on(threads: usize, p: &ec::ElectronProblem) -> String {
     with_threads(threads, || {
         let tables = assemble::material_tables(&r).unwrap();
         let t = assemble::transport(&r, &tables).unwrap();
-        let proto = FullElectronTally::new(&t, r.tally.clone()).unwrap();
+        let proto = t.tally(r.tally.clone()).unwrap();
         let report = ec::run(&r, &t, &proto, histories).unwrap();
         assert_eq!(report.histories, histories);
         ec::report_digest(&report).unwrap()

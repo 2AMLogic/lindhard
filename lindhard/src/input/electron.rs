@@ -5,8 +5,11 @@
 //!
 //! This module only **exposes** what the library already does
 //! ([`crate::electron`], [`crate::tally::electron`]); it adds no physics. The
-//! schema is documented, with the rules for extending it, in `docs/cli.md`
-//! (section "Electron runs"). In short:
+//! `[target]` table is a layer stack or a `[[target.solids]]` scene, as for
+//! an ion run (a scene runs through `Transport::on_geometry`, so it requires
+//! a transparent boundary and takes no dose tally). The schema is documented,
+//! with the rules for extending it, in `docs/cli.md` (section "Electron
+//! runs"). In short:
 //!
 //! ```toml
 //! [electron.beam]

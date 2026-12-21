@@ -257,7 +257,8 @@ geometry: an ordered list of solids, each with a `material` (in the same
 three forms as a layer's) and a `shape` selected by a `shape` key. Lengths
 are in nm; `x` is depth from the front surface. `[[target.solids]]` may not
 be combined with `[[target.layers]]`, `target.substrate`, `[[crystal]]` or
-`[dynamic]`; every combination is an error naming the key.
+`[dynamic]`; every combination is an error naming the key. An electron run
+takes the same table under two more rules ("Electron runs", below).
 
 ```toml
 [[target.solids]]
@@ -316,7 +317,9 @@ cover the point) to run it.
 vacuum faces, and a particle can leave through one. Such escapes count in
 the energy budget (`results.energy_budget_ev_per_ion` reports the lateral
 energy), but `escape_spectra.csv` records front and back escapes only; a
-side escape appears in no spectrum. Size the target so that side escapes do
+side escape appears in no spectrum. An electron run reports them as
+`results.fates.escaped_side` and `escaped_side_ev` of its budget, and
+`electron_escape_spectra.csv` likewise records front and back escapes only. Size the target so that side escapes do
 not matter: make the solids wide enough that neither the beam's lateral
 straggle nor a cascade reaches a side face, and check that the budget's
 lateral energy is zero.
@@ -689,8 +692,9 @@ library does and adds no physics; every choice and every data provenance is
 written to the output, so a result can be reproduced from its own header. The
 schema types are `lindhard::input::electron`. `[materials]` and `[target]`
 are the ion run's tables (above); `[beam]`, `[physics]`, `[stopping]`,
-`[tally]` and `[dynamic]` are not accepted. Example:
-[`../examples/electron/e_10keV_si.toml`](../examples/electron/e_10keV_si.toml).
+`[tally]` and `[dynamic]` are not accepted. `[target]` may be a
+`[[target.solids]]` scene instead of a layer stack (two rules, below).
+Example: [`../examples/electron/e_10keV_si.toml`](../examples/electron/e_10keV_si.toml).
 
 ```toml
 [electron.beam]
@@ -755,8 +759,47 @@ The slab has no lateral edge, so a spot is never partly off the face here.
 | `max_events` | 10000000 | Collision and reflection cap per electron |
 | `secondaries` | `"off"` | `off`; `kieft-bosch` (Kieft and Bosch 2008) |
 | `instantaneous_momentum`, `momentum_conservation` | `true` | Options of `kieft-bosch`; an error with `off` |
-| `boundary` | `"transparent"` | `transparent`; `step-barrier` (inner-potential step with quantum transmission and refraction) |
+| `boundary` | `"transparent"` | `transparent`; `step-barrier` (inner-potential step with quantum transmission and refraction; a layer stack only, see below) |
 | `quantum_transmission`, `refraction` | `true` | Options of `step-barrier`; an error with `transparent` |
+
+**`[[target.solids]]` in an electron run.** `[target]` may name a CSG scene
+(`[[target.solids]]`, above) instead of a layer stack. The schema, the
+listing order (priority) and the beam-entry rule are the ion run's, and the
+scene is resolved by the same code: together with `[[target.layers]]` or
+`target.substrate` it is an error naming `target.solids`, and a scene whose
+front-face centre lies in vacuum is an error naming `target.solids` too. The
+scene runs through `Transport::on_geometry`, with the following input rules:
+
+- `electron.transport.boundary` must be `"transparent"` (the default). The
+  surface barrier is applied to the face normal of a layer stack, which the
+  faces of a scene do not have; any other choice is an error naming
+  `electron.transport.boundary`. The beam energy is the energy inside the
+  solid where each primary lands and must exceed that material's stopping
+  threshold. This check also applies to direct exposure shots.
+- `[electron.tally.dose]` is an error naming `electron.tally.dose`: the dose
+  is per layer of a stack (its thickness and areal mass, its interfaces),
+  which a solid's region has none of.
+- `[electron.tally.exposure]` shifts deposits under the assumption of a
+  laterally uniform target. A solids target rejects this tally at `check`.
+  Use `exposure --direct` to transport shots on the actual scene.
+
+Everything else is as for a stack, with the regions in place of the layers:
+one region per top-level solid, in listing order. Solids using the same material
+key share electron tables and retain separate tally rows. Different material
+keys can carry different electron data even when their compositions match.
+Radial tallies measure distance from the depth axis through the scene entry
+point. The beam landing offset is relative to that point. A sampled landing or
+direct shot outside the target returns an error.
+`physics.target` names them (the solid's `x` extent in place of a layer's
+faces; `physics.transport.layers[].front_m` and `back_m` are `null`), and
+`results.deposition.per_layer_ev`, `results.damage.layers`,
+`results.table_coverage` and `results.charge.per_layer` are per region. A
+scene has lateral vacuum faces: an electron that leaves through one is a side
+escape, in `results.fates.escaped_side` and in the energy budget
+(`escaped_side_ev`), and in no spectrum. Size the scene so that side escapes
+do not matter, and check the budget. Example:
+[`../examples/electron/e_10keV_si_masked.toml`](../examples/electron/e_10keV_si_masked.toml).
+`lindhard exposure --direct` takes such a target as well ("Direct mode").
 
 **`[electron.elastic]`**
 
@@ -971,7 +1014,8 @@ per-history errors, and double- and triple-Gaussian fits to it.
 `lindhard::tally::dose`): the energy and the dose in each layer per primary, a
 depth-dose profile through the stack and the electrons crossing each
 interface, all with per-history standard errors. Absent, none of it is
-tallied and nothing else changes.
+tallied and nothing else changes. It needs a layer stack: with
+`[[target.solids]]` it is an error naming the key.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -1572,8 +1616,10 @@ short:
   layers, cross-section tables and beam energy are used; where the primaries
   land (and the spot) comes from the shot list, so the input's own beam
   profile, landing point and divergence are not used. The target is that
-  input's laterally uniform layer stack: a laterally varying (voxel) target is
-  available through the library and not yet through TOML.
+  input's: a laterally uniform layer stack, or a `[[target.solids]]` scene
+  (transparent faces, as for `lindhard run`; "Electron runs"). A scene varies
+  laterally, which the convolution cannot describe, so the comparison flags
+  the points where the two disagree.
 - Each shot runs `--direct-histories` primaries (split over `--direct-replicas`
   independent replicas, at least 2) from the shot position with its spot
   shape; a point shot with blur `b` is a Gaussian beam `exp(-r^2/b^2)`. A
