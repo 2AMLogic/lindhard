@@ -168,9 +168,12 @@ count per incident ion per nm:
 The last row has an upper edge of `inf` and collects everything deeper than
 the grid, so nothing is dropped. `damage_profile.csv` gives the cascade
 defects on the same grid, `lateral_profile.csv` the lateral and radial
-spread of the stopped primaries, `escape_spectra.csv` the energy and angle
-spectra of everything that left the target, and `ions.csv` the final state
-of every primary. Their columns are described in [Output files](output.md).
+spread of the stopped primaries, `energy_profile.csv` where the energy
+went by depth, `energy_split_profile.csv` its electronic and lattice
+columns split into the part lost by the ions and the part lost by the
+recoils, `escape_spectra.csv` the energy and angle spectra of everything
+that left the target, and `ions.csv` the final state of every primary.
+Their columns are described in [Output files](output.md).
 
 ## 6. Change something
 

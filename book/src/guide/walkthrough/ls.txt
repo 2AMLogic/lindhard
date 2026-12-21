@@ -1,6 +1,7 @@
 damage_profile.csv
 depth_profile.csv
 energy_profile.csv
+energy_split_profile.csv
 escape_spectra.csv
 ions.csv
 lateral_profile.csv
