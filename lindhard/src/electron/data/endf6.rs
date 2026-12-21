@@ -7,6 +7,7 @@
 //! A blank field is zero.
 
 use super::{AtomBindings, ElectronDataError, Result, ShellBinding, Subshell};
+use crate::endf6::parse_float;
 
 struct Card<'a> {
     line_no: usize,
@@ -16,23 +17,6 @@ struct Card<'a> {
 
 fn parse_err(line_no: usize, reason: impl std::fmt::Display) -> ElectronDataError {
     ElectronDataError::Parse(format!("ENDF line {line_no}: {reason}"))
-}
-
-/// An ENDF floating-point field: blank is zero, `D` exponents are
-/// accepted, and the `E` of the exponent may be omitted.
-pub(super) fn parse_float(raw: &str) -> Option<f64> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return Some(0.0);
-    }
-    let s = raw.replace(['D', 'd'], "E");
-    if let Ok(v) = s.parse::<f64>() {
-        return Some(v);
-    }
-    // E-less exponent: the last sign that is not the leading one.
-    let p = s[1..].rfind(['+', '-'])? + 1;
-    let (m, e) = s.split_at(p);
-    format!("{m}E{e}").parse::<f64>().ok()
 }
 
 fn float(card: &Card, k: usize) -> Result<f64> {
@@ -186,26 +170,4 @@ fn read_section(cards: &[Card]) -> Result<Option<AtomBindings>> {
     AtomBindings::new(z as u8, shells)
         .map(Some)
         .map_err(|e| parse_err(head.line_no, e))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn endf_floats_with_and_without_exponent_letter() {
-        let cases = [
-            (" 1.500000+3", Some(1500.0)),
-            ("1.0000D+11", Some(1.0e11)),
-            ("13.6000000", Some(13.6)),
-            (" .999241400", Some(0.9992414)),
-            ("-2.5-1", Some(-0.25)),
-            ("", Some(0.0)),
-            ("7", Some(7.0)),
-            ("1.2.3", None),
-        ];
-        for (raw, want) in cases {
-            assert_eq!(parse_float(raw), want, "{raw:?}");
-        }
-    }
 }
