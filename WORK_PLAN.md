@@ -149,13 +149,12 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-22T05:28:45Z (snapshot; compare against live labels)_
+_Generated: 2026-12-22T15:07:35Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-- **#1038**: Bump Repo Skills 0.29.20 -> 0.29.29 *(held: champion merge-risk hold)*
-- **#1063**: fix: remove the CLI version pin from the Python binding *(held: champion critical-file hold)*
+_None._
 
 ## Very Important
 
@@ -192,21 +191,19 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
-- **#1047**: Tally vacancies by target element and primary knock-ons by depth, and write VACANCY.txt in export-srim
 - **#1061**: Remove the redundant CLI version pin from the Python binding before the 0.1.0 bump
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#1064**: feat: tally defects per element; write VACANCY.txt in export-srim
+_None._
 
 ## Approved (Awaiting Merge)
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#1038**: Bump Repo Skills 0.29.20 -> 0.29.29 *(held: champion merge-risk hold)*
-- **#1063**: fix: remove the CLI version pin from the Python binding — closes #1061 *(held: champion critical-file hold)*
+- **#1063**: fix: remove the CLI version pin from the Python binding — closes #1061
 
 ## Proposed
 
@@ -248,14 +245,14 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 2 |
+| Operator merge-risk holds | 0 |
 | Very important | 1 |
 | Important | 7 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 3 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 13 |
-| PRs awaiting review | 1 |
-| Approved PRs awaiting merge | 2 |
+| PRs awaiting review | 0 |
+| Approved PRs awaiting merge | 1 |
 | Curated | 19 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 5 |
