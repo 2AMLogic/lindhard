@@ -422,7 +422,7 @@ def tabulated_e_s(ion: str, target: str, binary: Path) -> float:
     return probe_target(ion, target, binary)[0]
 
 
-def probe_target(ion: str, target: str, binary: Path) -> tuple[float, float]:
+def probe_target(ion: str, target: str, binary: Path | lindhard_cli.SweepBinary) -> tuple[float, float]:
     """lindhard's default E_s of `target` and its atomic mass (amu), both from a
     probe run's echo; the mass is density x N_A / atom density of the echoed
     pure-element target, i.e. the weight lindhard uses."""
@@ -431,8 +431,7 @@ def probe_target(ion: str, target: str, binary: Path) -> tuple[float, float]:
     (el,) = [e for e in r["target_elements"] if e["symbol"] == target]
     if not el.get("e_s_ev"):
         lindhard_cli.die(f"lindhard has no tabulated E_s for {target}; the matched settings need one")
-    layer = json.loads((lindhard_cli.RUNS / "experiments" / p["id"] / "out" / "summary.json").read_text())[
-        "physics"]["target"][0]
+    layer = r["summary"]["physics"]["target"][0]
     mass = layer["material"]["density_g_cm3"] * AVOGADRO / layer["atom_density_per_cm3"]
     return el["e_s_ev"], float(f"{mass:.6g}")
 
@@ -576,9 +575,8 @@ def run_rustbca_context(ions: int, binary: Path, groups: list[dict], targets: li
             row = {"energy_ev": g["energy_ev"]}
             for k in SPUTTER_WEAK:
                 p = sputter_problem("Ar", target, g["energy_ev"], k, ions, e_s)
-                # lindhard_settings() reads the lindhard run from RUNS/lindhard/<id>.
                 ours = lindhard_cli.run(p, lindhard_cli.RUNS / "lindhard" / p["id"], binary)
-                matched = orc.lindhard_settings(p)
+                matched = orc.lindhard_settings(p, ours["summary"])
                 work = lindhard_cli.RUNS / "rustbca" / p["id"]
                 work.mkdir(parents=True, exist_ok=True)
                 t = rb.run(p, work, rb_bin, matched)
@@ -754,22 +752,21 @@ def run_tuning_fit(binary: Path) -> None:
     paths = {d["id"]: str(f.relative_to(lindhard_cli.REPO)) for f, d in datasets}
     split = tuning_split(datasets)  # step 1: fixed before any run
     runs = lindhard_cli.RUNS / "experiments" / "tuning"
-    version = lindhard_cli.version(binary)
     # Resume: a run already in `runs` is reused only if its manifest matches this
     # executable's bytes (hashed once here), input and tables (validation/README.md).
-    binary_id = lindhard_cli.binary_sha256(binary)
+    build = lindhard_cli.SweepBinary(binary)
 
     def sim(target, energies, ions, e_s, factor):
         out, se = {}, {}
         for e in sorted(set(energies)):
             p = tuned_problem(target, e, ions, e_s, factor)
-            r = lindhard_cli.run(p, runs / p["id"], binary, binary_id=binary_id)
+            r = lindhard_cli.run(p, runs / p["id"], build, binary_id=build.sha256)
             out[e], se[e] = r["sputter_yield"], r["sputter_yield_se"]
         return out, se
 
     targets = {}
     for target, s in split.items():
-        e_s, _ = probe_target(TUNING_ION, target, binary)
+        e_s, _ = probe_target(TUNING_ION, target, build)
         train = tuning_observations(datasets, s["train"])
         energies = [o["run_energy_ev"] for o in train]
         sims = {}
@@ -804,6 +801,7 @@ def run_tuning_fit(binary: Path) -> None:
             "holdout_points": hold,
             "evaluation": ev,
         }
+    version = lindhard_cli.version(build)
     head = subprocess.run(["git", "-C", str(lindhard_cli.REPO), "rev-parse", "HEAD"], capture_output=True, text=True)
     TUNING_RESULTS.write_text(json.dumps({
         "format": "lindhard-tuning-fit/1",

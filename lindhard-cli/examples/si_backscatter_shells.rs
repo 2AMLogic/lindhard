@@ -63,6 +63,7 @@ use lindhard::electron::inelastic::{
     hydrogenic_shell_elf, InnerShell, ShellElfGrid, ShellResolvedChannels, SinglePolePenn,
 };
 use lindhard::electron::transport::{LayerTables, Transport};
+use lindhard::geometry::Stack;
 use lindhard::input::electron::{ElectronInput, ResolvedElectron};
 use lindhard::tally::{ElectronReport, FullElectronTally};
 use lindhard_cli::electron::{inelastic_axis, rate_refinement, simulate_electron, CHUNK_SIZE};
@@ -237,6 +238,13 @@ struct Run {
     seconds: f64,
 }
 
+fn layer_stack(r: &ResolvedElectron) -> Result<&Stack> {
+    r.stack().context(
+        "this example needs a layer stack: a [[target.solids]] target has no layers; \
+         use [[target.layers]] or target.substrate",
+    )
+}
+
 fn run_transport(
     r: &ResolvedElectron,
     elastic: &CrossSectionTable,
@@ -245,7 +253,7 @@ fn run_transport(
     threads: usize,
 ) -> Result<Run> {
     let mut transport = Transport::new(
-        r.stack().expect("a layered target").clone(),
+        layer_stack(r)?.clone(),
         vec![LayerTables {
             elastic: elastic.clone(),
             inelastic: inelastic.clone(),
@@ -348,6 +356,7 @@ fn main() -> Result<()> {
     if r0.materials.len() != 1 || r0.layer_material.len() != 1 {
         bail!("the input must have one material in one layer");
     }
+    layer_stack(&r0)?;
     let cache = args.cache.as_ref().map(TableCache::open).transpose()?;
     let mut tables_only = r0.clone();
     tables_only.input.run.histories = 1;

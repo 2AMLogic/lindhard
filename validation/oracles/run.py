@@ -99,12 +99,11 @@ def worker_threads() -> int:
 # lindhard side
 
 
-def lindhard_settings(problem: dict) -> dict:
-    """What `lindhard` actually ran with, read back from the input echo of its
-    `summary.json` (docs/cli.md, "Output"): the resolved target elements with
-    E_d/E_b/E_s, the atom density, cutoffs and thread count. Every oracle input
-    is written from these values, not from a second copy of the defaults."""
-    s = json.loads((lindhard_cli.RUNS / "lindhard" / problem["id"] / "out" / "summary.json").read_text())
+def lindhard_settings(problem: dict, s: dict) -> dict:
+    """Read the settings from the completed invocation's parsed summary
+    (docs/cli.md, "Output"): the resolved target elements with E_d/E_b/E_s,
+    the atom density, cutoffs and thread count. Every oracle input is written
+    from these values, using the settings lindhard actually ran with."""
     eng = s["physics"]["engine"]
     layer = s["physics"]["target"][0]
     mat = layer["material"]
@@ -753,7 +752,7 @@ def main() -> int:
         t0 = time.perf_counter()
         ours = lindhard_cli.run(p, lindhard_cli.RUNS / "lindhard" / p["id"], binary)
         wall = time.perf_counter() - t0
-        matched = lindhard_settings(p)
+        matched = lindhard_settings(p, ours["summary"])
         ours_se = {
             **matched["range_std_err"],
             "backscatter": math.sqrt(ours["backscatter"] * (1 - ours["backscatter"]) / ours["ions"]),

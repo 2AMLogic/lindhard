@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for workspace_version.py: the tag check both release preflights share.
+"""Tests for workspace_version.py: the tag check both release preflights share,
+and the rust-version reader of the MSRV job.
 
 Needs PyYAML (CI installs it); otherwise standard library only.
 Run: python3 .github/scripts/test_workspace_version.py
@@ -50,6 +51,28 @@ NO_VERSION_MANIFESTS = {
     "package is not a table": b"[workspace]\npackage = 1\n",
 }
 
+RUST_VERSION = "1.89"
+NO_RUST_VERSION = "::error::no rust-version under [workspace.package] in Cargo.toml"
+# The spellings of the table that the MSRV job's line-based reader used to
+# fail on (issue #1054): it needed `[workspace.package]` alone on its line and
+# a double-quoted value.
+RUST_VERSION_MANIFESTS = {
+    "header alone on its line":
+        b'[workspace.package]\nversion = "0.0.1"\nrust-version = "1.89"\n',
+    "header with a trailing comment":
+        b'[workspace.package] # shared release metadata\nversion = "0.0.1"\n'
+        b'rust-version = "1.89"\n',
+    "literal string":
+        b"[workspace.package]\nversion = '0.0.1'\nrust-version = '1.89'\n",
+}
+NO_RUST_VERSION_MANIFESTS = {
+    "table without rust-version": b'[workspace.package]\nversion = "0.0.1"\n',
+    "rust-version only under [package]":
+        b'[workspace.package]\nversion = "0.0.1"\n'
+        b'\n[package]\nrust-version = "1.89"\n',
+    "rust-version is not a string": b"[workspace.package]\nrust-version = 1.89\n",
+}
+
 TAG_PUSH = {"EVENT": "push", "REF_TYPE": "tag", "REF_NAME": f"v{VERSION}"}
 DRY_RUNS = {
     "pull_request": {"EVENT": "pull_request", "REF_TYPE": "branch",
@@ -64,9 +87,9 @@ def load_workflow(name):
         return yaml.safe_load(f)
 
 
-def step(name, key, value):
-    """The preflight step of workflow `name` whose `key` equals `value`."""
-    steps = load_workflow(name)["jobs"]["preflight"]["steps"]
+def step(workflow, job, key, value):
+    """The step of `job` in workflow `workflow` whose `key` equals `value`."""
+    steps = load_workflow(workflow)["jobs"][job]["steps"]
     return next(s for s in steps if s.get(key) == value)
 
 
@@ -92,6 +115,28 @@ def changelog_with(section):
     return f"# Changelog\n\n## [{section}] - 2026-11-19\n\n- First release.\n"
 
 
+def run_step(workflow, job, key, value, manifest, env, notes=changelog_with(VERSION)):
+    """(return code, logged output, step outputs) of one workflow step.
+
+    The step is the one in `job` whose `key` equals `value`. It runs in a
+    scratch checkout holding the helper, the manifest and the changelog, with
+    an empty $GITHUB_OUTPUT created up front.
+    """
+    script = step(workflow, job, key, value)["run"]
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, ".github", "scripts"))
+        shutil.copy(SCRIPT, os.path.join(tmp, HELPER))
+        write(os.path.join(tmp, "Cargo.toml"), manifest)
+        write(os.path.join(tmp, "CHANGELOG.md"), notes.encode())
+        output = os.path.join(tmp, "output")
+        write(output, b"")
+        code, out, err = run("bash", "-e", "-c", script, cwd=tmp,
+                             env={**os.environ, "GITHUB_OUTPUT": output, **env})
+        with open(output) as f:
+            outputs = dict(line.split("=", 1) for line in f.read().splitlines())
+    return code, out + err, outputs
+
+
 class WorkspaceVersionTests(unittest.TestCase):
     def test_every_valid_spelling_of_the_table_yields_the_version(self):
         """MANIFESTS are one manifest in six valid TOML spellings.
@@ -115,6 +160,23 @@ class WorkspaceVersionTests(unittest.TestCase):
         for case, manifest in NO_VERSION_MANIFESTS.items():
             with self.subTest(case=case):
                 self.assertIsNone(W.workspace_version(manifest))
+
+    def test_another_key_of_the_table_is_read_by_name(self):
+        manifest = ('[workspace.package] # shared release metadata\n'
+                    'version = "0.0.1"\n'
+                    "rust-version = '1.89'\n"
+                    '\n[workspace.dependencies]\n'
+                    'lindhard = { path = "lindhard", version = "9.9.9" }\n'
+                    '\n[package]\nversion = "9.9.9"\nrust-version = "9.99"\n')
+        data = manifest.encode()
+        self.assertEqual(W.workspace_key(data, "version"), VERSION)
+        self.assertEqual(W.workspace_key(data, "rust-version"), RUST_VERSION)
+        self.assertIsNone(W.workspace_key(data, "edition"))
+
+    def test_no_rust_version_under_workspace_package_is_none(self):
+        for case, manifest in NO_RUST_VERSION_MANIFESTS.items():
+            with self.subTest(case=case):
+                self.assertIsNone(W.workspace_key(manifest, "rust-version"))
 
     def test_invalid_toml_is_an_error_not_a_missing_version(self):
         duplicate = b'[workspace.package]\nversion = "0.0.1"\nversion = "0.0.2"\n'
@@ -158,6 +220,25 @@ class CommandLineTests(unittest.TestCase):
                 self.assertEqual(self.helper(args, b"[workspace]\nmembers = []\n"),
                                  (1, "", NO_VERSION + "\n"))
 
+    def test_another_key_is_printed_on_every_spelling(self):
+        for case, manifest in RUST_VERSION_MANIFESTS.items():
+            with self.subTest(case=case):
+                self.assertEqual(self.helper(("--key", "rust-version"), manifest),
+                                 (0, RUST_VERSION + "\n", ""))
+
+    def test_a_tag_is_compared_with_the_version_only(self):
+        manifest = RUST_VERSION_MANIFESTS["literal string"]
+        code, out, err = self.helper(("--key", "rust-version", f"v{RUST_VERSION}"),
+                                     manifest)
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("--key rust-version takes no TAG", err)
+
+    def test_a_missing_rust_version_fails_and_names_the_key(self):
+        for case, manifest in NO_RUST_VERSION_MANIFESTS.items():
+            with self.subTest(case=case):
+                self.assertEqual(self.helper(("--key", "rust-version"), manifest),
+                                 (1, "", NO_RUST_VERSION + "\n"))
+
     def test_an_invalid_manifest_is_reported_as_unparsable(self):
         for case, manifest in {
             "incomplete value": b"[workspace.package]\nversion =\n",
@@ -192,33 +273,13 @@ class CommandLineTests(unittest.TestCase):
 class PreflightStepTests(unittest.TestCase):
     """Each preflight's step script, run as the runner does (`bash -e`)."""
 
-    def run_step(self, workflow, key, value, manifest, env,
-                 notes=changelog_with(VERSION)):
-        """(return code, logged output, step outputs) of the step.
-
-        The step runs in a scratch checkout holding the helper, the manifest
-        and the changelog, with an empty $GITHUB_OUTPUT created up front.
-        """
-        script = step(workflow, key, value)["run"]
-        with tempfile.TemporaryDirectory() as tmp:
-            os.makedirs(os.path.join(tmp, ".github", "scripts"))
-            shutil.copy(SCRIPT, os.path.join(tmp, HELPER))
-            write(os.path.join(tmp, "Cargo.toml"), manifest)
-            write(os.path.join(tmp, "CHANGELOG.md"), notes.encode())
-            output = os.path.join(tmp, "output")
-            write(output, b"")
-            code, out, err = run("bash", "-e", "-c", script, cwd=tmp,
-                                 env={**os.environ, "GITHUB_OUTPUT": output, **env})
-            with open(output) as f:
-                outputs = dict(line.split("=", 1) for line in f.read().splitlines())
-        return code, out + err, outputs
-
     def release(self, manifest, env, notes=changelog_with(VERSION)):
-        return self.run_step("release.yml", "id", "check", manifest, env, notes)
+        return run_step("release.yml", "preflight", "id", "check", manifest, env,
+                        notes)
 
     def wheels(self, manifest, tag):
-        return self.run_step("wheels.yml", "name", WHEELS_CHECK, manifest,
-                             {"GITHUB_REF_NAME": tag})
+        return run_step("wheels.yml", "preflight", "name", WHEELS_CHECK, manifest,
+                        {"GITHUB_REF_NAME": tag})
 
     def test_release_dry_run_warns_when_the_changelog_section_is_missing(self):
         for event, env in DRY_RUNS.items():
@@ -279,6 +340,37 @@ class PreflightStepTests(unittest.TestCase):
         self.assertIn(MISMATCH, logged)
 
 
+class MsrvStepTests(unittest.TestCase):
+    """The MSRV job's reader step, run as the runner does (`bash -e`)."""
+
+    def msrv(self, manifest):
+        return run_step("ci.yml", "msrv", "id", "msrv", manifest, {})
+
+    def test_the_checked_in_manifest_gives_the_declared_toolchain(self):
+        with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
+            manifest = f.read()
+        declared = W.workspace_key(manifest, "rust-version")
+        self.assertTrue(declared)
+        code, logged, outputs = self.msrv(manifest)
+        self.assertEqual(code, 0, logged)
+        self.assertEqual(outputs, {"version": declared})
+
+    def test_every_spelling_gives_the_declared_toolchain(self):
+        for case, manifest in RUST_VERSION_MANIFESTS.items():
+            with self.subTest(case=case):
+                code, logged, outputs = self.msrv(manifest)
+                self.assertEqual(code, 0, logged)
+                self.assertEqual(outputs, {"version": RUST_VERSION})
+
+    def test_a_missing_rust_version_fails_the_step(self):
+        for case, manifest in NO_RUST_VERSION_MANIFESTS.items():
+            with self.subTest(case=case):
+                code, logged, outputs = self.msrv(manifest)
+                self.assertEqual(code, 1)
+                self.assertIn(NO_RUST_VERSION, logged)
+                self.assertEqual(outputs, {})
+
+
 class WorkflowWiringTests(unittest.TestCase):
     def test_both_preflights_call_the_helper_and_keep_no_private_version_reader(self):
         for name in ("release.yml", "wheels.yml"):
@@ -294,6 +386,12 @@ class WorkflowWiringTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 paths = triggers(load_workflow(name))["pull_request"]["paths"]
                 self.assertIn(HELPER, paths)
+
+    def test_the_msrv_job_reads_rust_version_through_the_helper(self):
+        runs = "\n".join(s.get("run", "") for s in
+                         load_workflow("ci.yml")["jobs"]["msrv"]["steps"])
+        self.assertIn(f"{HELPER} --key rust-version", runs)
+        self.assertNotIn("awk", runs)
 
     def test_ci_runs_these_tests(self):
         runs = [s.get("run", "") for s in
