@@ -113,8 +113,8 @@ MANIFEST_VERSION = 5
 # removed from an existing output directory.
 _OPTIONAL_OUTPUTS = {
     "summary.json": (
-        "ions.csv", "energy_split_profile.csv", "voxel_tally.csv",
-        "voxel_tally.vtk", "damage_export.csv",
+        "ions.csv", "energy_split_profile.csv", "damage_by_element_profile.csv",
+        "voxel_tally.csv", "voxel_tally.vtk", "damage_export.csv",
     ),
     "electron_summary.json": (
         "electron_deposition_cartesian.csv", "electron_deposition_cylindrical.csv",

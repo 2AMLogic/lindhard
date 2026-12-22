@@ -228,9 +228,11 @@ impl EnergyHistogram {
 /// Histograms are `Histogram` objects: `depth` (stopped primaries by depth),
 /// `lateral_y`, `lateral_z` and `radial` (stopped primaries by lateral
 /// position and radial distance), `vacancies`, `interstitials` and
-/// `replacements` (cascade defects by depth), `energy_profile` (energy by
-/// depth), `energy_split` (the same, split into the energy lost by the
-/// beam particles and by the recoils) and `escapes` (energy and
+/// `replacements` (cascade defects by depth), `damage_by_element` (the same
+/// defects per species, keyed by species index) and `primary_knock_ons`
+/// (target atoms displaced by a beam particle, by depth), `energy_profile`
+/// (energy by depth), `energy_split` (the same, split into the energy lost
+/// by the beam particles and by the recoils) and `escapes` (energy and
 /// polar-angle spectra of every escaping species). `summary()` is the
 /// command's `summary.json` as a dict; `ions` holds the final state of every
 /// primary as arrays (or `None` if `Tally.per_ion` is false).
@@ -385,6 +387,51 @@ impl RunResult {
             d.set_item(k, Py::new(py, EnergyHistogram::from_lib(h, n))?)?;
         }
         Ok(d)
+    }
+
+    /// The cascade defects of each species by depth, as in
+    /// `damage_by_element_profile.csv`. The dict is keyed by the integer
+    /// species index from `summary()["results"]["escapes"]["species"]`.
+    /// Each entry has `species`, `symbol`, `z`, `beam` and the `Histogram`s
+    /// `displacements`, `vacancies` (displacements minus replacements),
+    /// `interstitials` and `replacements`. The beam has index 0 and empty
+    /// histograms, even when it shares a symbol with a target species.
+    /// `None` for a report saved before the defects were tallied per element.
+    #[getter]
+    fn damage_by_element<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Some(e) = self.sim.report.damage.by_element.as_ref() else {
+            return Ok(None);
+        };
+        let d = PyDict::new(py);
+        for s in &e.species {
+            let entry = PyDict::new(py);
+            entry.set_item("species", s.species)?;
+            entry.set_item("symbol", symbol(s.z))?;
+            entry.set_item("z", s.z)?;
+            entry.set_item("beam", s.beam)?;
+            for (k, h) in [
+                ("displacements", &s.displacements),
+                ("vacancies", &s.vacancies),
+                ("interstitials", &s.interstitials),
+                ("replacements", &s.replacements),
+            ] {
+                entry.set_item(k, self.lib_hist(h, py)?)?;
+            }
+            d.set_item(s.species, entry)?;
+        }
+        Ok(Some(d))
+    }
+
+    /// Primary knock-on atoms (target atoms displaced by a beam particle) by
+    /// depth in nm, of every element together: the `primary_knock_ons`
+    /// column of `damage_by_element_profile.csv`. `None` for a report saved
+    /// before they were counted by depth.
+    #[getter]
+    fn primary_knock_ons(&self, py: Python<'_>) -> PyResult<Option<Py<Histogram>>> {
+        let Some(e) = self.sim.report.damage.by_element.as_ref() else {
+            return Ok(None);
+        };
+        self.lib_hist(&e.knock_on_histogram, py).map(Some)
     }
 
     /// Escape spectra: a list of dicts with keys `z`, `symbol`, `beam`

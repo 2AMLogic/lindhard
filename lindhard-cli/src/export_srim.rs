@@ -116,6 +116,15 @@ impl Export {
         };
         check_run(dir, &summary, &depth, ions.as_deref())?;
         check_energy_split(dir, &summary, split.as_deref())?;
+        let by_element = match summary.files.damage_by_element.as_deref() {
+            Some(name) => {
+                let text = read_listed(dir, name)?;
+                let by_element = parse_damage_by_element(&text, &shown(dir, name), &summary)?;
+                check_damage_by_element(dir, &summary, &by_element)?;
+                Some(by_element)
+            }
+            None => None,
+        };
 
         let lateral = ions
             .as_deref()
@@ -131,6 +140,9 @@ impl Export {
         }
         if let Some(split) = &split {
             texts.push((IONIZ_FILE, ioniz_txt(&summary, split)));
+        }
+        if let Some(by_element) = &by_element {
+            texts.push((VACANCY_FILE, vacancy_txt(&summary, by_element)));
         }
         if let Some(ions) = &ions {
             let beam_z = beam_z(&summary)?;
@@ -162,7 +174,13 @@ impl Export {
                 ),
             ));
         }
-        let note = note(&summary, &depth, ions.as_deref(), split.as_deref());
+        let note = note(
+            &summary,
+            &depth,
+            ions.as_deref(),
+            split.as_deref(),
+            by_element.as_deref(),
+        );
         Ok(Self {
             dir: dir.to_path_buf(),
             texts,
@@ -273,8 +291,29 @@ struct SummaryResults {
     recoils: SummaryRecoils,
     /// Mean per ion, eV: what the energy profiles must add up to.
     energy_budget_ev_per_ion: SummaryBudget,
+    /// What the per-element defect profile must add up to.
+    damage: SummaryDamage,
     range: SummaryRange,
     escapes: SummaryEscapes,
+}
+
+#[derive(Deserialize)]
+struct SummaryDamage {
+    cascade: SummaryCascade,
+    nrt: SummaryPka,
+}
+
+#[derive(Deserialize)]
+struct SummaryCascade {
+    displacements: u64,
+    vacancies: u64,
+    interstitials: u64,
+    replacements: u64,
+}
+
+#[derive(Deserialize)]
+struct SummaryPka {
+    pka_count: u64,
 }
 
 #[derive(Deserialize)]
@@ -323,6 +362,7 @@ struct SummaryEscapes {
 
 #[derive(Deserialize)]
 struct SummarySpecies {
+    species: usize,
     z: u8,
     beam: bool,
 }
@@ -334,6 +374,9 @@ struct SummaryFiles {
     /// Absent from a run made before the energy profile was split into the
     /// ions' and the recoils' part.
     energy_split_profile: Option<String>,
+    /// Absent from a run made before the cascade defects were tallied per
+    /// element and the primary knock-ons by depth.
+    damage_by_element: Option<String>,
 }
 
 fn read_summary(dir: &Path) -> Result<Summary> {
@@ -684,6 +727,207 @@ fn fields<'a>(line: &'a str, n: usize, at: &str) -> Result<Vec<&'a str>> {
     Ok(f)
 }
 
+/// The defect counts of `damage_by_element_profile.csv` per target element,
+/// in the order of its columns, and the column of the primary knock-ons.
+const DEFECTS: [&str; 4] = [
+    "displacements",
+    "vacancies",
+    "interstitials",
+    "replacements",
+];
+const KNOCK_ONS: &str = "primary_knock_ons";
+
+/// One row of `damage_by_element_profile.csv`, with its upper depth edge in
+/// nm. `counts` holds the count columns of the header in order: the four
+/// defect profiles of each target element, then the primary knock-ons.
+/// `per_nm` is `None` in the underflow and overflow rows, whose densities
+/// are empty.
+#[derive(Debug)]
+struct DefectBin {
+    hi_nm: f64,
+    counts: Vec<u64>,
+    per_nm: Option<Vec<f64>>,
+}
+
+/// The target elements of a run, `(species index, Z)` in species order: the
+/// elements `damage_by_element_profile.csv` has its columns for. The beam
+/// has none: a beam particle is never a displaced target atom.
+fn target_species(summary: &Summary) -> Vec<(usize, u8)> {
+    summary
+        .results
+        .escapes
+        .species
+        .iter()
+        .filter(|s| !s.beam)
+        .map(|s| (s.species, s.z))
+        .collect()
+}
+
+/// The count columns of `damage_by_element_profile.csv` of a run: the four
+/// defect profiles of each target element, then the primary knock-ons.
+fn defect_columns(summary: &Summary) -> Vec<String> {
+    let mut columns = Vec::new();
+    for (species, z) in target_species(summary) {
+        for kind in DEFECTS {
+            columns.push(format!("{kind}_{species}_{}", elements::symbol(z)));
+        }
+    }
+    columns.push(KNOCK_ONS.to_string());
+    columns
+}
+
+/// Reads `damage_by_element_profile.csv`: a body row per depth bin, then the
+/// underflow row (`depth_lo_nm = -inf`) and the overflow row
+/// (`depth_hi_nm = inf`). The header must name the defect columns of this
+/// run's target elements, in order, so the file of another run is refused.
+fn parse_damage_by_element(text: &str, what: &str, summary: &Summary) -> Result<Vec<DefectBin>> {
+    let columns = defect_columns(summary);
+    let densities: Vec<String> = columns
+        .iter()
+        .map(|c| format!("{c}_per_ion_per_nm"))
+        .collect();
+    let header = format!(
+        "depth_lo_nm,depth_hi_nm,{},{}",
+        columns.join(","),
+        densities.join(",")
+    );
+    let mut lines = text.lines();
+    if lines.next() != Some(header.as_str()) {
+        bail!(
+            "{what}: not the per-element defect profile of this run: expected the header \
+             `{header}`"
+        );
+    }
+    let grid = &summary.input.tally;
+    if grid.depth_bins == 0 || !grid.depth_bin_nm.is_finite() || grid.depth_bin_nm <= 0.0 {
+        bail!("{what}: invalid depth grid in summary.json");
+    }
+    let matches_edge = |actual: f64, index: usize| {
+        let expected = index as f64 * grid.depth_bin_nm;
+        expected.is_finite() && (actual - expected).abs() <= 4.0 * f64::EPSILON * expected
+    };
+    let n = columns.len();
+    let mut bins: Vec<DefectBin> = Vec::new();
+    let mut underflow = false;
+    let mut overflow = false;
+    for (i, line) in lines.enumerate() {
+        let at = format!("{what}: line {}", i + 2);
+        let f = fields(line, 2 + 2 * n, &at)?;
+        let below = f[0] == "-inf";
+        let lo_nm = if below {
+            f64::NEG_INFINITY
+        } else {
+            finite(f[0], &at)?
+        };
+        let hi_nm = f[1]
+            .parse::<f64>()
+            .with_context(|| format!("{at}: `{}` is not a number", f[1]))?;
+        if hi_nm.is_nan() || hi_nm < lo_nm {
+            bail!("{at}: the upper edge {hi_nm} is not at or above the lower edge {lo_nm}");
+        }
+        let above = hi_nm == f64::INFINITY;
+        let counts: Vec<u64> = f[2..2 + n]
+            .iter()
+            .map(|c| count(c, &at))
+            .collect::<Result<_>>()?;
+        // Only the two rows outside the grid have empty densities.
+        let empty = f[2 + n..].iter().all(|d| d.is_empty());
+        if empty != (below || above) {
+            if empty {
+                bail!("{at}: an empty density in a row with finite edges");
+            }
+            bail!("{at}: a density in a row outside the grid, whose densities are empty");
+        }
+        let per_nm = if empty {
+            None
+        } else {
+            let mut densities = Vec::with_capacity(n);
+            for (k, density) in f[2 + n..].iter().enumerate() {
+                let density = finite(density, &at)?;
+                let expected =
+                    output::density(counts[k], summary.results.histories, grid.depth_bin_nm);
+                // The writer converts the bin width from metres back to nm.
+                let tolerance = 8.0 * f64::EPSILON * expected.abs();
+                if !expected.is_finite() || (density - expected).abs() > tolerance {
+                    bail!(
+                        "{at}: density {density} in column {} disagrees with the expected \
+                         {expected} per ion per nm",
+                        3 + n + k
+                    );
+                }
+                densities.push(density);
+            }
+            Some(densities)
+        };
+        if below || above {
+            // Both come after every bin, the underflow row first.
+            let body = bins.iter().filter(|bin| bin.per_nm.is_some()).count();
+            if overflow || underflow == below || body != grid.depth_bins {
+                bail!("{at}: the underflow and overflow rows follow the depth bins, in that order");
+            }
+            let edge = if below { hi_nm } else { lo_nm };
+            if !matches_edge(edge, if below { 0 } else { grid.depth_bins }) {
+                bail!("{at}: depth edges disagree with the grid in summary.json");
+            }
+            if below {
+                underflow = true;
+            } else {
+                overflow = true;
+            }
+        } else if !matches_edge(lo_nm, i) || !matches_edge(hi_nm, i + 1) {
+            bail!("{at}: depth edges disagree with the grid in summary.json");
+        }
+        bins.push(DefectBin {
+            hi_nm,
+            counts,
+            per_nm,
+        });
+    }
+    if bins.len() != grid.depth_bins + 2 || !underflow || !overflow {
+        bail!(
+            "{what}: found {} rows, expected {} bins and an underflow and an overflow row",
+            bins.len(),
+            grid.depth_bins
+        );
+    }
+    Ok(bins)
+}
+
+/// Refuses a per-element defect profile that is not the run's: each defect,
+/// summed over the elements and over every row, must equal the cascade count
+/// of the summary, and the primary knock-ons its `pka_count`.
+fn check_damage_by_element(dir: &Path, summary: &Summary, by_element: &[DefectBin]) -> Result<()> {
+    let elements = target_species(summary).len();
+    let cascade = &summary.results.damage.cascade;
+    let column = |column: usize| -> u64 { by_element.iter().map(|bin| bin.counts[column]).sum() };
+    // A defect counted over the elements: the column `kind` of each.
+    let over_elements = |kind: usize| -> u64 { (0..elements).map(|e| column(4 * e + kind)).sum() };
+    for (what, got, want) in [
+        ("displacements", over_elements(0), cascade.displacements),
+        ("vacancies", over_elements(1), cascade.vacancies),
+        ("interstitials", over_elements(2), cascade.interstitials),
+        ("replacements", over_elements(3), cascade.replacements),
+        (
+            "primary knock-on atoms",
+            column(4 * elements),
+            summary.results.damage.nrt.pka_count,
+        ),
+    ] {
+        if got != want {
+            bail!(
+                "{}: `{}` holds {got} {what}, the summary says {want}",
+                dir.join(output::SUMMARY_FILE).display(),
+                summary
+                    .files
+                    .damage_by_element
+                    .as_deref()
+                    .unwrap_or_default()
+            );
+        }
+    }
+    Ok(())
+}
+
 fn finite(s: &str, at: &str) -> Result<f64> {
     let x = s
         .parse::<f64>()
@@ -780,6 +1024,16 @@ fn percent(x: f64) -> String {
     // Round once at three significant digits, then use the shortest decimal
     // spelling of that value to drop trailing zeros.
     let rounded: f64 = format!("{x:.2e}").parse().expect("formatted percentage");
+    rounded.to_string()
+}
+
+/// A per-ion count as the header of `VACANCY.txt` prints its totals: rounded
+/// once to five significant digits and written in plain decimal notation with
+/// trailing zeros dropped (`940.12`, `137`, `0.0003`). The chapter's header
+/// is not in exponent notation, so a small count keeps its digits instead of
+/// rounding to a zero.
+fn plain(x: f64) -> String {
+    let rounded: f64 = format!("{x:.4e}").parse().expect("formatted count");
     rounded.to_string()
 }
 
@@ -1106,6 +1360,112 @@ fn ionization_outside(split: &[SplitBin], histories: u64) -> (f64, f64) {
     (outside(0), outside(1))
 }
 
+/// `VACANCY.txt`: the table of Table 9-16 (p. 9-30), the primary knock-on
+/// atoms of the beam and the vacancies of each target element by depth, in
+/// vacancies per Å per ion, one row per depth bin at its deeper edge. The
+/// defects outside the grid have no row. Unlike `IONIZ.txt`, the chapter
+/// prints this file's header, and the export writes its lines: the totals
+/// per ion of the summary, and the note on the second column.
+fn vacancy_txt(summary: &Summary, by_element: &[DefectBin]) -> String {
+    let beam = &summary.input.beam;
+    let r = &summary.results;
+    let cascade = &r.damage.cascade;
+    let per_ion = |count: u64| plain(count as f64 / r.histories.max(1) as f64);
+    let elements = target_species(summary);
+    let mut out = distribution_title(summary);
+    out.push_str("  Ion and Target VACANCY production\n");
+    writeln!(
+        out,
+        " See file :  {} for calculation data",
+        output::SUMMARY_FILE
+    )
+    .unwrap();
+    writeln!(
+        out,
+        " Ion    = {:>2}   Energy = {:<4} keV",
+        beam.ion,
+        kev(beam)
+    )
+    .unwrap();
+    out.push_str("===========================================\n");
+    writeln!(out, " Total Ions calculated = {}", r.histories).unwrap();
+    writeln!(
+        out,
+        " Total Target Vacancies     = {} /Ion",
+        per_ion(cascade.vacancies)
+    )
+    .unwrap();
+    writeln!(
+        out,
+        " Total Target Displacements = {} /Ion",
+        per_ion(cascade.displacements)
+    )
+    .unwrap();
+    writeln!(
+        out,
+        " Total Target Replacement Collisions = {} /Ion",
+        per_ion(cascade.replacements)
+    )
+    .unwrap();
+    out.push_str("!! NOTE : 2nd Column below is number of Primary Knock-Ons !!\n");
+    out.push_str("  ( PKO are number of Target Atoms Recoiling from the Ion.)\n");
+    out.push_str("==========================================================\n");
+    out.push_str("  Table Units are  >>>> Vacancies / (Angstrom \u{2013} Ion)  <<<<\n");
+    out.push_str("==========================================================\n");
+    // Column k of the table, the depth, the knock-ons and then one per
+    // element, occupies the eleven characters that start at 13 k.
+    let mut titles = String::from("   DEPTH");
+    centred(&mut titles, &beam.ion, 13, 11);
+    for (k, (_, z)) in elements.iter().enumerate() {
+        centred(&mut titles, elements::symbol(*z), 26 + 13 * k, 11);
+    }
+    writeln!(out, "{}", titles.trim_end()).unwrap();
+    let mut titles = String::from("   (Ang.)");
+    centred(&mut titles, "Knock-Ons", 13, 11);
+    for k in 0..elements.len() {
+        centred(&mut titles, "Vacancies", 26 + 13 * k, 11);
+    }
+    writeln!(out, "{}", titles.trim_end()).unwrap();
+    out.push_str("-----------");
+    for _ in 0..=elements.len() {
+        out.push_str("  -----------");
+    }
+    out.push('\n');
+    // The primary knock-ons, then the vacancies of each element.
+    let knock_ons = 4 * elements.len();
+    let mut columns = vec![knock_ons];
+    columns.extend((0..elements.len()).map(|e| 4 * e + 1));
+    for (bin, per_nm) in by_element
+        .iter()
+        .filter_map(|bin| bin.per_nm.as_ref().map(|per_nm| (bin, per_nm)))
+    {
+        write!(out, "{:>11}", e_format(bin.hi_nm * ANGSTROM_PER_NM)).unwrap();
+        for column in &columns {
+            // Per Å is per nm divided by ten.
+            write!(out, "  {:>11}", e_format(per_nm[*column] / ANGSTROM_PER_NM)).unwrap();
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The primary knock-on atoms and the vacancies outside the depth grid: the
+/// underflow and overflow rows of the per-element defect profile, the
+/// vacancies summed over the elements.
+fn vacancies_outside(by_element: &[DefectBin], elements: usize) -> (u64, u64) {
+    let outside = |column: usize| -> u64 {
+        by_element
+            .iter()
+            .filter(|bin| bin.per_nm.is_none())
+            .map(|bin| bin.counts[column])
+            .sum()
+    };
+    (
+        outside(4 * elements),
+        (0..elements).map(|e| outside(4 * e + 1)).sum(),
+    )
+}
+
 /// `RANGE.TXT`: the header of Table 9-3 and the table of Table 9-4 with the
 /// ion column only (pp. 9-11 and 9-12).
 fn range_txt(summary: &Summary, depth: &[DepthBin], moments: &str) -> Result<String> {
@@ -1296,13 +1656,33 @@ fn note(
     depth: &[DepthBin],
     ions: Option<&[Ion]>,
     split: Option<&[SplitBin]>,
+    by_element: Option<&[DefectBin]>,
 ) -> Vec<String> {
     let r = &summary.results;
-    let mut note = vec![format!(
-        "{VACANCY_FILE}: not written; `damage_profile.csv` holds vacancies by depth summed \
-         over the target elements, not one column per element, and primary knock-ons are \
-         not tallied by depth"
-    )];
+    let mut note = Vec::new();
+    match by_element {
+        Some(by_element) => {
+            let (knock_ons, vacancies) =
+                vacancies_outside(by_element, target_species(summary).len());
+            if knock_ons + vacancies > 0 {
+                note.push(format!(
+                    "{VACANCY_FILE}: {knock_ons} primary knock-on atoms and {vacancies} vacancies \
+                     lie outside the depth grid (the underflow and overflow rows of `{}`) and \
+                     are in no row",
+                    summary
+                        .files
+                        .damage_by_element
+                        .as_deref()
+                        .unwrap_or_default()
+                ));
+            }
+        }
+        None => note.push(format!(
+            "{VACANCY_FILE}: not written; the run has no `damage_by_element_profile.csv`, so \
+             vacancies are not recorded per element and primary knock-ons are not counted by \
+             depth"
+        )),
+    }
     match split {
         Some(split) => {
             let (ions, recoils) = ionization_outside(split, r.histories);
@@ -1435,9 +1815,15 @@ mod tests {
                 "skewness": 0.41676958728456287, "kurtosis": 3.032025043133684},
       "radial": {"n": 2, "mean_nm": 13.013406964457404, "std_dev_nm": 7.505481858914651,
                  "skewness": 0.8782337463214497, "kurtosis": 3.778191497776325}},
-    "escapes": {"species": [{"species": 0, "z": 5, "symbol": "B", "beam": true}]}
+    "damage": {"cascade": {"displacements": 30, "replacements": 12, "vacancies": 18,
+                           "interstitials": 6},
+               "nrt": {"pka_count": 12}},
+    "escapes": {"species": [{"species": 0, "z": 5, "symbol": "B", "beam": true},
+                            {"species": 1, "z": 14, "symbol": "Si", "beam": false},
+                            {"species": 2, "z": 8, "symbol": "O", "beam": false}]}
   },
-  "files": {"depth_profile": "depth_profile.csv", "ions": "ions.csv"}
+  "files": {"depth_profile": "depth_profile.csv", "ions": "ions.csv",
+            "damage_by_element": "damage_by_element_profile.csv"}
 }"#;
 
     const DEPTH: &str = concat!(
@@ -1528,6 +1914,51 @@ mod tests {
         " .30000E+03  .10000E-01  .10000E-01\n",
     );
 
+    /// `damage_by_element_profile.csv` of the fixture run, written by hand:
+    /// the defects of Si and of O on the three-bin grid, the primary
+    /// knock-ons, then the underflow and the overflow row. The densities are
+    /// the counts over six ions and 10 nm bins.
+    const BY_ELEMENT: &str = concat!(
+        "depth_lo_nm,depth_hi_nm,displacements_1_Si,vacancies_1_Si,interstitials_1_Si,",
+        "replacements_1_Si,displacements_2_O,vacancies_2_O,interstitials_2_O,replacements_2_O,",
+        "primary_knock_ons,displacements_1_Si_per_ion_per_nm,vacancies_1_Si_per_ion_per_nm,",
+        "interstitials_1_Si_per_ion_per_nm,replacements_1_Si_per_ion_per_nm,",
+        "displacements_2_O_per_ion_per_nm,vacancies_2_O_per_ion_per_nm,",
+        "interstitials_2_O_per_ion_per_nm,replacements_2_O_per_ion_per_nm,",
+        "primary_knock_ons_per_ion_per_nm\n",
+        "0.0,10.0,12,6,3,6,6,6,0,0,6,0.2,0.1,0.05,0.1,0.1,0.1,0.0,0.0,0.1\n",
+        "10.0,20.0,6,3,3,3,3,0,0,3,3,0.1,0.05,0.05,0.05,0.05,0.0,0.0,0.05,0.05\n",
+        "20.0,30.0,0,0,0,0,0,0,0,0,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0\n",
+        "-inf,0.0,0,0,0,0,0,0,0,0,0,,,,,,,,,\n",
+        "30.0,inf,3,3,0,0,0,0,0,0,3,,,,,,,,,\n",
+    );
+
+    /// `VACANCY.txt` of the fixture run: the header and the table of
+    /// Table 9-16 (p. 9-30). Per Å is per nm divided by ten.
+    const VACANCY: &str = concat!(
+        "====== B into SiO2/Si =======\n",
+        "lindhard 0.0.1 (v0.0.1-134-g11fd0d45)\n",
+        "  Ion and Target VACANCY production\n",
+        " See file :  summary.json for calculation data\n",
+        " Ion    =  B   Energy = 5    keV\n",
+        "===========================================\n",
+        " Total Ions calculated = 6\n",
+        " Total Target Vacancies     = 3 /Ion\n",
+        " Total Target Displacements = 5 /Ion\n",
+        " Total Target Replacement Collisions = 2 /Ion\n",
+        "!! NOTE : 2nd Column below is number of Primary Knock-Ons !!\n",
+        "  ( PKO are number of Target Atoms Recoiling from the Ion.)\n",
+        "==========================================================\n",
+        "  Table Units are  >>>> Vacancies / (Angstrom \u{2013} Ion)  <<<<\n",
+        "==========================================================\n",
+        "   DEPTH          B            Si           O\n",
+        "   (Ang.)     Knock-Ons    Vacancies    Vacancies\n",
+        "-----------  -----------  -----------  -----------\n",
+        " .10000E+03   .10000E-01   .10000E-01   .10000E-01\n",
+        " .20000E+03   .50000E-02   .50000E-02   .00000E+00\n",
+        " .30000E+03   .00000E+00   .00000E+00   .00000E+00\n",
+    );
+
     /// The first two lines of a kinetics file, in the layout of Table 9-9
     /// (p. 9-19).
     const KINETICS_OPEN: &str = concat!(
@@ -1572,6 +2003,133 @@ mod tests {
     fn split() -> Vec<SplitBin> {
         parse_energy_split(SPLIT, "energy_split_profile.csv", &summary())
             .expect("the fixture parses")
+    }
+
+    fn by_element() -> Vec<DefectBin> {
+        parse_damage_by_element(BY_ELEMENT, "damage_by_element_profile.csv", &summary())
+            .expect("the fixture parses")
+    }
+
+    #[test]
+    fn vacancy_txt_matches_the_hand_written_fixture() {
+        let s = summary();
+        check_damage_by_element(Path::new("/never/written"), &s, &by_element()).unwrap();
+        assert_eq!(vacancy_txt(&s, &by_element()), VACANCY);
+    }
+
+    #[test]
+    fn by_element_profile_is_checked_against_the_grid_and_the_summary() {
+        let run = summary();
+        for (bad, complaint) in [
+            (
+                BY_ELEMENT.replace("0.0,10.0,12,6", "0.0,11.0,12,6"),
+                "depth edges",
+            ),
+            // A missing bin shows at the row that follows the bins.
+            (
+                BY_ELEMENT.replace(
+                    "20.0,30.0,0,0,0,0,0,0,0,0,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0\n",
+                    "",
+                ),
+                "follow the depth bins",
+            ),
+            (BY_ELEMENT.replace("30.0,inf,", "30.0,-inf,"), "upper edge"),
+        ] {
+            let e = parse_damage_by_element(&bad, "by element", &run)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(complaint), "{complaint}: {e}");
+        }
+        // The second row with one density made inconsistent with its count.
+        let mut lines: Vec<&str> = BY_ELEMENT.lines().collect();
+        lines[2] = "10.0,20.0,6,3,3,3,3,0,0,3,3,0.1,0.05,0.05,0.05,0.05,0.0,0.0,0.05,0.2";
+        let e = parse_damage_by_element(&lines.join("\n"), "by element", &run)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("line 3: density 0.2 in column 20"), "{e}");
+        // A header of another run: other elements, or another order.
+        let other = BY_ELEMENT.replace("displacements_2_O", "displacements_2_N");
+        let e = parse_damage_by_element(&other, "by element", &run)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("not the per-element defect profile of this run"),
+            "{e}"
+        );
+        // The columns swapped between the two elements.
+        let mut json: serde_json::Value = serde_json::from_str(SUMMARY).unwrap();
+        json["results"]["escapes"]["species"] = serde_json::json!([
+            {"species": 0, "z": 5, "beam": true},
+            {"species": 1, "z": 8, "beam": false},
+            {"species": 2, "z": 14, "beam": false}]);
+        let swapped: Summary = serde_json::from_value(json).unwrap();
+        assert!(parse_damage_by_element(BY_ELEMENT, "by element", &swapped).is_err());
+        // Fewer fields in a row.
+        let short = BY_ELEMENT.replacen("0.0,10.0,12,6,3,6", "0.0,10.0,12,6,3", 1);
+        let e = parse_damage_by_element(&short, "by element", &run)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("comma-separated fields"), "{e}");
+
+        // A profile of another run: its totals are not the summary's.
+        for (key, value, complaint) in [
+            ("vacancies", 17, "holds 18 vacancies, the summary says 17"),
+            (
+                "displacements",
+                31,
+                "holds 30 displacements, the summary says 31",
+            ),
+            (
+                "pka_count",
+                11,
+                "holds 12 primary knock-on atoms, the summary says 11",
+            ),
+        ] {
+            let mut json: serde_json::Value = serde_json::from_str(SUMMARY).unwrap();
+            if key == "pka_count" {
+                json["results"]["damage"]["nrt"]["pka_count"] = serde_json::json!(value);
+            } else {
+                json["results"]["damage"]["cascade"][key] = serde_json::json!(value);
+            }
+            let other: Summary = serde_json::from_value(json).unwrap();
+            let e = check_damage_by_element(Path::new("/never/written"), &other, &by_element())
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(complaint), "{e}");
+            assert!(e.contains("damage_by_element_profile.csv"), "{e}");
+        }
+    }
+
+    #[test]
+    fn note_names_the_defects_outside_the_depth_grid() {
+        let s = summary();
+        let with = note(
+            &s,
+            &depth(),
+            Some(&ions()),
+            Some(&split()),
+            Some(&by_element()),
+        );
+        assert!(
+            with.iter().any(|item| item.contains(
+                "VACANCY.txt: 3 primary knock-on atoms and 3 vacancies lie outside the depth grid \
+             (the underflow and overflow rows of `damage_by_element_profile.csv`)"
+            )),
+            "{with:?}"
+        );
+        // Nothing outside the grid: no note about it.
+        let inside: Vec<_> = by_element()
+            .into_iter()
+            .map(|mut b| {
+                if b.per_nm.is_none() {
+                    b.counts.iter_mut().for_each(|c| *c = 0);
+                }
+                b
+            })
+            .collect();
+        assert!(!note(&s, &depth(), None, None, Some(&inside))
+            .iter()
+            .any(|item| item.contains("outside the depth grid")));
     }
 
     #[test]
@@ -1709,7 +2267,7 @@ mod tests {
         let s = summary();
         let d = depth();
         let sp = split();
-        let with = note(&s, &d, Some(&ions()), Some(&sp));
+        let with = note(&s, &d, Some(&ions()), Some(&sp), Some(&by_element()));
         let named = |file: &str| with.iter().any(|item| item.contains(file));
         for file in [
             VACANCY_FILE,
@@ -1724,7 +2282,7 @@ mod tests {
             note.iter()
                 .any(|item| item.contains(file) && item.contains("not written"))
         };
-        assert!(!omitted(&with, LATERAL_FILE) && omitted(&with, VACANCY_FILE));
+        assert!(!omitted(&with, LATERAL_FILE) && !omitted(&with, VACANCY_FILE));
         assert!(
             !omitted(&with, IONIZ_FILE),
             "a run with the split profile writes IONIZ.txt: {with:?}"
@@ -1735,12 +2293,17 @@ mod tests {
             "IONIZ.txt: ionization of .10000E+01 eV per ion by ions and .00000E+00 eV per ion \
              by recoils lies outside the depth grid"
         )));
-        // A run made before the split was recorded leaves the file out.
-        let without = note(&s, &d, None, None);
+        // A run made before the split was recorded leaves the file out, and
+        // so does one made before the defects were tallied per element.
+        let without = note(&s, &d, None, None, None);
         assert!(omitted(&without, IONIZ_FILE));
         assert!(without
             .iter()
             .any(|item| item.contains("energy_split_profile.csv")));
+        assert!(omitted(&without, VACANCY_FILE));
+        assert!(without
+            .iter()
+            .any(|item| item.contains("damage_by_element_profile.csv")));
         // Nothing outside the grid: no note about it.
         let inside: Vec<_> = sp
             .iter()
@@ -1749,7 +2312,7 @@ mod tests {
                 ..*b
             })
             .collect();
-        assert!(!note(&s, &d, None, Some(&inside))
+        assert!(!note(&s, &d, None, Some(&inside), None)
             .iter()
             .any(|item| item.contains("outside the depth grid")));
         assert!(
@@ -1763,7 +2326,7 @@ mod tests {
             .iter()
             .any(|item| item.contains("1 beam particles left through a lateral face")));
 
-        let without = note(&s, &d, None, None);
+        let without = note(&s, &d, None, None, None);
         assert!(without
             .iter()
             .any(|item| item.contains(BACKSCAT_FILE) && item.contains(TRANSMIT_FILE)));
@@ -1776,7 +2339,7 @@ mod tests {
     fn note_names_the_stopped_primaries_beyond_the_depth_grid() {
         let mut d = depth();
         d[2].stopped = 7;
-        let with = note(&summary(), &d, None, None);
+        let with = note(&summary(), &d, None, None, None);
         assert!(with
             .iter()
             .any(|item| item.contains("7 stopped primaries lie beyond the depth grid")));
@@ -1919,6 +2482,19 @@ mod tests {
             (0.5, "0.5"),
         ] {
             assert_eq!(percent(x), text, "{x}");
+        }
+        // The per-ion totals of the `VACANCY.txt` header: five significant
+        // digits in plain decimal notation, trailing zeros dropped.
+        for (x, text) in [
+            (940.0, "940"),
+            (940.123, "940.12"),
+            (1077.0, "1077"),
+            (137.0, "137"),
+            (0.000123456, "0.00012346"),
+            (0.3, "0.3"),
+            (0.0, "0"),
+        ] {
+            assert_eq!(plain(x), text, "{x}");
         }
     }
 
