@@ -207,7 +207,7 @@ def test_damage_by_element_arrays_equal_the_csv(cli, example, tmp_path):
     head, rows = read_csv(tmp_path / "damage_by_element_profile.csv")
     by, knock_ons = res.damage_by_element, res.primary_knock_ons
     species = res.summary()["results"]["escapes"]["species"]
-    assert list(by) == [s["symbol"] for s in species]
+    assert list(by) == [s["species"] for s in species]
     body = rows[:-2]
     ncols = (len(head) - 2) // 2
 
@@ -219,9 +219,9 @@ def test_damage_by_element_arrays_equal_the_csv(cli, example, tmp_path):
         return counts, dens, edge
 
     for s in species:
-        entry = by[s["symbol"]]
-        assert (entry["species"], entry["z"], entry["beam"]) == (
-            s["species"], s["z"], s["beam"])
+        entry = by[s["species"]]
+        assert (entry["species"], entry["symbol"], entry["z"], entry["beam"]) == (
+            s["species"], s["symbol"], s["z"], s["beam"])
         for kind in ("displacements", "vacancies", "interstitials", "replacements"):
             hist = entry[kind]
             if s["beam"]:
@@ -241,10 +241,33 @@ def test_damage_by_element_arrays_equal_the_csv(cli, example, tmp_path):
     # Summed over the elements, the vacancies are the all-element profile,
     # and the knock-ons add up to the summary's count.
     vacancies = res.vacancies.counts.astype(np.int64)
-    assert sum(by[s["symbol"]]["vacancies"].counts.astype(np.int64)
+    assert sum(by[s["species"]]["vacancies"].counts.astype(np.int64)
                for s in species if not s["beam"]).tolist() == vacancies.tolist()
     assert knock_ons.counts.sum() + knock_ons.underflow + knock_ons.overflow == (
         res.summary()["results"]["damage"]["nrt"]["pka_count"])
+
+
+def test_damage_by_element_keeps_beam_and_target_of_the_same_element(cli, tmp_path):
+    example = tmp_path / "si_5keV_si.toml"
+    example.write_text((EXAMPLES / "b_5keV_si.toml").read_text().replace(
+        'ion = "B"', 'ion = "Si"'))
+    out = tmp_path / "cli"
+    run_cli(cli, example, out)
+    by = python_run(example).damage_by_element
+
+    assert list(by) == [0, 1]
+    assert (by[0]["symbol"], by[0]["beam"]) == ("Si", True)
+    assert (by[1]["symbol"], by[1]["beam"]) == ("Si", False)
+    for kind in ("displacements", "vacancies", "interstitials", "replacements"):
+        beam = by[0][kind]
+        assert beam.counts.sum() == beam.underflow == beam.overflow == 0
+
+    head, rows = read_csv(out / "damage_by_element_profile.csv")
+    i = head.index("vacancies_1_Si")
+    target = by[1]["vacancies"]
+    np.testing.assert_array_equal(target.counts, [int(row[i]) for row in rows[:-2]])
+    assert (target.underflow, target.overflow) == (int(rows[-2][i]), int(rows[-1][i]))
+    assert target.counts.sum() > 0
 
 
 def test_per_ion_false_has_no_ions():

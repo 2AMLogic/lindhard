@@ -1156,8 +1156,8 @@ With `physics.follow_recoils = false` the `replacements_*` columns are zero
 and each element's vacancies are its primary knock-ons.
 
 The Python `RunResult.damage_by_element` holds the same profiles as
-`Histogram`s, keyed by element symbol, and `RunResult.primary_knock_ons` the
-knock-ons.
+`Histogram`s, keyed by species index, with the element symbol in each entry.
+`RunResult.primary_knock_ons` holds the knock-ons.
 
 ### `energy_profile.csv`
 
