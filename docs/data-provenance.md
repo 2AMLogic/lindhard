@@ -666,6 +666,17 @@ line. The sentences on phonons that keep `PHONON.txt` out of the export are
 quoted from pp. 9-26, 9-27 and 9-34 of the same file. The `IONIZ.txt`
 listing in the format guide comes from a lindhard run.
 
+For `VACANCY.txt` (#1047) the same file was read again on 2026-12-22, with
+the same SHA-256. The format guide quotes the header and units lines and
+one data row of Table 9-16 (p. 9-30),
+`700100.E-04  1198.08E-05  1744.28E-04  0000.00E+00  0000.00E+00`,
+published table data like the lines above, and the sentence of p. 9-30
+that defines the second column. The `VACANCY.txt` fixture test keeps the
+layout of that table: its header lines, the note on the second column, the
+column titles and the eleven-column fields. The run behind that fixture is
+synthetic, and the `VACANCY.txt` listing in the format guide comes from a
+lindhard run.
+
 ## Tuning factor sets (opt-in, #80)
 
 `[physics] tuning = "<set>"` selects a named, versioned set of

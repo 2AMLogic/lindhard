@@ -187,17 +187,18 @@ fn writes_what_the_run_holds_and_names_the_rest() {
     let err = text(&o);
     assert!(
         err.contains(&format!(
-            "{}: wrote RANGE.TXT, LATERAL.txt, IONIZ.txt, BACKSCAT.txt, TRANSMIT.txt\n",
+            "{}: wrote RANGE.TXT, LATERAL.txt, IONIZ.txt, VACANCY.txt, BACKSCAT.txt, TRANSMIT.txt\n",
             dir.display()
         )),
         "{err}"
     );
     let note = err.split_once("note: left out").expect("one note").1;
-    for file in ["VACANCY.txt", "PHONON.txt", "SPUTTER.txt"] {
+    for file in ["PHONON.txt", "SPUTTER.txt"] {
         assert!(note.contains(&format!("{file}: not written")), "{note}");
         assert!(!dir.join(file).exists(), "{file} must not exist");
     }
     assert!(!note.contains("IONIZ.txt: not written"), "{note}");
+    assert!(!note.contains("VACANCY.txt: not written"), "{note}");
     assert!(note.contains("recoil-atom columns"), "{note}");
     assert!(dir.join("LATERAL.txt").is_file());
     assert!(!note.contains("Ion Lateral Range"), "{note}");
@@ -351,6 +352,162 @@ fn writes_what_the_run_holds_and_names_the_rest() {
             && note.contains("`energy_split_profile.csv`"),
         "{note}"
     );
+
+    // VACANCY.txt: the lines of Table 9-16 (p. 9-30) and one row per depth
+    // bin, the primary knock-ons of the ion and the vacancies of the one
+    // target element per ion per Å: the run's per nm divided by ten.
+    let vacancy = std::fs::read_to_string(dir.join("VACANCY.txt")).unwrap();
+    assert!(vacancy.starts_with("====== B into Ni =======\n"));
+    assert!(vacancy.ends_with('\n') && !vacancy.contains('\r'));
+    for line in [
+        "  Ion and Target VACANCY production\n",
+        " See file :  summary.json for calculation data\n",
+        " Ion    =  B   Energy = 5    keV\n",
+        "===========================================\n",
+        &format!(
+            " Total Ions calculated = {}\n",
+            s["results"]["histories"].as_u64().unwrap()
+        ),
+        "!! NOTE : 2nd Column below is number of Primary Knock-Ons !!\n",
+        "  ( PKO are number of Target Atoms Recoiling from the Ion.)\n",
+        "==========================================================\n",
+        "  Table Units are  >>>> Vacancies / (Angstrom \u{2013} Ion)  <<<<\n",
+        "==========================================================\n",
+        "   DEPTH          B            Ni\n",
+        "   (Ang.)     Knock-Ons    Vacancies\n",
+        "-----------  -----------  -----------\n",
+    ] {
+        assert!(vacancy.contains(line), "{line}");
+    }
+    // The three per-ion totals are the summary's cascade counts.
+    let cascade = &s["results"]["damage"]["cascade"];
+    let histories = s["results"]["histories"].as_u64().unwrap() as f64;
+    for (label, key) in [
+        ("Total Target Vacancies     = ", "vacancies"),
+        ("Total Target Displacements = ", "displacements"),
+        ("Total Target Replacement Collisions = ", "replacements"),
+    ] {
+        let line = vacancy
+            .lines()
+            .find(|l| l.starts_with(&format!(" {label}")))
+            .unwrap();
+        let value: f64 = line
+            .trim_start_matches(&format!(" {label}"))
+            .trim_end_matches(" /Ion")
+            .parse()
+            .unwrap();
+        assert!(
+            (value - cascade[key].as_u64().unwrap() as f64 / histories).abs()
+                <= 1e-4 * value.max(1e-9),
+            "{line}"
+        );
+    }
+    let (elements, rows) = vacancy_rows(&dir);
+    assert_eq!(elements, ["Ni"], "one column per target element");
+    let csv = by_element_rows(&dir);
+    assert_eq!(rows.len(), 8, "one row per depth bin");
+    assert_eq!(rows.len(), csv.len());
+    for ((depth, values), (hi_nm, densities)) in rows.iter().zip(&csv) {
+        assert!(
+            (depth - hi_nm * 10.0).abs() < 1e-9,
+            "{depth} Å for bin ending at {hi_nm} nm"
+        );
+        assert_eq!(values.len(), 2, "{values:?}");
+        // Five significant digits against the run's own file: the knock-ons
+        // and the vacancies of each element, per Å.
+        for (shown, want) in values.iter().zip(densities) {
+            assert!(
+                (shown - want / 10.0).abs() <= 1e-4 * want / 10.0,
+                "{shown} vs {want}"
+            );
+        }
+    }
+    // The grid ends inside the range: the knock-ons and vacancies beyond it
+    // are in no row, and the note counts them.
+    assert!(!vacancy.contains("inf"), "the overflow is not a row");
+    assert!(
+        note.contains("VACANCY.txt:")
+            && note.contains("primary knock-on atoms")
+            && note.contains("lie outside the depth grid")
+            && note.contains("`damage_by_element_profile.csv`"),
+        "{note}"
+    );
+}
+
+/// The `VACANCY.txt` table of `dir`: the element symbols of its vacancy
+/// columns, and each row parsed back, the depth in Å followed by the primary
+/// knock-ons and then the vacancies of each element, per Å per ion.
+fn vacancy_rows(dir: &Path) -> (Vec<String>, Vec<(f64, Vec<f64>)>) {
+    let text = std::fs::read_to_string(dir.join("VACANCY.txt")).unwrap();
+    let mut lines = text.lines();
+    let titles = lines
+        .by_ref()
+        .skip_while(|l| !l.starts_with("   DEPTH"))
+        .take(3)
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    assert!(
+        titles[1].split_whitespace().collect::<Vec<_>>()[2..]
+            .iter()
+            .all(|t| *t == "Vacancies"),
+        "{}",
+        titles[1]
+    );
+    let elements: Vec<String> = titles[0]
+        .split_whitespace()
+        .skip(2)
+        .map(str::to_string)
+        .collect();
+    assert!(
+        titles[2].starts_with("-----------  -----------"),
+        "{}",
+        titles[2]
+    );
+    let rows = lines
+        .take_while(|l| !l.is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            assert!(f.iter().all(|x| is_e_format(x)), "{l}");
+            assert_eq!(f.len(), 2 + elements.len(), "{l}");
+            (
+                f[0].parse().unwrap(),
+                f[1..].iter().map(|x| x.parse().unwrap()).collect(),
+            )
+        })
+        .collect();
+    (elements, rows)
+}
+
+/// For each finite row of `damage_by_element_profile.csv`, the bin's deeper
+/// edge in nm and the primary knock-ons and the vacancies of each target
+/// element per ion per nm.
+fn by_element_rows(dir: &Path) -> Vec<(f64, Vec<f64>)> {
+    let text = std::fs::read_to_string(dir.join("damage_by_element_profile.csv")).unwrap();
+    let header: Vec<&str> = text.lines().next().unwrap().split(',').collect();
+    let wanted: Vec<String> = std::iter::once("primary_knock_ons".to_string())
+        .chain(
+            header
+                .iter()
+                .filter(|c| c.starts_with("vacancies_") && !c.ends_with("_per_ion_per_nm"))
+                .map(|c| c.to_string()),
+        )
+        .map(|c| format!("{c}_per_ion_per_nm"))
+        .collect();
+    let picked: Vec<usize> = wanted
+        .iter()
+        .map(|w| header.iter().position(|h| *h == w).unwrap())
+        .collect();
+    text.lines()
+        .skip(1)
+        .filter(|l| !l.contains("inf"))
+        .map(|l| {
+            let f: Vec<&str> = l.split(',').collect();
+            (
+                f[1].parse().unwrap(),
+                picked.iter().map(|&k| f[k].parse().unwrap()).collect(),
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -364,6 +521,7 @@ fn export_is_a_function_of_the_run_directory() {
         "RANGE.TXT",
         "LATERAL.txt",
         "IONIZ.txt",
+        "VACANCY.txt",
         "BACKSCAT.txt",
         "TRANSMIT.txt",
     ];
@@ -399,7 +557,7 @@ fn a_run_without_per_ion_leaves_out_the_kinetics_files_and_removes_stale_ones() 
         "the stale file is removed"
     );
     assert!(!dir.join("TRANSMIT.txt").exists());
-    assert_eq!(srim_files(&dir), ["IONIZ.txt", "RANGE.TXT"]);
+    assert_eq!(srim_files(&dir), ["IONIZ.txt", "RANGE.TXT", "VACANCY.txt"]);
     let err = text(&o);
     assert!(
         err.contains("BACKSCAT.txt, TRANSMIT.txt: not written"),
@@ -433,12 +591,115 @@ fn a_run_made_before_the_energy_profile_was_split_leaves_out_ioniz_txt() {
     assert!(dir.join("RANGE.TXT").is_file());
     let err = text(&o);
     assert!(
-        err.contains("wrote RANGE.TXT, LATERAL.txt, BACKSCAT.txt"),
+        err.contains("wrote RANGE.TXT, LATERAL.txt, VACANCY.txt, BACKSCAT.txt"),
         "{err}"
     );
     assert!(err.contains("IONIZ.txt: not written"), "{err}");
     assert!(err.contains("`energy_split_profile.csv`"), "{err}");
     assert!(!err.contains("lies outside the depth grid"), "{err}");
+}
+
+#[test]
+fn a_run_made_before_the_defects_were_tallied_per_element_leaves_out_vacancy_txt() {
+    let dir = scratch("export-no-by-element");
+    assert!(run(&dir, &film(true), 2).status.success());
+    assert!(export(&dir).status.success());
+    assert!(dir.join("VACANCY.txt").is_file());
+
+    // The directory of a run made before the per-element profile existed:
+    // its summary lists none and the file is not there.
+    std::fs::remove_file(dir.join("damage_by_element_profile.csv")).unwrap();
+    let mut s = summary(&dir);
+    s["files"]
+        .as_object_mut()
+        .unwrap()
+        .remove("damage_by_element");
+    std::fs::write(dir.join("summary.json"), serde_json::to_string(&s).unwrap()).unwrap();
+    let o = export(&dir);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        !dir.join("VACANCY.txt").exists(),
+        "the stale file is removed"
+    );
+    assert!(dir.join("RANGE.TXT").is_file());
+    let err = text(&o);
+    assert!(
+        err.contains("wrote RANGE.TXT, LATERAL.txt, IONIZ.txt, BACKSCAT.txt"),
+        "{err}"
+    );
+    assert!(err.contains("VACANCY.txt: not written"), "{err}");
+    assert!(err.contains("`damage_by_element_profile.csv`"), "{err}");
+}
+
+#[test]
+fn a_per_element_profile_that_is_not_the_run_s_is_refused() {
+    let dir = scratch("export-other-by-element");
+    assert!(run(&dir, &film(true), 2).status.success());
+    let path = dir.join("damage_by_element_profile.csv");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let header: Vec<&str> = original.lines().next().unwrap().split(',').collect();
+    let n = header.len() / 2 - 1;
+    // The last count column and its density: the primary knock-ons.
+    let (count, density) = (n + 1, 2 * n + 1);
+    assert_eq!(header[count], "primary_knock_ons");
+
+    // The first body row with primary knock-ons, doubled: the densities
+    // still agree with their counts, but the file no longer adds up to
+    // the `pka_count` of the summary, as a file from another run would not.
+    let mut lines: Vec<String> = original.lines().map(str::to_string).collect();
+    let row = 1 + lines
+        .iter()
+        .skip(1)
+        .position(|l| l.split(',').nth(count).is_some_and(|c| c != "0"))
+        .expect("a row with knock-ons");
+    let mut f: Vec<String> = lines[row].split(',').map(str::to_string).collect();
+    f[count] = (2 * f[count].parse::<u64>().unwrap()).to_string();
+    f[density] = (2.0 * f[density].parse::<f64>().unwrap()).to_string();
+    lines[row] = f.join(",");
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let o = export(&dir);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("primary knock-on atoms, the summary says"),
+        "{}",
+        text(&o)
+    );
+    assert!(srim_files(&dir).is_empty(), "nothing is written");
+
+    // A missing row.
+    std::fs::write(
+        &path,
+        original.lines().take(4).collect::<Vec<_>>().join("\n") + "\n",
+    )
+    .unwrap();
+    let o = export(&dir);
+    assert!(!o.status.success());
+    assert!(text(&o).contains("expected 8 bins"), "{}", text(&o));
+
+    // A density that disagrees with its count.
+    let mut lines: Vec<String> = original.lines().map(str::to_string).collect();
+    let mut f: Vec<String> = lines[1].split(',').map(str::to_string).collect();
+    let last = f.len() - 1;
+    f[last] = "1000000".to_string();
+    lines[1] = f.join(",");
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let o = export(&dir);
+    assert!(!o.status.success());
+    assert!(
+        text(&o).contains(&format!("density 1000000 in column {}", last + 1)),
+        "{}",
+        text(&o)
+    );
+
+    // A listed file that is missing makes the output set incomplete.
+    std::fs::remove_file(&path).unwrap();
+    let o = export(&dir);
+    assert!(!o.status.success());
+    assert!(
+        text(&o).contains("listed in summary.json but not readable"),
+        "{}",
+        text(&o)
+    );
 }
 
 #[test]
@@ -556,6 +817,38 @@ fn a_layered_run_without_escapes_writes_empty_kinetics_files() {
     // everything deeper, is not a row even when it is empty.
     assert_eq!(range_rows(&dir).len(), 149);
     assert!(range.contains(" Ion Lateral Range =     95.68 A   Straggling =     96.47 A"));
+
+    // VACANCY.txt of the compound target: the knock-ons of As, then one
+    // vacancy column per target element, Si and O, and a row for each of
+    // the 150 finite bins.
+    let vacancy = std::fs::read_to_string(dir.join("VACANCY.txt")).unwrap();
+    assert!(vacancy.starts_with("====== As into SiO2/Si =======\n"));
+    assert!(vacancy.contains(" Ion    = As   Energy = 50   keV\n"));
+    assert!(
+        vacancy.contains(
+            "\n   DEPTH          As           Si           O\n   (Ang.)     Knock-Ons    Vacancies    Vacancies\n-----------  -----------  -----------  -----------\n"
+        ),
+        "{vacancy}"
+    );
+    let (elements, rows) = vacancy_rows(&dir);
+    assert_eq!(elements, ["Si", "O"]);
+    let csv = by_element_rows(&dir);
+    assert_eq!(rows.len(), 150, "one row per finite depth bin");
+    assert_eq!(rows.len(), csv.len());
+    for ((depth, values), (hi_nm, want)) in rows.iter().zip(&csv) {
+        assert!((depth - hi_nm * 10.0).abs() < 1e-9, "{depth} vs {hi_nm}");
+        for (shown, want) in values.iter().zip(want) {
+            assert!(
+                (shown - want / 10.0).abs() <= 1e-4 * want / 10.0,
+                "{shown} vs {want}"
+            );
+        }
+    }
+    // Both elements of the compound layer are displaced, so both columns
+    // carry vacancies.
+    for k in 1..=2 {
+        assert!(rows.iter().any(|(_, v)| v[k] > 0.0), "column {k}");
+    }
 
     // Losing only empty tail bins preserves the stopped total. Refuse the
     // truncation before replacing any output that the previous export wrote.

@@ -283,6 +283,7 @@ fn dual_pearson_rejects_thin_histograms() {
 
 mod common;
 use common::si;
+use common::sio2;
 use common::with_threads;
 use common::zbl_si_table as table;
 
@@ -641,5 +642,177 @@ fn nrt_depth_profile_is_bit_identical_across_threads() {
             r1.damage.kinchin_pease_histogram, r.damage.kinchin_pease_histogram,
             "{t} threads"
         );
+    }
+}
+
+/// A compound target with cascades: B at 5 keV into 8 nm of SiO2 on a
+/// silicon substrate, with every species of the run but the beam displaced.
+fn run_compound(threads: usize) -> IonReport {
+    let stack = Stack::new(vec![(sio2(), 8.0 * NM)], Some(si())).unwrap();
+    let (r, _) = run_ion(&stack, 5, 5e3, 400, 2.0, threads);
+    r
+}
+
+/// Summed over the species, each per-element defect profile is the
+/// all-element histogram of `DamageReport`, bin by bin and in the underflow
+/// and overflow; per species, `vacancies = displacements - replacements`; the
+/// primary knock-ons add up to `pka_count`; and the beam has no defects.
+fn assert_defects_by_element(r: &IonReport) {
+    let d = &r.damage;
+    let e = d.by_element.as_ref().expect("per-element defects");
+    assert_eq!(
+        e.species.len(),
+        r.species_z.len(),
+        "one entry per species index"
+    );
+    for (s, (i, &z)) in e.species.iter().zip(r.species_z.iter().enumerate()) {
+        assert_eq!((s.species, s.z, s.beam), (i, z, i == 0));
+        for h in [
+            &s.displacements,
+            &s.vacancies,
+            &s.interstitials,
+            &s.replacements,
+        ] {
+            assert_eq!(h.binning, d.vacancy_histogram.binning);
+        }
+        for ((v, &disp), &rep) in s
+            .vacancies
+            .counts
+            .iter()
+            .zip(&s.displacements.counts)
+            .zip(&s.replacements.counts)
+        {
+            assert_eq!(*v, disp - rep, "species {i}");
+        }
+        assert_eq!(
+            (s.vacancies.underflow, s.vacancies.overflow),
+            (
+                s.displacements.underflow - s.replacements.underflow,
+                s.displacements.overflow - s.replacements.overflow
+            )
+        );
+    }
+    let beam = &e.species[0];
+    for h in [
+        &beam.displacements,
+        &beam.vacancies,
+        &beam.interstitials,
+        &beam.replacements,
+    ] {
+        assert_eq!(h.total(), 0, "the beam is never a displaced target atom");
+    }
+    let bins = d.vacancy_histogram.counts.len();
+    for i in 0..bins {
+        for (f, all) in [
+            (0, &d.vacancy_histogram),
+            (1, &d.interstitial_histogram),
+            (2, &d.replacement_histogram),
+        ] {
+            let sum: u64 = e
+                .species
+                .iter()
+                .map(|s| match f {
+                    0 => s.vacancies.counts[i],
+                    1 => s.interstitials.counts[i],
+                    _ => s.replacements.counts[i],
+                })
+                .sum();
+            assert_eq!(sum, all.counts[i], "bin {i}, defect {f}");
+        }
+    }
+    for (all, f) in [
+        (&d.vacancy_histogram, 0),
+        (&d.interstitial_histogram, 1),
+        (&d.replacement_histogram, 2),
+    ] {
+        let (mut under, mut over) = (0, 0);
+        for s in &e.species {
+            let h = match f {
+                0 => &s.vacancies,
+                1 => &s.interstitials,
+                _ => &s.replacements,
+            };
+            under += h.underflow;
+            over += h.overflow;
+        }
+        assert_eq!((under, over), (all.underflow, all.overflow), "defect {f}");
+    }
+    let displaced: u64 = e.species.iter().map(|s| s.displacements.total()).sum();
+    assert_eq!(displaced, d.cascade.displacements);
+    assert_eq!(e.knock_on_histogram.binning, d.vacancy_histogram.binning);
+    assert_eq!(e.knock_on_histogram.total(), d.nrt.pka_count);
+}
+
+#[test]
+fn defects_are_kept_per_element() {
+    // SiO2 on Si: the species are the beam, Si and O.
+    let r = run_compound(2);
+    assert_eq!(r.species_z, vec![5, 14, 8]);
+    assert_defects_by_element(&r);
+    let e = r.damage.by_element.as_ref().unwrap();
+    for s in &e.species[1..] {
+        assert!(
+            s.displacements.total() > 0 && s.vacancies.total() > 0,
+            "{s:?}"
+        );
+    }
+    // The O vacancies and the Si vacancies are two different profiles.
+    let (si_profile, o_profile) = (&e.species[1], &e.species[2]);
+    assert_ne!(si_profile.vacancies.counts, o_profile.vacancies.counts);
+    assert!(e.knock_on_histogram.total() > 0);
+    // A self-ion cascade counts replacements of the target species.
+    let (self_ion, _) = run_ion(&Stack::semi_infinite(si()), 14, 2e3, 100, 15.0, 2);
+    assert_defects_by_element(&self_ion);
+    let e = self_ion.damage.by_element.as_ref().unwrap();
+    assert!(e.species[1].replacements.total() > 0);
+    // Only the PKAs, with no cascades: nothing replaces a displaced atom,
+    // so the vacancies of each element are its knock-ons, and each recoil
+    // rests where it was created, as an interstitial.
+    let pka = run_pka_only(2);
+    assert_defects_by_element(&pka);
+    let e = pka.damage.by_element.as_ref().unwrap();
+    for s in &e.species {
+        assert_eq!(s.replacements.total(), 0);
+        assert_eq!(s.vacancies.counts, s.displacements.counts);
+        assert_eq!(s.interstitials.counts, s.displacements.counts);
+    }
+    let vacancies: u64 = e.species.iter().map(|s| s.vacancies.total()).sum();
+    assert_eq!(vacancies, e.knock_on_histogram.total());
+    // The same on the elemental film and the deep implant that overflow.
+    let film = Stack::new(vec![(si(), 20.0 * NM)], None).unwrap();
+    assert_defects_by_element(&run_ion(&film, 5, 5e3, 400, 2.0, 2).0);
+    let deep = run_ion(&Stack::semi_infinite(si()), 5, 4e4, 100, 2.0, 2).0;
+    assert_defects_by_element(&deep);
+    assert!(
+        deep.damage
+            .by_element
+            .as_ref()
+            .unwrap()
+            .knock_on_histogram
+            .overflow
+            > 0
+    );
+}
+
+#[test]
+fn saved_ion_reports_without_per_element_defects_are_readable() {
+    let report = run_compound(1);
+    let mut legacy = serde_json::to_value(&report).unwrap();
+    assert!(legacy["damage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("by_element")
+        .is_some());
+    let restored: IonReport = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(restored.damage.by_element.is_none());
+    assert_eq!(serde_json::to_value(restored).unwrap(), legacy);
+}
+
+#[test]
+fn defects_by_element_are_bit_identical_across_threads() {
+    let r1 = run_compound(1);
+    for t in [2, 4] {
+        let r = run_compound(t);
+        assert_eq!(r1.damage.by_element, r.damage.by_element, "{t} threads");
     }
 }

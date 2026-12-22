@@ -1133,6 +1133,32 @@ depth grid. `vacancies` is displacements minus replacements. The last row,
 with `depth_hi_nm = inf`, holds everything deeper than the grid (empty
 densities). The totals equal `results.damage.cascade`.
 
+### `damage_by_element_profile.csv`
+
+`depth_lo_nm,depth_hi_nm,` then for each target element, named
+`<count>_<species>_<symbol>` as `vacancies_1_Si`, the four count columns
+`displacements`, `vacancies`, `interstitials` and `replacements`, then
+`primary_knock_ons`, then the same per incident ion per nm
+(`*_per_ion_per_nm`): the cascade defect counts of `damage_profile.csv` kept
+apart per target element, and the primary knock-on atoms (target atoms
+displaced by a beam particle) of every element, on the depth grid. `<species>`
+is the species index of `results.escapes.species`; the beam species has no
+columns, as a beam particle is never a displaced target atom. A replacement
+belongs to the element of the atom whose site was filled. The body is
+followed by an `underflow` row (`depth_lo_nm = -inf`) and an `overflow` row
+(`depth_hi_nm = inf`) with empty densities. In every row, a defect's columns
+summed over the elements are that column of `damage_profile.csv`
+(`vacancies`, `interstitials`, `replacements`), the overflow row matching the
+last row of that file; `displacements` summed over the elements and all rows
+is `results.damage.cascade.displacements`, and `primary_knock_ons` over all
+rows is `results.damage.nrt.pka_count`. The tally is always on: no input key.
+With `physics.follow_recoils = false` the `replacements_*` columns are zero
+and each element's vacancies are its primary knock-ons.
+
+The Python `RunResult.damage_by_element` holds the same profiles as
+`Histogram`s, keyed by element symbol, and `RunResult.primary_knock_ons` the
+knock-ons.
+
 ### `energy_profile.csv`
 
 `depth_lo_nm,depth_hi_nm,electronic_ev,lattice_ev,recoil_ev,` then the same
@@ -1778,7 +1804,7 @@ behind each line, is in [SRIM-style export format](srim-export-format.md).
 | `BACKSCAT.txt` | Table 9-9 | with `tally.per_ion = true` | `ions.csv`, rows with fate `backscattered` |
 | `TRANSMIT.txt` | Table 9-10 | with `tally.per_ion = true` | `ions.csv`, rows with fate `transmitted` |
 | `LATERAL.txt` | Table 9-7 | with `tally.per_ion = true` | final positions of stopped primaries in `ions.csv`, grouped by depth |
-| `VACANCY.txt` | Table 9-16 | not today | vacancies are summed over the elements and knock-ons are not counted by depth |
+| `VACANCY.txt` | Table 9-16 | always, for a run that holds `damage_by_element_profile.csv` | `damage_by_element_profile.csv`: the primary knock-ons of the ion and the vacancies of each target element |
 | `IONIZ.txt` | Table 9-14 | always | `energy_split_profile.csv`: the electronic loss per ion by ions and by recoils |
 | `PHONON.txt` | Table 9-15 | not today | the lattice energy of a run is not the chapter's phonon energy ([SRIM-style export format](srim-export-format.md#phonontxt)) |
 | `SPUTTER.txt` | Tables 9-11 and 9-12 | not today | sputtered atoms are tallied as spectra, not one line per atom |
@@ -1792,7 +1818,10 @@ both fields are blank and the note names them. `IONIZ.txt` comes from
 `energy_split_profile.csv`; a run made before that file existed lists none
 in its summary, and the file is left out and named. Its rows are the depth
 bins: the ionization in the underflow and overflow rows of the CSV is in no
-row, and the note gives those energies per ion. `BACKSCAT.txt` and `TRANSMIT.txt` need
+row, and the note gives those energies per ion. `VACANCY.txt` comes from
+`damage_by_element_profile.csv` the same way: one row per depth bin, with the
+knock-ons and vacancies in the underflow and overflow rows in no row, which
+the note counts. `BACKSCAT.txt` and `TRANSMIT.txt` need
 `ions.csv`, which a run with `tally.per_ion = false` does not have; they hold
 beam particles only, and the note counts the target atoms that left through
 the back face, which are not recorded one by one. Stopped primaries beyond
@@ -1817,6 +1846,9 @@ the book's files are in Å):
 | `RANGE.TXT` | `Ion`, `Energy` | `input.beam.ion`, `input.beam.energy_ev` | keV = eV ÷ 1000 |
 | `IONIZ.txt` | `DEPTH (Ang)` | `energy_split_profile.csv` `depth_hi_nm` | Upper (deeper) edge in Å = nm × 10 |
 | `IONIZ.txt` | `IONIZ. by IONS`, `by RECOILS` | `energy_split_profile.csv` `electronic_by_ions_ev_per_ion_per_nm`, `electronic_by_recoils_ev_per_ion_per_nm` | per Å = per nm ÷ 10 |
+| `VACANCY.txt` | `DEPTH (Ang)` | `damage_by_element_profile.csv` `depth_hi_nm` | Upper (deeper) edge in Å = nm × 10 |
+| `VACANCY.txt` | `<ion> Knock-Ons`, `<El> Vacancies` | `damage_by_element_profile.csv` `primary_knock_ons_per_ion_per_nm`, `vacancies_<i>_<El>_per_ion_per_nm` | per Å = per nm ÷ 10 |
+| `VACANCY.txt` | `Total Target Vacancies`, `Total Target Displacements`, `Total Target Replacement Collisions` | `results.damage.cascade.vacancies`, `.displacements`, `.replacements` over `results.histories` | none; five significant digits |
 | `RANGE.TXT` | `TARGET MATERIAL` | `physics.target[]` | width Å = (`back_nm` − `front_nm`) × 10; atomic % = `atom_fraction` × 100; mass % from the standard atomic weights |
 | `BACKSCAT.txt`, `TRANSMIT.txt` | #1 | `ions.csv` `fate` | `backscattered` → `B`, `transmitted` → `T` |
 | | #2 `Ion Numb` | `index` | + 1 |

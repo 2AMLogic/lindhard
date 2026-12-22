@@ -71,9 +71,9 @@ pub use exposure::{
 };
 pub use hist::{Binning, BinningError, Histogram, WeightedHistogram};
 pub use ion::{
-    CascadeDefects, DamageReport, EnergyProfileReport, EnergySplitReport, EscapeReport, FaceEscape,
-    IonReport, IonTally, IonTallyConfig, LayerDamage, LayerRange, NrtDamage, RangeReport,
-    SpeciesEscape,
+    CascadeDefects, DamageReport, ElementDamageReport, EnergyProfileReport, EnergySplitReport,
+    EscapeReport, FaceEscape, IonReport, IonTally, IonTallyConfig, LayerDamage, LayerRange,
+    NrtDamage, RangeReport, SpeciesDefectProfile, SpeciesEscape,
 };
 pub use moments::{MomentSummary, Moments};
 pub use pearson::{type_iv_min_kurtosis, DualPearson, DualPearsonFit, PearsonError, PearsonIv};

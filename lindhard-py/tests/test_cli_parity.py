@@ -201,6 +201,52 @@ def test_energy_split_parts_sum_to_the_profiles(example):
         assert abs(a.overflow + b.overflow - w.overflow) <= 1e-9 * incident
 
 
+def test_damage_by_element_arrays_equal_the_csv(cli, example, tmp_path):
+    run_cli(cli, example, tmp_path)
+    res = python_run(example)
+    head, rows = read_csv(tmp_path / "damage_by_element_profile.csv")
+    by, knock_ons = res.damage_by_element, res.primary_knock_ons
+    species = res.summary()["results"]["escapes"]["species"]
+    assert list(by) == [s["symbol"] for s in species]
+    body = rows[:-2]
+    ncols = (len(head) - 2) // 2
+
+    def column(name):
+        j = head.index(name) - 2
+        counts = np.array([r[2 + j] for r in body], dtype=np.uint64)
+        dens = floats([r[2 + ncols + j] for r in body])
+        edge = (int(rows[-2][2 + j]), int(rows[-1][2 + j]))
+        return counts, dens, edge
+
+    for s in species:
+        entry = by[s["symbol"]]
+        assert (entry["species"], entry["z"], entry["beam"]) == (
+            s["species"], s["z"], s["beam"])
+        for kind in ("displacements", "vacancies", "interstitials", "replacements"):
+            hist = entry[kind]
+            if s["beam"]:
+                # The beam has no columns: it is never a displaced target atom.
+                assert hist.counts.sum() == 0 and hist.underflow == hist.overflow == 0
+                continue
+            counts, dens, edge = column(f"{kind}_{s['species']}_{s['symbol']}")
+            assert np.array_equal(hist.counts, counts), (s["symbol"], kind)
+            assert np.array_equal(hist.density, dens), (s["symbol"], kind)
+            assert (hist.underflow, hist.overflow) == edge
+            assert np.array_equal(hist.edges[:-1], floats([r[0] for r in body]))
+            assert np.array_equal(hist.edges[1:], floats([r[1] for r in body]))
+    counts, dens, edge = column("primary_knock_ons")
+    assert np.array_equal(knock_ons.counts, counts)
+    assert np.array_equal(knock_ons.density, dens)
+    assert (knock_ons.underflow, knock_ons.overflow) == edge
+    # Summed over the elements, the vacancies are the all-element profile,
+    # and the knock-ons add up to the summary's count.
+    vacancies = res.vacancies.counts.astype(np.int64)
+    assert sum(by[s["symbol"]]["vacancies"].counts.astype(np.int64)
+               for s in species if not s["beam"]).tolist() == vacancies.tolist()
+    assert knock_ons.counts.sum() + knock_ons.underflow + knock_ons.overflow == (
+        res.summary()["results"]["damage"]["nrt"]["pka_count"])
+
+
 def test_per_ion_false_has_no_ions():
     run = lh.Run.from_toml_file(EXAMPLES / "ar_1keV_cu.toml")
     t = run.tally
@@ -260,7 +306,8 @@ def test_write_failure_on_reused_dir_leaves_no_old_summary(tmp_path):
 
 def test_write_failed_summary_invalidation_changes_no_csv(tmp_path):
     names = ["depth_profile.csv", "lateral_profile.csv", "damage_profile.csv",
-             "energy_profile.csv", "energy_split_profile.csv", "escape_spectra.csv"]
+             "energy_profile.csv", "energy_split_profile.csv",
+             "damage_by_element_profile.csv", "escape_spectra.csv"]
     for n in names:
         (tmp_path / n).write_text("old")
     (tmp_path / "summary.json").mkdir()

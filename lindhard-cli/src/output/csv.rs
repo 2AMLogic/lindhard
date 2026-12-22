@@ -104,6 +104,79 @@ pub fn damage_csv(r: &IonReport) -> String {
     out
 }
 
+/// `damage_by_element_profile.csv`: the cascade defect counts of
+/// `damage_profile.csv` kept apart per target element, by depth, and the
+/// primary knock-on atoms by depth, on the same depth grid. One column group
+/// per target element, named `<count>_<species>_<symbol>` as the voxel
+/// tally's per-species columns are (`vacancies_1_Si`), with the species
+/// index of `results.escapes.species`; the beam species has no columns, as a
+/// beam particle is never a displaced target atom. The counts are summed over
+/// all histories, the `*_per_ion_per_nm` columns divide by the histories and
+/// the bin width. The body is followed by an `underflow` row
+/// (`depth_lo_nm = -inf`) and an `overflow` row (`depth_hi_nm = inf`) with
+/// empty densities. In every row the columns of a count, summed over the
+/// elements, are that count of `damage_profile.csv` (`vacancies`,
+/// `interstitials`, `replacements`) or `results.damage.cascade`
+/// (`displacements`), and the sum of `primary_knock_ons` over all rows is
+/// `results.damage.nrt.pka_count`. Returns `None` for saved reports that
+/// predate the per-element tally.
+pub fn damage_by_element_csv(r: &IonReport) -> Option<String> {
+    let e = r.damage.by_element.as_ref()?;
+    let n = r.histories;
+    let b = &e.knock_on_histogram.binning;
+    let w = b.width() / NM;
+    let mut columns: Vec<(String, &Histogram)> = Vec::new();
+    for s in e.species.iter().filter(|s| !s.beam) {
+        let tag = format!("{}_{}", s.species, symbol(s.z));
+        for (kind, h) in [
+            ("displacements", &s.displacements),
+            ("vacancies", &s.vacancies),
+            ("interstitials", &s.interstitials),
+            ("replacements", &s.replacements),
+        ] {
+            columns.push((format!("{kind}_{tag}"), h));
+        }
+    }
+    columns.push(("primary_knock_ons".to_string(), &e.knock_on_histogram));
+    let names: Vec<&str> = columns.iter().map(|(name, _)| name.as_str()).collect();
+    let densities: Vec<String> = names
+        .iter()
+        .map(|c| format!("{c}_per_ion_per_nm"))
+        .collect();
+    let mut out = String::from("depth_lo_nm,depth_hi_nm,");
+    out.push_str(&names.join(","));
+    out.push(',');
+    out.push_str(&densities.join(","));
+    out.push('\n');
+    for i in 0..b.bins {
+        write!(out, "{:?},{:?}", b.edge(i) / NM, b.edge(i + 1) / NM).unwrap();
+        for (_, h) in &columns {
+            write!(out, ",{}", h.counts[i]).unwrap();
+        }
+        for (_, h) in &columns {
+            write!(out, ",{:?}", density(h.counts[i], n, w)).unwrap();
+        }
+        out.push('\n');
+    }
+    write!(out, "-inf,{:?}", b.lo / NM).unwrap();
+    for (_, h) in &columns {
+        write!(out, ",{}", h.underflow).unwrap();
+    }
+    for _ in &columns {
+        out.push(',');
+    }
+    out.push('\n');
+    write!(out, "{:?},inf", b.hi / NM).unwrap();
+    for (_, h) in &columns {
+        write!(out, ",{}", h.overflow).unwrap();
+    }
+    for _ in &columns {
+        out.push(',');
+    }
+    out.push('\n');
+    Some(out)
+}
+
 /// `energy_profile.csv`: where the beam's energy went, by depth, on the depth
 /// grid of `damage_profile.csv`. `*_ev` columns are summed over all
 /// histories, eV; the `*_ev_per_ion_per_nm` columns divide by the histories

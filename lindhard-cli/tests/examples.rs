@@ -138,6 +138,7 @@ fn check_tally_outputs(out: &Path, s: &serde_json::Value, stem: &str) {
         "damage_profile",
         "energy_profile",
         "energy_split_profile",
+        "damage_by_element",
         "escape_spectra",
     ] {
         let name = s["files"][f].as_str().unwrap();
@@ -211,6 +212,116 @@ fn check_tally_outputs(out: &Path, s: &serde_json::Value, stem: &str) {
     assert_eq!(col_sum(&dmg, 2), c["vacancies"].as_u64().unwrap(), "{stem}");
     assert_eq!(col_sum(&dmg, 3), c["interstitials"].as_u64().unwrap());
     assert_eq!(col_sum(&dmg, 4), c["replacements"].as_u64().unwrap());
+    // The per-element defect profile keeps the elements apart: its header
+    // names the four defects of each target element and the primary
+    // knock-ons, its columns add up to `damage_profile.csv` row by row,
+    // and summed over the elements and every row they are the cascade
+    // counts and the `pka_count` of the summary. The beam species has no
+    // columns.
+    let by_element = csv("damage_by_element");
+    let mut lines = by_element.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    assert_eq!(
+        (&header[0], &header[1]),
+        (&"depth_lo_nm", &"depth_hi_nm"),
+        "{stem}"
+    );
+    let species = &e["species"];
+    let mut expected = Vec::new();
+    for sp in species
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|sp| sp["beam"] == false)
+    {
+        for kind in [
+            "displacements",
+            "vacancies",
+            "interstitials",
+            "replacements",
+        ] {
+            expected.push(format!(
+                "{kind}_{}_{}",
+                sp["species"].as_u64().unwrap(),
+                sp["symbol"].as_str().unwrap()
+            ));
+        }
+    }
+    expected.push("primary_knock_ons".to_string());
+    let columns = expected.len();
+    let bins = s["input"]["tally"]["depth_bins"].as_u64().unwrap() as usize;
+    let names: Vec<&str> = header[..2 + 2 * columns].to_vec();
+    let densities: Vec<String> = expected
+        .iter()
+        .map(|c| format!("{c}_per_ion_per_nm"))
+        .collect();
+    assert_eq!(names[2..2 + columns], expected, "{stem}: count columns");
+    assert_eq!(names[2 + columns..], densities, "{stem}: density columns");
+    assert_eq!(header.len(), 2 + 2 * columns, "{stem}");
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
+    assert_eq!(rows.len(), bins + 2, "{stem}: bins, underflow and overflow");
+    assert_eq!(rows[bins][0], "-inf", "{stem}");
+    assert_eq!(rows[bins + 1][1], "inf", "{stem}");
+    for row in &rows[bins..] {
+        assert!(
+            row[2 + columns..].iter().all(|f| f.is_empty()),
+            "{stem}: {row:?}"
+        );
+    }
+    // The body bins against `damage_profile.csv`, whose rows are the same
+    // bins followed by its overflow row; then every row against the summary.
+    let dmg_rows: Vec<Vec<&str>> = dmg
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').collect())
+        .collect();
+    assert_eq!(
+        dmg_rows.len(),
+        bins + 1,
+        "{stem}: bins and the overflow row"
+    );
+    let elements = species.as_array().unwrap().len() - 1;
+    let over = |row: &[&str], kind: usize| -> u64 {
+        (0..elements)
+            .map(|el| row[2 + 4 * el + kind].parse::<u64>().unwrap())
+            .sum()
+    };
+    for (row, all) in rows[..bins].iter().zip(&dmg_rows[..bins]) {
+        assert_eq!((row[0], row[1]), (all[0], all[1]), "{stem}: {row:?}");
+        for (kind, col) in [(1, 2), (2, 3), (3, 4)] {
+            assert_eq!(
+                over(row, kind),
+                all[col].parse::<u64>().unwrap(),
+                "{stem}: {row:?}"
+            );
+        }
+    }
+    for (kind, col) in [(1, 2), (2, 3), (3, 4)] {
+        assert_eq!(
+            over(&rows[bins + 1], kind),
+            dmg_rows[bins][col].parse::<u64>().unwrap(),
+            "{stem}: the overflow row"
+        );
+    }
+    let all_rows: u64 = rows.iter().map(|row| over(row, 1)).sum();
+    assert_eq!(all_rows, c["vacancies"].as_u64().unwrap(), "{stem}");
+    let knock_ons: u64 = rows
+        .iter()
+        .map(|row| row[1 + columns].parse::<u64>().unwrap())
+        .sum();
+    assert_eq!(knock_ons, d["nrt"]["pka_count"].as_u64().unwrap(), "{stem}");
+    // Densities are per ion per nm in the body rows.
+    let w = s["input"]["tally"]["depth_bin_nm"].as_f64().unwrap();
+    for row in &rows[..bins] {
+        for k in 0..columns {
+            let count: f64 = row[2 + k].parse().unwrap();
+            let density: f64 = row[2 + columns + k].parse().unwrap();
+            assert!(
+                (density - count / (n as f64 * w)).abs() <= 1e-12 * density.max(1e-9),
+                "{stem}: {row:?}"
+            );
+        }
+    }
     // The energy profiles are listed in the summary and sum to the budget.
     let en = csv("energy_profile");
     let f_sum = |col: usize| -> f64 {
@@ -374,6 +485,7 @@ fn output_is_byte_identical_across_thread_counts() {
                 "damage_profile.csv",
                 "energy_profile.csv",
                 "energy_split_profile.csv",
+                "damage_by_element_profile.csv",
                 "escape_spectra.csv",
             ],
         );

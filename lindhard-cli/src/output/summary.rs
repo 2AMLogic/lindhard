@@ -442,6 +442,10 @@ struct Files {
     #[serde(skip_serializing_if = "Option::is_none")]
     energy_split_profile: Option<&'static str>,
     nrt_profile: &'static str,
+    /// Absent from a report saved before the cascade defects were tallied
+    /// per element.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    damage_by_element: Option<&'static str>,
     escape_spectra: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     voxel_tally_csv: Option<&'static str>,
@@ -605,6 +609,11 @@ pub fn summary_json(
             energy_profile: ENERGY_FILE,
             energy_split_profile: report.energy.split.is_some().then_some(ENERGY_SPLIT_FILE),
             nrt_profile: NRT_FILE,
+            damage_by_element: report
+                .damage
+                .by_element
+                .is_some()
+                .then_some(DAMAGE_BY_ELEMENT_FILE),
             escape_spectra: ESCAPES_FILE,
             voxel_tally_csv: t.voxel.is_some().then_some(VOXEL_CSV_FILE),
             voxel_tally_vtk: t.voxel.is_some().then_some(VOXEL_VTK_FILE),
