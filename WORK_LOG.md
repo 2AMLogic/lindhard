@@ -10,6 +10,10 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-21
 
+- **PR #1052**: feat: split the energy profiles by ion and recoil; export IONIZ.txt
+- **PR #1053**: feat(electron): accept [[target.solids]] in electron inputs
+- **Issue #1048** (closed): Split the energy-by-depth profiles into ion and recoil parts, and write IONIZ.txt and PHONON.txt in export-srim
+- **Issue #1049** (closed): Electron runs on [[target.solids]]: TOML input for a laterally varying electron target
 - **PR #1050**: docs(roadmap): add the M3 high-fluence profile to the waiting table
 - **PR #1044**: docs: write the roadmap
 - **PR #1043**: build(deps): bump the cargo-minor-patch group across 1 directory with 2 updates

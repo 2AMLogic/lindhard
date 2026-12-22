@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-21T21:59:55Z (snapshot; compare against live labels)_
+_Generated: 2026-12-22T00:01:07Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -171,12 +171,13 @@ Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human 
 - **#162**: Source the PMMA optical ELF (Ritsko 1978) via a legitimate copy; ask operator about CXRO tables *(held)*
 - **#486**: [Epic #33] Digitize the measured points from the srim.org stopping plots (cited, flagged, count-checked) *(held)*
 - **#497**: [Epic #33] Digitize heavy-ion aggregate stopping plots (STOP<Z>xx / STOPxx<Z>) with cross-view dedup *(held)*
+- **#959**: First PyPI release: register the trusted publisher, tag, verify pip install on three platforms *(held)*
 
 ## Ready
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-_None._
+- **#1047**: Tally vacancies by target element and primary knock-ons by depth, and write VACANCY.txt in export-srim
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -190,22 +191,22 @@ Issues currently being built (`loom:building`).
 
 - **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
 - **#1046**: Share one run-reuse manifest between the ion helper and the backscatter experiment (the backscatter copy reuses another executable's results)
-- **#1048**: Split the energy-by-depth profiles into ion and recoil parts, and write IONIZ.txt and PHONON.txt in export-srim
-- **#1049**: Electron runs on [[target.solids]]: TOML input for a laterally varying electron target
+- **#1054**: Reuse the workspace TOML reader for the MSRV CI check
+- **#1056**: fix(examples): reject solid electron targets in layer-stack validation examples
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
 - **#1051**: fix(validation): backscatter run reuse keys on executable bytes
-- **#1052**: feat: split the energy profiles by ion and recoil; export IONIZ.txt
-- **#1053**: feat(electron): accept [[target.solids]] in electron inputs
+- **#1057**: fix: read the MSRV job's rust-version through the TOML helper
 
 ## Approved (Awaiting Merge)
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
 - **#1038**: Bump Repo Skills 0.29.20 -> 0.29.29 *(held: champion merge-risk hold)*
+- **#1058**: fix(examples): replace a stack panic with an error on solid targets — closes #1056
 
 ## Proposed
 
@@ -230,10 +231,11 @@ Issues carrying `loom:curated`.
 - **#634**: [Epic #630] Compound stopping: cores-and-bonds and phase corrections and a compound dictionary from the book *(curated)* *(held)*
 - **#638**: [Epic #630] Energy-loss straggling beyond Bohr (verify transport use, add Chu-type model) *(curated)* *(held)*
 - **#658**: Check the low-energy form of the SRIM-data-sourced stopping against the book before entering coefficients *(curated)* *(held)*
+- **#1056**: fix(examples): reject solid electron targets in layer-stack validation examples *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#1054**: Reuse the workspace TOML reader for the MSRV CI check *(hermit)*
+_None._
 
 ## Epics
 
@@ -249,14 +251,14 @@ Issues carrying `loom:curated`.
 |------|-------|
 | Operator merge-risk holds | 1 |
 | Very important | 1 |
-| Important | 5 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
+| Important | 6 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 1 |
 | In Progress (`loom:building`) | 4 |
-| Held, no other bucket | 15 |
-| PRs awaiting review | 3 |
-| Approved PRs awaiting merge | 1 |
-| Curated | 19 |
-| Architect / Hermit proposals | 1 |
+| Held, no other bucket | 13 |
+| PRs awaiting review | 2 |
+| Approved PRs awaiting merge | 2 |
+| Curated | 20 |
+| Architect / Hermit proposals | 0 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 
