@@ -10,6 +10,9 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-22
 
+- **PR #1064**: feat: tally defects per element; write VACANCY.txt in export-srim
+- **Issue #1047** (closed): Tally vacancies by target element and primary knock-ons by depth, and write VACANCY.txt in export-srim
+- **PR #1038**: Bump Repo Skills 0.29.20 -> 0.29.29
 - **PR #1065**: fix: parse the landing page's workspace version as TOML
 - **Issue #1060** (closed): Read the workspace version with a TOML parser in assemble_site.py
 - **PR #1051**: fix(validation): backscatter run reuse keys on executable bytes
