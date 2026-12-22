@@ -8,6 +8,17 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-22
+
+- **PR #1065**: fix: parse the landing page's workspace version as TOML
+- **Issue #1060** (closed): Read the workspace version with a TOML parser in assemble_site.py
+- **PR #1051**: fix(validation): backscatter run reuse keys on executable bytes
+- **PR #1057**: fix: read the MSRV job's rust-version through the TOML helper
+- **PR #1058**: fix(examples): replace a stack panic with an error on solid targets
+- **Issue #1046** (closed): Share one run-reuse manifest between the ion helper and the backscatter experiment (the backscatter copy reuses another executable's results)
+- **Issue #1054** (closed): Reuse the workspace TOML reader for the MSRV CI check
+- **Issue #1056** (closed): fix(examples): reject solid electron targets in layer-stack validation examples
+
 ### 2026-12-21
 
 - **PR #1052**: feat: split the energy profiles by ion and recoil; export IONIZ.txt
