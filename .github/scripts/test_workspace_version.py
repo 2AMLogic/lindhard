@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests for workspace_version.py: the tag check both release preflights share,
-and the rust-version reader of the MSRV job.
+and the rust-version reader of the MSRV job; and for the site assembler's
+reader of the workspace version.
 
 Needs PyYAML (CI installs it); otherwise standard library only.
 Run: python3 .github/scripts/test_workspace_version.py
 """
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -12,6 +14,8 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -25,6 +29,7 @@ HELPER = ".github/scripts/workspace_version.py"
 SCRIPT = os.path.join(ROOT, HELPER)
 TESTS = ".github/scripts/test_workspace_version.py"
 WHEELS_CHECK = "v<tag> == [workspace.package] version in Cargo.toml"
+ASSEMBLER = os.path.join(ROOT, "validation", "assemble_site.py")
 
 VERSION = "0.0.1"
 MISMATCH = ("::error::tag v9.9.9 does not match Cargo.toml version 0.0.1"
@@ -71,6 +76,18 @@ NO_RUST_VERSION_MANIFESTS = {
         b'[workspace.package]\nversion = "0.0.1"\n'
         b'\n[package]\nrust-version = "1.89"\n',
     "rust-version is not a string": b"[workspace.package]\nrust-version = 1.89\n",
+}
+INVALID_MANIFESTS = {
+    "incomplete value": b"[workspace.package]\nversion =\n",
+    "duplicate key":
+        b'[workspace.package]\nversion = "0.0.1"\nversion = "0.0.2"\n',
+}
+LATER_TABLE_VERSION = (
+    b"[workspace.package]\nversion = '0.0.1'\n\n[other]\nversion = \"9.9.9\"\n")
+SITE_NO_VERSION_MANIFESTS = {
+    **NO_VERSION_MANIFESTS,
+    "no version in the table, one in a later table":
+        b'[workspace.package]\nedition = "2021"\n\n[package]\nversion = "9.9.9"\n',
 }
 
 TAG_PUSH = {"EVENT": "push", "REF_TYPE": "tag", "REF_NAME": f"v{VERSION}"}
@@ -135,6 +152,17 @@ def run_step(workflow, job, key, value, manifest, env, notes=changelog_with(VERS
         with open(output) as f:
             outputs = dict(line.split("=", 1) for line in f.read().splitlines())
     return code, out + err, outputs
+
+
+def load_module(name, path):
+    """The Python module at `path`, which is not on this script's path."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+A = load_module("assemble_site", ASSEMBLER)
 
 
 class WorkspaceVersionTests(unittest.TestCase):
@@ -240,11 +268,7 @@ class CommandLineTests(unittest.TestCase):
                                  (1, "", NO_RUST_VERSION + "\n"))
 
     def test_an_invalid_manifest_is_reported_as_unparsable(self):
-        for case, manifest in {
-            "incomplete value": b"[workspace.package]\nversion =\n",
-            "duplicate key":
-                b'[workspace.package]\nversion = "0.0.1"\nversion = "0.0.2"\n',
-        }.items():
+        for case, manifest in INVALID_MANIFESTS.items():
             with self.subTest(case=case):
                 code, out, err = self.helper((), manifest)
                 self.assertEqual((code, out), (1, ""))
@@ -369,6 +393,54 @@ class MsrvStepTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(NO_RUST_VERSION, logged)
                 self.assertEqual(outputs, {})
+
+
+class SiteAssemblerTests(unittest.TestCase):
+    """The site assembler's workspace_version(), the landing page's version.
+
+    It came from a regex that needed `[workspace.package]` alone on its line
+    and a double-quoted value, and that took the first `version = "..."`
+    after the header, whichever table it was in (issue #1060).
+    """
+
+    def site_version(self, manifest):
+        """The assembler's workspace_version(), with `manifest` as Cargo.toml."""
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(A, "CARGO_TOML", Path(tmp, "Cargo.toml")),
+        ):
+            write(A.CARGO_TOML, manifest)
+            return A.workspace_version()
+
+    def test_every_valid_spelling_yields_the_version(self):
+        for case, manifest in MANIFESTS.items():
+            with self.subTest(case=case):
+                self.assertEqual(self.site_version(manifest), VERSION)
+
+    def test_a_later_tables_version_is_not_taken_for_the_workspaces(self):
+        self.assertEqual(self.site_version(LATER_TABLE_VERSION), VERSION)
+
+    def test_no_version_under_workspace_package_is_an_error(self):
+        for case, manifest in SITE_NO_VERSION_MANIFESTS.items():
+            with (
+                self.subTest(case=case),
+                self.assertRaisesRegex(ValueError, r"no \[workspace\.package\] version"),
+            ):
+                self.site_version(manifest)
+
+    def test_an_invalid_manifest_is_an_error_naming_the_file(self):
+        for case, manifest in INVALID_MANIFESTS.items():
+            with (
+                self.subTest(case=case),
+                self.assertRaisesRegex(ValueError, r"^Cargo\.toml is not valid TOML"),
+            ):
+                self.site_version(manifest)
+
+    def test_the_checked_in_manifest_supplies_the_landing_page_version(self):
+        version = A.workspace_version()
+        self.assertTrue(version)
+        with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
+            self.assertEqual(version, W.workspace_version(f.read()))
 
 
 class WorkflowWiringTests(unittest.TestCase):

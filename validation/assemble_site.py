@@ -17,7 +17,7 @@ aria-current link. The tool pages still open standalone from a checkout: their
 markers are plain comments there.
 
 Usage: validation/assemble_site.py [BOOK_DIR]     (default: book/book)
-Python standard library only.
+Python standard library only (tomllib needs Python 3.11 or newer).
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import html as htmlmod
 import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,10 +131,20 @@ def inline(text: str) -> str:
 
 
 def workspace_version() -> str:
-    m = re.search(r"^\[workspace\.package\]\s*$.*?^version\s*=\s*\"([^\"]+)\"", CARGO_TOML.read_text(encoding="utf-8"), re.S | re.M)
-    if not m:
+    """The version under [workspace.package] in Cargo.toml, parsed as TOML.
+
+    A missing or empty version raises ValueError, and so does malformed TOML.
+    """
+    try:
+        with CARGO_TOML.open("rb") as f:
+            version = tomllib.load(f)["workspace"]["package"]["version"]
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"Cargo.toml is not valid TOML: {e}") from e
+    except (KeyError, TypeError):
+        version = None
+    if not isinstance(version, str) or not version:
         raise ValueError("no [workspace.package] version in Cargo.toml")
-    return m.group(1)
+    return version
 
 
 def section(md: str, heading: str) -> str:
