@@ -10,6 +10,8 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-22
 
+- **PR #1065**: fix: parse the landing page's workspace version as TOML
+- **Issue #1060** (closed): Read the workspace version with a TOML parser in assemble_site.py
 - **PR #1051**: fix(validation): backscatter run reuse keys on executable bytes
 - **PR #1057**: fix: read the MSRV job's rust-version through the TOML helper
 - **PR #1058**: fix(examples): replace a stack panic with an error on solid targets
