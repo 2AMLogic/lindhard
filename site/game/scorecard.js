@@ -1,7 +1,7 @@
 // 1200x675 (2x DPR = 2400x1350) PNG Scorecard Compositor for 2AM LOGIC // lindhard
 
-const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
-const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
+const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 
 let cachedOwlPromise = null;
 
@@ -190,9 +190,9 @@ export async function renderScorecardPng({
 
   const rows = [
     ["END", stageTitle, "#3ee0e8"],
-    ["CLOSEST CENTROID", closestCentroidStr || "—", "#ffffff"],
-    ["CLOSEST ION & HOUSE", `${closestIonStr || "—"} · ${ionsInHouseStr || "0"}`, "#3ee0e8"],
-    ["LAST THROW", lastShotSummary || "—", "#ffa028"],
+    ["CLOSEST CENTROID", closestCentroidStr || "--", "#ffffff"],
+    ["CLOSEST ION & HOUSE", `${closestIonStr || "--"} · ${ionsInHouseStr || "0"}`, "#3ee0e8"],
+    ["LAST THROW", lastShotSummary || "--", "#ffa028"],
     [
       "OXIDE FOULS",
       `${damagePct.toFixed(0)}%`,

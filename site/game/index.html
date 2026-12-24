@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="theme-color" content="#0b0e13">
-  <title>lindhard — 2AM Logic</title>
+  <title>lindhard · 2AM Logic</title>
   <meta name="description" content="Ion implantation curling &amp; pétanque: aim an ion beam to park stopped dopants on a nanometer target pin. Rust + WebAssembly.">
-  <meta property="og:title" content="lindhard — Ion Implantation Curling">
-  <meta property="og:description" content="Judge stopping power, curl under CMOS gate spacers, beat <100> crystal channeling, and park ¹⁶⁷Er⁺ on the button. Rust → WebAssembly.">
+  <meta property="og:title" content="lindhard · Ion Implantation Curling">
+  <meta property="og:description" content="Judge stopping power, curl under CMOS gate spacers, beat <100> crystal channeling, and park ¹⁶⁷Er⁺ on the button. Rust + WebAssembly.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://lindhard.2amlogic.com/">
   <meta property="og:image" content="https://lindhard.2amlogic.com/game/og.png">
@@ -36,7 +36,7 @@
             <span class="sep">//</span>
             <span class="instrument-id">lindhard</span>
           </div>
-          <div class="instrument-sub">ION IMPLANTATION · RUST → WASM</div>
+          <div class="instrument-sub">ION IMPLANTATION · BCA ENGINE</div>
         </div>
       </div>
 
@@ -56,9 +56,8 @@
         <button id="btn-audio-toggle" class="chip-link audio-btn" type="button" aria-pressed="false" title="Toggle audio">
           🔊 SOUND ON
         </button>
-        <a href="https://lindhard.org/introduction.html" class="chip-link">MANUAL</a>
-        <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noopener" class="chip-link">GITHUB</a>
-        <a href="https://2amlogic.com" target="_blank" rel="noopener" class="chip-link">2AMLOGIC.COM</a>
+        <a href="../introduction.html" class="chip-link">MANUAL</a>
+        <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noreferrer" class="chip-link">GitHub ↗</a>
       </div>
     </header>
 
@@ -102,7 +101,7 @@
         <div class="hud-cell">
           <span class="hud-label">CLOSEST TO PIN</span>
           <div class="hud-value-row">
-            <span id="hud-pockets" class="hud-val cyan-text">— nm</span>
+            <span id="hud-pockets" class="hud-val cyan-text">-- nm</span>
             <span id="hud-shots-left" class="hud-sub">3 THROWS LEFT</span>
           </div>
           <div class="stage-bar-track"><div id="hud-pocket-bar" class="stage-bar-fill"></div></div>
@@ -110,7 +109,7 @@
 
         <div class="hud-cell hud-lamp-cell">
           <span class="hud-label">STATUS</span>
-          <button id="hud-fault-lamp" class="fault-lamp armed" type="button" title="Launch loaded ion (Space / Enter)">READY // ▶ THROW</button>
+          <span id="hud-fault-lamp" class="fault-lamp">READY</span>
         </div>
       </section>
 
@@ -119,31 +118,7 @@
         <div class="scope-frame">
           <canvas id="game-canvas" width="1160" height="520" aria-label="Interactive Ion Implantation Wafer Cross-Section"></canvas>
 
-          <div id="bench-owl" class="bench-owl-watermark" aria-hidden="true" data-owl-state="idle">
-            <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
-            <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
-          </div>
-
           <div id="stage-toast" class="stage-toast hidden" aria-live="polite"></div>
-
-          <!-- START OVERLAY -->
-          <div id="start-overlay" class="scope-overlay">
-            <div class="overlay-card">
-              <div class="overlay-eyebrow">ATOMIC PÉTANQUE &amp; CURLING · 3 ENDS</div>
-              <h1 class="overlay-title">PARK ON THE PIN.</h1>
-              <p class="overlay-copy">
-                Click and drag anywhere in the vacuum above the wafer to set entry spot, energy (<code>keV</code>), and angle (<code>θ</code>).
-                Park your stopped ions on the circular target pin without clipping red keep-out oxides.
-              </p>
-              <div class="control-pills">
-                <span class="pill">3 THROWS PER END</span>
-                <span class="pill">CLICK STONES TO SWAP ION</span>
-              </div>
-              <div class="overlay-actions">
-                <button id="btn-start-game" class="btn btn-primary" type="button">▶ THROW</button>
-              </div>
-            </div>
-          </div>
 
           <!-- COMPACT ZERO-SCROLL STAGE RESULT OVERLAY -->
           <div id="result-overlay" class="scope-overlay hidden">
@@ -161,12 +136,6 @@
                       <div class="hud-sub"><span id="res-stage-name">01 // SPACER GUARD</span> · <span id="res-seed-tag">SEED 0x1963</span></div>
                     </div>
                   </div>
-                </div>
-                <div id="res-owl" class="zap-owl-sign" aria-hidden="true" data-owl-state="idle">
-                  <span class="owl-stack">
-                    <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
-                    <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
-                  </span>
                 </div>
               </div>
 
@@ -261,11 +230,11 @@
           <div class="lab-field">
             <label for="lab-ion">Implant Species</label>
             <select id="lab-ion">
-              <option value="H">¹H⁺ — Proton (1.01 u, Z = 1)</option>
-              <option value="B" selected>¹¹B⁺ — Boron (10.81 u, Z = 5)</option>
-              <option value="P">³¹P⁺ — Phosphorus (30.97 u, Z = 15)</option>
-              <option value="As">⁷⁵As⁺ — Arsenic (74.92 u, Z = 33)</option>
-              <option value="Er">¹⁶⁷Er⁺ — Erbium (167.26 u, Z = 68)</option>
+              <option value="H">¹H⁺ · Proton (1.01 u, Z = 1)</option>
+              <option value="B" selected>¹¹B⁺ · Boron (10.81 u, Z = 5)</option>
+              <option value="P">³¹P⁺ · Phosphorus (30.97 u, Z = 15)</option>
+              <option value="As">⁷⁵As⁺ · Arsenic (74.92 u, Z = 33)</option>
+              <option value="Er">¹⁶⁷Er⁺ · Erbium (167.26 u, Z = 68)</option>
             </select>
           </div>
 
@@ -306,7 +275,7 @@
 
           <div class="lab-actions">
             <button id="btn-run-lab" class="btn btn-primary full-w" type="button">▶ RUN BCA SWEEP</button>
-            <a href="https://lindhard.org/calculator/simulator.html" class="btn btn-ghost full-w">OPEN FULL TOML SIMULATOR →</a>
+            <a href="../calculator/simulator.html" class="btn btn-ghost full-w">OPEN FULL TOML SIMULATOR →</a>
           </div>
         </aside>
 
@@ -314,18 +283,18 @@
           <div class="lab-kpis">
             <div class="kpi-box">
               <span class="hud-label">PROJECTED RANGE R<sub>p</sub></span>
-              <span id="lab-kpi-rp" class="kpi-val neon-orange">—</span>
-              <span id="lab-kpi-drp" class="hud-sub">STRAGGLE ΔR_p: —</span>
+              <span id="lab-kpi-rp" class="kpi-val neon-orange">--</span>
+              <span id="lab-kpi-drp" class="hud-sub">STRAGGLE ΔR_p: --</span>
             </div>
             <div class="kpi-box">
               <span class="hud-label">LATERAL SPREAD Δy</span>
-              <span id="lab-kpi-lat" class="kpi-val cyan-text">—</span>
-              <span id="lab-kpi-stopped" class="hud-sub">STOPPED: —</span>
+              <span id="lab-kpi-lat" class="kpi-val cyan-text">--</span>
+              <span id="lab-kpi-stopped" class="hud-sub">STOPPED: --</span>
             </div>
             <div class="kpi-box">
               <span class="hud-label">BACKSCATTER YIELD η</span>
-              <span id="lab-kpi-eta" class="kpi-val">—</span>
-              <span id="lab-kpi-sputter" class="hud-sub">RECOIL TRACKS: —</span>
+              <span id="lab-kpi-eta" class="kpi-val">--</span>
+              <span id="lab-kpi-sputter" class="hud-sub">RECOIL TRACKS: --</span>
             </div>
             <div class="kpi-box">
               <span class="hud-label">MODELS</span>
@@ -371,19 +340,19 @@
             <div class="milestone-row">
               <span class="ms-year">1954</span>
               <div>
-                <strong>Lindhard Dielectric Function</strong> — Derived the linear-response permittivity <code class="formula-chip">ε(q, ω)</code> of a degenerate Fermi electron gas, governing screening and collective plasmon losses.
+                <strong>Lindhard Dielectric Function:</strong> Derived the linear-response permittivity <code class="formula-chip">ε(q, ω)</code> of a degenerate Fermi electron gas, governing screening and collective plasmon losses.
               </div>
             </div>
             <div class="milestone-row">
               <span class="ms-year">1963</span>
               <div>
-                <strong>LSS Range Theory</strong> (<em>Lindhard, Scharff &amp; Schiøtt</em>) — Nondimensionalized ion stopping into universal reduced energy <code>ε</code> and range <code>ρ</code> variables, predicting projected range <code>R_p</code> and straggle <code>ΔR_p</code> for any ion–target pair.
+                <strong>LSS Range Theory</strong> (<em>Lindhard, Scharff &amp; Schiøtt</em>): Nondimensionalized ion stopping into universal reduced energy <code>ε</code> and range <code>ρ</code> variables, predicting projected range <code>R_p</code> and straggle <code>ΔR_p</code> for any ion-target pair.
               </div>
             </div>
             <div class="milestone-row">
               <span class="ms-year">1965</span>
               <div>
-                <strong>Crystal Channeling</strong> — Replaced discrete lattice rows by continuum string potentials and derived the critical channeling angle <code class="formula-chip">ψ_c ≈ √(2 Z₁ Z₂ e² / E d)</code> explaining deep channeling tails along <code>&lt;100&gt;</code> and <code>&lt;110&gt;</code> axes.
+                <strong>Crystal Channeling:</strong> Replaced discrete lattice rows by continuum string potentials and derived the critical channeling angle <code class="formula-chip">ψ_c ≈ √(2 Z₁ Z₂ e² / E d)</code> explaining deep channeling tails along <code>&lt;100&gt;</code> and <code>&lt;110&gt;</code> axes.
               </div>
             </div>
           </div>
@@ -399,41 +368,19 @@
           <div class="about-engine-box">
             <div class="about-eyebrow">03 // CLEAN-ROOM ENGINE · 2AMLogic/lindhard (MIT)</div>
             <p>
-              Every shot runs the clean-room Rust <strong>lindhard</strong> Monte Carlo BCA engine client-side in WebAssembly — implementing the published ZBL screened Coulomb potential, Lindhard–Scharff electronic stopping, 3D CSG targets, and <code>&lt;100&gt;</code> crystal lattice transport from primary papers — built by <a href="https://2amlogic.com" target="_blank" rel="noopener" class="inline-cyan">2AM Logic</a>.
+              Every shot runs the clean-room Rust <strong>lindhard</strong> Monte Carlo BCA engine client-side in WebAssembly. It implements the published ZBL screened Coulomb potential, Lindhard-Scharff electronic stopping, 3D CSG targets, and <code>&lt;100&gt;</code> crystal lattice transport from primary papers, built by <a href="https://2amlogic.com" target="_blank" rel="noopener" class="inline-cyan">2AM Logic</a>.
             </p>
             <div class="about-cta-row">
               <button id="btn-about-play" class="btn btn-primary" type="button">← PLAY</button>
               <button id="btn-about-lab" class="btn btn-cyan" type="button">RANGE LAB</button>
-              <a href="https://lindhard.org/introduction.html" class="btn btn-ghost">PHYSICS MANUAL</a>
-              <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noopener" class="btn btn-ghost">GITHUB</a>
-            </div>
-          </div>
-
-          <div class="instrument-rack" aria-label="2AM Logic Instruments">
-            <div class="about-eyebrow">04 // MORE INSTRUMENTS</div>
-            <div class="rack-grid">
-              <a href="https://frenkel.2amlogic.com" target="_blank" rel="noopener" class="rack-chip">
-                <code>frenkel.2amlogic.com</code>
-                <span>Oxide Breakdown Game</span>
-              </a>
-              <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener" class="rack-chip">
-                <code>klayout-tools.org</code>
-                <span>Open-PDK IC Layout</span>
-              </a>
-              <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener" class="rack-chip">
-                <code>kicad-tools.org</code>
-                <span>3D Routed Boards</span>
-              </a>
-              <a href="https://fasterhenry.org" target="_blank" rel="noopener" class="rack-chip">
-                <code>fasterhenry.org</code>
-                <span>3D PEEC Inductance</span>
-              </a>
+              <a href="../introduction.html" class="btn btn-ghost">PHYSICS MANUAL</a>
+              <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noreferrer" class="btn btn-ghost">GITHUB</a>
             </div>
           </div>
         </article>
 
         <article class="about-card">
-          <div class="about-eyebrow">05 // IMPLANTATION PHYSICS</div>
+          <div class="about-eyebrow">04 // IMPLANTATION PHYSICS</div>
           <h2 class="about-title">Why Every Ion Flies Differently</h2>
 
           <div class="physics-cards">
@@ -453,7 +400,7 @@
                 <strong>Lateral Straggle &amp; Tungsten Bank Shots</strong>
               </div>
               <p>
-                Light <code>¹¹B⁺</code> (<code>11 u</code>) hitting heavier <code>²⁸Si</code> deflects through wide lab angles — letting angled halo implants scatter laterally under gate spacers, and letting <code>B⁺</code> ricochet (<code>η &gt; 40%</code>) off high-Z <code>¹⁸⁴W</code> walls.
+                Light <code>¹¹B⁺</code> (<code>11 u</code>) hitting heavier <code>²⁸Si</code> deflects through wide lab angles, letting angled halo implants scatter laterally under gate spacers and letting <code>B⁺</code> ricochet (<code>η &gt; 40%</code>) off high-Z <code>¹⁸⁴W</code> walls.
               </p>
             </div>
 
@@ -485,23 +432,16 @@
 
     <footer class="footer">
       <div class="footer-left">
-        <strong>lindhard</strong> · MIT Rust → WASM
-        <button id="btn-footer-about" class="footer-link-btn" type="button">Jens Lindhard &amp; physics →</button>
+        <span class="mono">lindhard</span> · MIT · 2AM Logic
       </div>
-      <nav class="footer-rack" aria-label="Sibling Instruments">
-        <a href="https://frenkel.2amlogic.com" target="_blank" rel="noopener">frenkel.2amlogic.com</a>
+      <nav class="footer-rack" aria-label="Site Links">
+        <a href="../introduction.html">Manual</a>
         <span>·</span>
-        <a href="https://lindhard.org/introduction.html">manual</a>
+        <a href="../calculator/simulator.html">Simulator</a>
         <span>·</span>
-        <a href="https://lindhard.org/calculator/simulator.html">simulator</a>
+        <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noreferrer">GitHub</a>
         <span>·</span>
-        <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener">klayout-tools.org</a>
-        <span>·</span>
-        <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener">kicad-tools.org</a>
-        <span>·</span>
-        <a href="https://github.com/2AMLogic/lindhard" target="_blank" rel="noopener">github</a>
-        <span>·</span>
-        <a href="https://2amlogic.com" target="_blank" rel="noopener" class="footer-brand-link">2amlogic.com</a>
+        <a href="https://2amlogic.com" target="_blank" rel="noreferrer" class="footer-brand-link">2amlogic.com</a>
       </nav>
     </footer>
   </div>

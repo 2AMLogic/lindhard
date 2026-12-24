@@ -624,7 +624,7 @@ test("a value and its error share a decimal place, the error to two figures", as
 });
 
 for (const scheme of ["light", "dark"]) {
-  test(`the ${scheme} theme reaches the page and the canvases`, async ({ page }) => {
+  test(`the ${scheme} system setting renders dark on-brand page and canvases`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await open(page);
     await configure(page, {});
@@ -634,13 +634,8 @@ for (const scheme of ["light", "dark"]) {
     const body = await page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number));
     // The corner of a plot is its background.
     const corner = await page.locator("#plots canvas[role=img]").first().evaluate((c) => Array.from(c.getContext("2d").getImageData(c.width - 2, 2, 1, 1).data.slice(0, 3)));
-    if (scheme === "dark") {
-      expect(luminance(body)).toBeLessThan(80);
-      expect(luminance(corner)).toBeLessThan(80);
-    } else {
-      expect(luminance(body)).toBeGreaterThan(200);
-      expect(luminance(corner)).toBeGreaterThan(200);
-    }
+    expect(luminance(body)).toBeLessThan(80);
+    expect(luminance(corner)).toBeLessThan(80);
   });
 }
 
@@ -785,14 +780,15 @@ test("switching the colour scheme redraws the canvases without a reload", async 
   await configure(page, {});
   await run(page);
   await expectResults(page, 300);
-  // The corner of a canvas is its background.
+  // Both system settings keep the dark #0b0e13 canvas background without errors.
   const corner = () => page.locator(CANVASES).evaluateAll((cs) =>
     cs.map((c) => Array.from(c.getContext("2d").getImageData(c.width - 2, 2, 1, 1).data.slice(0, 3)).join(",")));
-  const light = await corner();
+  const initial = await corner();
+  expect(initial).toEqual(initial.map(() => "11,14,19"));
   await page.emulateMedia({ colorScheme: "dark" });
-  await expect.poll(async () => (await corner()).every((p, i) => p !== light[i])).toBe(true);
+  await expect.poll(async () => await corner()).toEqual(initial);
   await page.emulateMedia({ colorScheme: "light" });
-  await expect.poll(async () => (await corner()).every((p, i) => p === light[i])).toBe(true);
+  await expect.poll(async () => await corner()).toEqual(initial);
 });
 
 test("the PNG export has a fixed size, whatever the window", async ({ page }) => {

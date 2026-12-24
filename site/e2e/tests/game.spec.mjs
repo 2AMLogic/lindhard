@@ -23,19 +23,17 @@ test("vacuum slingshot drag, wafer-target click, and throw button all launch ion
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("game/index.html");
 
-  // Wait for WASM engine readiness and stone queue initialization.
+  // Wait for WASM engine readiness and stone queue initialization (immediate play, no start modal).
   await expect(page.locator("#hud-fault-lamp")).toContainText("READY", { timeout: 30_000 });
   await expect(page.locator("#bird-queue .bird-chip")).toHaveCount(3);
   await expect(page.locator("#hud-shots-left")).toHaveText("3 THROWS LEFT");
-
-  await page.locator("#btn-start-game").click();
-  await expect(page.locator("#start-overlay")).toBeHidden();
+  await expect(page.locator("#start-overlay")).toHaveCount(0);
   expect(await canvasColours(page.locator("#game-canvas"))).toBeGreaterThan(8);
 
   // 1. Launch throw #1 via the explicit Control Deck ▶ THROW button (uses pre-aimed +38° under gate oxide).
   await page.locator("#btn-fire-shot").click();
   await expect(page.locator("#hud-shots-left")).toHaveText("2 THROWS LEFT", { timeout: 10_000 });
-  await expect(page.locator("#hud-pockets")).not.toHaveText("— nm", { timeout: 10_000 });
+  await expect(page.locator("#hud-pockets")).not.toHaveText("-- nm", { timeout: 10_000 });
 
   // 2. Launch throw #2 by clicking inside the wafer beneath the left edge of the house.
   const box = await page.locator("#game-canvas").boundingBox();

@@ -2,38 +2,75 @@
    site/footer.html). Uses only the tokens of tokens.css. Plain CSS, no JS: on
    a narrow screen the links scroll sideways inside the bar. */
 .lh-bar {
-  background: var(--lh-surface);
+  background: var(--lh-surface-deep);
   border-bottom: 1px solid var(--lh-rule);
-  font: 0.95rem/1.2 var(--lh-font);
+  font: 0.9rem/1.2 var(--lh-font);
+  max-width: 100%;
 }
 .lh-bar nav {
   display: flex;
   align-items: center;
-  gap: 1.25rem;
+  gap: 1.15rem;
   box-sizing: border-box;
-  max-width: 72rem;
+  width: 100%;
+  max-width: 74rem;
   height: var(--lh-bar-h);
   margin: 0 auto;
   padding: 0 1rem;
   overflow-x: auto;
   white-space: nowrap;
 }
-.lh-bar ul { display: flex; gap: 1.1rem; list-style: none; margin: 0; padding: 0; }
+.lh-brand {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+.lh-bar .lh-brand-2am {
+  font-family: var(--lh-font);
+  font-weight: 800;
+  font-size: 0.86rem;
+  letter-spacing: 0.16em;
+  color: var(--lh-accent);
+  text-decoration: none;
+  text-shadow:
+    0 0 6px rgb(255 160 40 / 0.9),
+    0 0 24px rgb(255 160 40 / 0.45),
+    0 0 60px rgb(255 160 40 / 0.2);
+}
+.lh-bar .lh-brand-sep {
+  color: var(--lh-rule);
+  font-family: var(--lh-mono);
+  font-weight: 700;
+}
+.lh-bar ul { display: flex; gap: 1rem; list-style: none; margin: 0; padding: 0; }
 .lh-bar a { color: var(--lh-link); text-decoration: none; }
 .lh-bar a:hover { text-decoration: underline; }
-.lh-bar a:focus-visible, .lh-footer a:focus-visible { outline: 3px solid var(--lh-link); outline-offset: 2px; }
-.lh-bar .lh-wordmark { color: var(--lh-fg); font-weight: 700; letter-spacing: -0.01em; font-size: 1.1rem; }
-.lh-bar a[aria-current="page"] { color: var(--lh-fg); font-weight: 600; text-decoration: underline; text-underline-offset: 0.3em; }
+.lh-bar a:focus-visible, .lh-footer a:focus-visible { outline: 2px solid var(--lh-accent); outline-offset: 2px; }
+.lh-bar .lh-wordmark {
+  color: var(--lh-white);
+  font-family: var(--lh-mono);
+  font-weight: 700;
+  font-size: 0.96rem;
+}
+.lh-bar a[aria-current="page"] {
+  color: var(--lh-white);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--lh-accent);
+  text-underline-offset: 0.3em;
+}
 
 .lh-footer {
   margin: 3rem auto 0;
   padding: 1rem 1rem 2rem;
-  max-width: 72rem;
+  max-width: 74rem;
   border-top: 1px solid var(--lh-rule);
   color: var(--lh-muted);
-  font: 0.9rem/1.5 var(--lh-font);
+  font: 0.88rem/1.5 var(--lh-font);
 }
 .lh-footer-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem 2rem; }
-.lh-footer-h { margin: 0 0 0.25rem; color: var(--lh-fg); font-weight: 600; }
+.lh-footer-h { margin: 0 0 0.25rem; color: var(--lh-white); font-family: var(--lh-mono); font-size: 0.82rem; font-weight: 700; }
 .lh-footer ul { list-style: none; margin: 0; padding: 0; }
-.lh-footer a { color: var(--lh-link); }
+.lh-footer a { color: var(--lh-link); text-decoration: none; }
+.lh-footer a:hover { text-decoration: underline; }

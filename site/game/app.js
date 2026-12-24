@@ -1,4 +1,4 @@
-// 2AM LOGIC // lindhard — Ion Implantation Curling / Pétanque & Range Lab
+// 2AM LOGIC // lindhard · Ion Implantation Curling / Pétanque & Range Lab
 // Powered by client-side Rust -> WebAssembly Monte Carlo BCA (lindhard-wasm).
 
 import init, { Simulation } from "../calculator/pkg/lindhard_wasm.js";
@@ -11,7 +11,7 @@ const WASM_BINARY_URL = new URL(
 );
 let wasmInitPromise = null;
 
-const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
 
 // Isotropic 1:1 nanometer viewport (1 nm horizontal === 1 nm vertical on 1160x520 canvas):
 // x < 0  : pure dark vacuum above the wafer
@@ -37,8 +37,8 @@ const ION_BIRDS = {
     minKev: 2.0,
     maxKev: 12.0,
     defaultKev: 6.0,
-    color: "#eef8ff",
-    glow: "rgba(220, 244, 255, 0.85)",
+    color: "#c6cdd6",
+    glow: "rgba(198, 205, 214, 0.8)",
     radiusPx: 11,
   },
   B: {
@@ -79,8 +79,8 @@ const ION_BIRDS = {
     minKev: 20.0,
     maxKev: 135.0,
     defaultKev: 72.0,
-    color: "#ff7844",
-    glow: "rgba(255, 120, 68, 0.85)",
+    color: "#cc7d1a",
+    glow: "rgba(204, 125, 26, 0.85)",
     radiusPx: 15,
   },
   Er: {
@@ -93,8 +93,8 @@ const ION_BIRDS = {
     minKev: 55.0,
     maxKev: 260.0,
     defaultKev: 145.0,
-    color: "#e879f9",
-    glow: "rgba(232, 121, 249, 0.9)",
+    color: "#ffa028",
+    glow: "rgba(255, 160, 40, 0.9)",
     radiusPx: 17,
   },
 };
@@ -144,7 +144,7 @@ const STAGES = [
         material: "SiO2",
         lo: [0, -38],
         hi: [9, 38],
-        fill: "rgba(255, 72, 72, 0.24)",
+        fill: "rgba(255, 77, 77, 0.22)",
         keepOut: true,
         damageWeight: 3.5,
       },
@@ -154,7 +154,7 @@ const STAGES = [
         material: "Si",
         lo: [0, -220],
         hi: [180, 220],
-        fill: "#172332",
+        fill: "#10141b",
       },
     ],
   },
@@ -183,7 +183,7 @@ const STAGES = [
         material: "SiO2",
         lo: [0, -220],
         hi: [10, -64],
-        fill: "rgba(255, 72, 72, 0.22)",
+        fill: "rgba(255, 77, 77, 0.22)",
         keepOut: true,
         damageWeight: 3.2,
       },
@@ -193,7 +193,7 @@ const STAGES = [
         material: "SiO2",
         lo: [0, 64],
         hi: [10, 220],
-        fill: "rgba(255, 72, 72, 0.22)",
+        fill: "rgba(255, 77, 77, 0.22)",
         keepOut: true,
         damageWeight: 3.2,
       },
@@ -203,7 +203,7 @@ const STAGES = [
         material: "Si",
         lo: [0, -220],
         hi: [180, 220],
-        fill: "#152436",
+        fill: "#10141b",
         isCrystal: true,
       },
     ],
@@ -214,7 +214,7 @@ const STAGES = [
     shortTitle: "03 // 1.54 µm ERBIUM BUTTON",
     sub: "PIN (55, 0) nm · Si₃N₄ WAVEGUIDE",
     defaultLaunch: { xNm: -20, yNm: 0, angleDeg: 0 },
-    hint: "Implant heavy ¹⁶⁷Er⁺ through the shaded SiO₂ cap directly into the purple Si₃N₄ waveguide core at (55, 0) nm.",
+    hint: "Implant heavy ¹⁶⁷Er⁺ through the shaded SiO₂ cap directly into the Si₃N₄ waveguide core at (55, 0) nm.",
     queue: ["B", "Er", "Er"],
     pin: {
       x: 55,
@@ -223,8 +223,7 @@ const STAGES = [
       buttonR: 8,
       innerR: 18,
       outerR: 32,
-      accent: "#e879f9",
-      isErbium: true,
+      accent: "#ffa028",
     },
     rightLegend: [
       { xMid: 12, label: "SiO₂ CAP · 24 nm" },
@@ -237,8 +236,8 @@ const STAGES = [
         material: "SiO2",
         lo: [0, -220],
         hi: [24, 220],
-        fill: "#203147",
-        bandBorderBottom: "rgba(145, 180, 225, 0.28)",
+        fill: "#10141b",
+        bandBorderBottom: "rgba(141, 151, 165, 0.32)",
       },
       {
         id: "cladding_l",
@@ -246,7 +245,7 @@ const STAGES = [
         material: "SiO2",
         lo: [24, -220],
         hi: [84, -48],
-        fill: "rgba(255, 72, 72, 0.20)",
+        fill: "rgba(255, 77, 77, 0.20)",
         keepOut: true,
         damageWeight: 2.6,
       },
@@ -256,7 +255,7 @@ const STAGES = [
         material: "SiO2",
         lo: [24, 48],
         hi: [84, 220],
-        fill: "rgba(255, 72, 72, 0.20)",
+        fill: "rgba(255, 77, 77, 0.20)",
         keepOut: true,
         damageWeight: 2.6,
       },
@@ -266,8 +265,8 @@ const STAGES = [
         material: "Si3N4",
         lo: [24, -48],
         hi: [84, 48],
-        fill: "#261f42",
-        bandBorderBottom: "rgba(232, 121, 249, 0.32)",
+        fill: "#161b24",
+        bandBorderBottom: "rgba(62, 224, 232, 0.36)",
       },
       {
         id: "box_oxide",
@@ -275,7 +274,7 @@ const STAGES = [
         material: "SiO2",
         lo: [84, -220],
         hi: [180, 220],
-        fill: "#141f2d",
+        fill: "#10141b",
       },
     ],
   },
@@ -287,7 +286,7 @@ const state = {
   wasmReady: false,
   wasmError: null,
   mode: "game",
-  started: false,
+  started: true,
   stageIdx: 0,
   seed: 0x1963,
   shotCounter: 0,
@@ -325,7 +324,7 @@ const state = {
   activeBurst: null,
   stoppedDots: [],
   lastShotStats: {
-    summary: "—",
+    summary: "--",
     rpNm: 0,
     backscatterPct: 0,
   },
@@ -338,8 +337,6 @@ const el = {};
 function bindDom() {
   const ids = [
     "topbar-owl",
-    "bench-owl",
-    "res-owl",
     "tab-game",
     "tab-lab",
     "tab-about",
@@ -361,8 +358,6 @@ function bindDom() {
     "hud-fault-lamp",
     "game-canvas",
     "stage-toast",
-    "start-overlay",
-    "btn-start-game",
     "result-overlay",
     "res-banner",
     "res-score",
@@ -405,7 +400,6 @@ function bindDom() {
     "lab-hist-canvas",
     "btn-about-play",
     "btn-about-lab",
-    "btn-footer-about",
     "toast",
   ];
   for (const id of ids) {
@@ -432,9 +426,7 @@ function showStageToast(msg) {
 }
 
 function setOwlState(s) {
-  for (const k of ["topbar-owl", "bench-owl", "res-owl"]) {
-    if (el[k]) el[k].dataset.owlState = s;
-  }
+  if (el["topbar-owl"]) el["topbar-owl"].dataset.owlState = s;
 }
 
 function currentStage() {
@@ -681,7 +673,7 @@ function resetStage(stageIndex = state.stageIdx, showBanner = false) {
   state.bursts = [];
   state.activeBurst = null;
   state.stoppedDots = [];
-  state.lastShotStats = { summary: "—", rpNm: 0, backscatterPct: 0 };
+  state.lastShotStats = { summary: "--", rpNm: 0, backscatterPct: 0 };
 
   if (el["result-overlay"]) el["result-overlay"].classList.add("hidden");
 
@@ -694,7 +686,7 @@ function resetStage(stageIndex = state.stageIdx, showBanner = false) {
   writeHashState();
 
   if (showBanner) {
-    showStageToast(`${st.shortTitle} — ${st.hint}`);
+    showStageToast(`${st.shortTitle} · ${st.hint}`);
   }
 }
 
@@ -709,7 +701,7 @@ function renderBirdQueue() {
     btn.className = `bird-chip${idx === state.loadedIdx && !b.spent ? " loaded" : ""}${b.spent ? " spent" : ""}`;
     btn.disabled = b.spent;
     btn.title = `${spec.label} ${spec.name} (${spec.role})`;
-    btn.innerHTML = `<span class="bird-dot" style="background:${spec.color};box-shadow:0 0 6px ${spec.color}"></span>${spec.label}`;
+    btn.innerHTML = `<span class="bird-dot" style="background:${spec.color}"></span>${spec.label}`;
     btn.addEventListener("click", () => {
       if (b.spent || state.activeBurst) return;
       if (state.stageDone) {
@@ -826,7 +818,7 @@ function updateHud() {
 
   el["hud-pockets"].textContent = Number.isFinite(m.bestCentroidDist)
     ? `Δ ${m.bestCentroidDist.toFixed(1)} nm`
-    : "— nm";
+    : "-- nm";
 
   const rem = state.birds.filter((b) => !b.spent).length;
   el["hud-shots-left"].textContent = state.sandbox
@@ -850,24 +842,22 @@ function updateHud() {
   } else if (state.stageDone) {
     if (state.stageCleared) {
       lamp.classList.add("clear");
-      lamp.textContent =
-        state.stageIdx < STAGES.length - 1 ? "▶ NEXT END" : "↻ PLAY AGAIN";
+      lamp.textContent = "END CLEAR";
     } else {
       lamp.classList.add("fault");
-      lamp.textContent = "↻ RETRY";
+      lamp.textContent = "MISSED";
     }
   } else if (state.damagePct >= 50) {
-    lamp.classList.add("warn", "armed");
-    lamp.textContent = `FOULS ${state.damagePct.toFixed(0)}% // ▶ THROW`;
+    lamp.classList.add("warn");
+    lamp.textContent = `FOULS ${state.damagePct.toFixed(0)}%`;
   } else if (
     Number.isFinite(m.bestCentroidDist) &&
     m.bestCentroidDist <= st.pin.buttonR + 0.5
   ) {
-    lamp.classList.add("clear", "armed");
-    lamp.textContent = "ON BUTTON // ▶ THROW";
+    lamp.classList.add("clear");
+    lamp.textContent = "ON BUTTON";
   } else {
-    lamp.classList.add("armed");
-    lamp.textContent = "READY // ▶ THROW";
+    lamp.textContent = "READY";
   }
 }
 
@@ -876,7 +866,7 @@ async function fireSlingshot() {
   if (state.activeBurst || state.stageDone) return;
   if (!state.wasmReady) {
     if (state.wasmError) {
-      showToast("WASM engine failed to load — please refresh");
+      showToast("WASM engine failed to load · please refresh");
       return;
     }
     if (wasmInitPromise) {
@@ -1137,15 +1127,15 @@ function finalizeBurst(burst) {
 
   let callout = "";
   if (fouled) {
-    callout = "FOUL — CLIPPED RED KEEP-OUT OXIDE";
+    callout = "FOUL · CLIPPED RED KEEP-OUT OXIDE";
   } else if (stoppedCount < 3) {
-    callout = "ESCAPED — AIM DOWN INTO WAFER";
+    callout = "ESCAPED · AIM DOWN INTO WAFER";
   } else if (
     burst.hitIsCrystal &&
     Math.abs(burst.shotAngleDeg) < 3.5 &&
     cx > pin.x + 65
   ) {
-    callout = `CHANNELED +${Math.round(cx - pin.x)} nm DEEP — TILT ~9° TO STOP`;
+    callout = `CHANNELED +${Math.round(cx - pin.x)} nm DEEP · TILT ~9° TO STOP`;
   } else if (centroidDist <= pin.buttonR + 0.5) {
     callout = `ON THE BUTTON · Δ ${centroidDist.toFixed(1)} nm`;
   } else if (centroidDist <= pin.innerR) {
@@ -1158,13 +1148,13 @@ function finalizeBurst(burst) {
     if (Math.abs(dxErr) >= Math.abs(dyErr)) {
       callout =
         dxErr < 0
-          ? `SHORT ${Math.round(Math.abs(dxErr))} nm — MORE keV`
-          : `DEEP +${Math.round(dxErr)} nm — LESS keV`;
+          ? `SHORT ${Math.round(Math.abs(dxErr))} nm · MORE keV`
+          : `DEEP +${Math.round(dxErr)} nm · LESS keV`;
     } else {
       callout =
         dyErr < 0
-          ? `LEFT ${Math.round(Math.abs(dyErr))} nm — SHIFT OR ANGLE RIGHT`
-          : `RIGHT +${Math.round(dyErr)} nm — SHIFT OR ANGLE LEFT`;
+          ? `LEFT ${Math.round(Math.abs(dyErr))} nm · SHIFT OR ANGLE RIGHT`
+          : `RIGHT +${Math.round(dyErr)} nm · SHIFT OR ANGLE LEFT`;
     }
   }
 
@@ -1177,7 +1167,7 @@ function finalizeBurst(burst) {
       audio.playFlawless();
       openResultModal(true, "ON THE BUTTON");
     } else if (m.onHouse) {
-      audio.playPocketDoped(Boolean(pin.isErbium || burst.bird.sym === "Er"));
+      audio.playPocketDoped(burst.bird.sym === "Er");
       openResultModal(
         true,
         state.stars === 2 ? "IN THE HOUSE" : "ON THE RINGS"
@@ -1187,7 +1177,7 @@ function finalizeBurst(burst) {
     }
   } else {
     if (!fouled && centroidDist <= pin.innerR) {
-      audio.playPocketDoped(Boolean(pin.isErbium || burst.bird.sym === "Er"));
+      audio.playPocketDoped(burst.bird.sym === "Er");
     }
     showStageToast(`THROW ${throwRecord.num}: ${callout}`);
   }
@@ -1219,10 +1209,10 @@ function openResultModal(cleared, titleText) {
 
   el["res-pockets"].textContent = Number.isFinite(m.bestCentroidDist)
     ? `${m.bestCentroidDist.toFixed(1)} nm`
-    : "—";
+    : "--";
   el["res-rp"].textContent = Number.isFinite(m.bestIonDist)
     ? `${m.bestIonDist.toFixed(1)} nm`
-    : "—";
+    : "--";
   el["res-backscatter"].textContent = String(m.totalInOuter);
   el["res-damage"].textContent = `${state.damagePct.toFixed(0)}%`;
   el["res-damage"].className =
@@ -1257,7 +1247,7 @@ function drawDiagonalFoulHatch(ctx, rx, ry, rw, rh) {
   ctx.beginPath();
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
-  ctx.strokeStyle = "rgba(255, 102, 102, 0.24)";
+  ctx.strokeStyle = "rgba(255, 77, 77, 0.24)";
   ctx.lineWidth = 1.2;
   const step = 12;
   for (let d = -rh; d < rw + rh; d += step) {
@@ -1282,12 +1272,8 @@ function drawHouseRings(ctx, vp, pin, metrics) {
   ctx.save();
 
   // Outer 32 nm Circle ("12-foot")
-  ctx.fillStyle = pin.isErbium
-    ? "rgba(232, 121, 249, 0.06)"
-    : "rgba(62, 224, 232, 0.06)";
-  ctx.strokeStyle = pin.isErbium
-    ? "rgba(232, 121, 249, 0.44)"
-    : "rgba(62, 224, 232, 0.44)";
+  ctx.fillStyle = "rgba(62, 224, 232, 0.06)";
+  ctx.strokeStyle = "rgba(62, 224, 232, 0.44)";
   ctx.lineWidth = 1.4;
   ctx.setLineDash([5, 4]);
   ctx.beginPath();
@@ -1306,9 +1292,7 @@ function drawHouseRings(ctx, vp, pin, metrics) {
   ctx.stroke();
 
   // Center 8 nm Button Circle ("Cochonnet")
-  ctx.fillStyle = pin.isErbium
-    ? "rgba(232, 121, 249, 0.30)"
-    : "rgba(62, 224, 232, 0.28)";
+  ctx.fillStyle = "rgba(62, 224, 232, 0.28)";
   ctx.strokeStyle = onButton ? "#ffffff" : pin.accent;
   ctx.lineWidth = onButton ? 2.4 : 1.9;
   if (onButton) {
@@ -1382,7 +1366,7 @@ function drawParkedMarkersAndCaliper(ctx, vp, pin, metrics) {
     const tag = `Δ ${bt.centroidDist.toFixed(1)} nm`;
     ctx.font = `700 10px ${MONO}`;
     const tw = ctx.measureText(tag).width + 12;
-    ctx.fillStyle = "rgba(7, 10, 14, 0.92)";
+    ctx.fillStyle = "rgba(11, 14, 19, 0.92)";
     ctx.strokeStyle = bt.bird.color;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -1406,7 +1390,7 @@ function drawParkedMarkersAndCaliper(ctx, vp, pin, metrics) {
     const offBottom = t.cx > X_MAX - 5;
 
     ctx.save();
-    ctx.fillStyle = "#080b10";
+    ctx.fillStyle = "#0b0e13";
     ctx.strokeStyle = t.fouled ? "#ff4d4d" : t.bird.color;
     ctx.lineWidth = isBest ? 2.2 : 1.5;
     if (isBest) {
@@ -1426,7 +1410,7 @@ function drawParkedMarkersAndCaliper(ctx, vp, pin, metrics) {
     ctx.fillText(t.fouled ? "✕" : String(t.num), cxPx, cyPx + 0.5);
 
     ctx.font = `600 9px ${MONO}`;
-    ctx.fillStyle = t.fouled ? "#ff6b6b" : t.bird.color;
+    ctx.fillStyle = t.fouled ? "#ff4d4d" : t.bird.color;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     const cap = offBottom
@@ -1447,15 +1431,22 @@ function drawGameCanvas(now) {
   const metrics = computeHouseMetrics();
 
   // 1. PURE DARK VACUUM BACKGROUND (no grid in vacuum!)
-  ctx.fillStyle = "#05070a";
+  ctx.fillStyle = "#0b0e13";
   ctx.fillRect(0, 0, W, H);
 
   const [, surfY] = vp.toPx(0, 0);
   const waferBottomY = H - vp.padB;
 
   ctx.font = `600 10px ${MONO}`;
-  ctx.fillStyle = "rgba(141, 151, 165, 0.68)";
-  ctx.fillText("VACUUM", vp.padL + 4, 24);
+  ctx.fillStyle = "rgba(141, 151, 165, 0.72)";
+  ctx.fillText("VACUUM", vp.padL + 6, 24);
+  if (state.shotCounter === 0 && !state.aim.dragging && !state.stageDone) {
+    ctx.font = `700 10px ${MONO}`;
+    ctx.fillStyle = "#3ee0e8";
+    ctx.textAlign = "right";
+    ctx.fillText("DRAG IN VACUUM TO AIM & SET ENERGY", vp.padL + vp.plotW - 6, 24);
+    ctx.textAlign = "left";
+  }
 
   // 2. CLIPPED WAFER SLAB REGION (x >= 0): simple shaded horizontal material strata
   ctx.save();
@@ -1492,7 +1483,7 @@ function drawGameCanvas(now) {
 
     if (s.keepOut) {
       drawDiagonalFoulHatch(ctx, rx, ry, rw, rh);
-      ctx.strokeStyle = "rgba(255, 92, 92, 0.55)";
+      ctx.strokeStyle = "rgba(255, 77, 77, 0.55)";
       ctx.lineWidth = 1.2;
       ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
     } else if (s.bandBorderBottom) {
@@ -1507,8 +1498,8 @@ function drawGameCanvas(now) {
     if (s.label) {
       ctx.font = `700 10px ${MONO}`;
       ctx.fillStyle = s.keepOut
-        ? "#ff8080"
-        : "rgba(232, 121, 249, 0.72)";
+        ? "#ff4d4d"
+        : "rgba(62, 224, 232, 0.82)";
       ctx.textAlign = "center";
       const labelY = s.keepOut && rh < 34 ? ry + rh * 0.5 + 3.5 : ry + 15;
       ctx.fillText(s.label, rx + rw * 0.5, labelY);
@@ -1518,13 +1509,13 @@ function drawGameCanvas(now) {
 
   // Soft polished subsurface sheen right beneath the x = 0 wafer surface
   const sheen = ctx.createLinearGradient(0, surfY, 0, surfY + 22);
-  sheen.addColorStop(0, "rgba(145, 195, 255, 0.14)");
-  sheen.addColorStop(1, "rgba(145, 195, 255, 0.0)");
+  sheen.addColorStop(0, "rgba(198, 205, 214, 0.08)");
+  sheen.addColorStop(1, "rgba(198, 205, 214, 0.0)");
   ctx.fillStyle = sheen;
   ctx.fillRect(vp.padL, surfY, vp.plotW, 22);
 
   // Subtle internal wafer graticule ONLY inside the solid substrate (every 25 nm)
-  ctx.strokeStyle = "rgba(148, 175, 210, 0.08)";
+  ctx.strokeStyle = "rgba(35, 42, 54, 0.65)";
   ctx.lineWidth = 1;
   for (let dNm = 25; dNm <= 100; dNm += 25) {
     const [, dy] = vp.toPx(dNm, 0);
@@ -1544,7 +1535,7 @@ function drawGameCanvas(now) {
   // Calm right-edge horizontal layer legend tags inside the wafer
   if (st.rightLegend) {
     ctx.font = `700 10px ${MONO}`;
-    ctx.fillStyle = "rgba(182, 198, 220, 0.55)";
+    ctx.fillStyle = "rgba(198, 205, 214, 0.55)";
     ctx.textAlign = "right";
     for (const item of st.rightLegend) {
       const [, ly] = vp.toPx(item.xMid, 0);
@@ -1556,8 +1547,8 @@ function drawGameCanvas(now) {
   ctx.restore();
 
   // 3. CRISP POLISHED WAFER SURFACE HORIZON LINE (x = 0) & DEPTH RULER
-  ctx.strokeStyle = "#6c8db8";
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#8d97a5";
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(vp.padL, surfY);
   ctx.lineTo(vp.padL + vp.plotW, surfY);
@@ -1571,7 +1562,7 @@ function drawGameCanvas(now) {
       const a = Math.max(vp.padL, Math.min(fx0, fx1));
       const b = Math.min(vp.padL + vp.plotW, Math.max(fx0, fx1));
       if (b > a) {
-        ctx.strokeStyle = "#ff5252";
+        ctx.strokeStyle = "#ff4d4d";
         ctx.lineWidth = 2.6;
         ctx.beginPath();
         ctx.moveTo(a, surfY);
@@ -1582,7 +1573,7 @@ function drawGameCanvas(now) {
   }
 
   // Wafer slab border & left depth scale (0, 50, 100 nm)
-  ctx.strokeStyle = "#293648";
+  ctx.strokeStyle = "#232a36";
   ctx.lineWidth = 1;
   ctx.strokeRect(vp.padL, surfY, vp.plotW, waferBottomY - surfY);
 
@@ -1639,7 +1630,7 @@ function drawGameCanvas(now) {
     if (prog > 0.22) {
       const rProg = Math.min(1, (prog - 0.22) / 0.65);
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 110, 77, 0.48)";
+      ctx.strokeStyle = "rgba(204, 125, 26, 0.52)";
       ctx.lineWidth = 1.0;
       for (const rPts of b.recoilTracks) {
         const lim = Math.max(2, Math.ceil(rPts.length * rProg));
@@ -1744,7 +1735,7 @@ function drawGameCanvas(now) {
       const [hx, hy] = vp.toPx(hit.xHit, hit.yHit);
       ctx.save();
       ctx.strokeStyle = hit.solid.keepOut
-        ? "#ff5252"
+        ? "#ff4d4d"
         : state.aim.dragging
           ? bird.color
           : "rgba(198, 205, 214, 0.34)";
@@ -1757,7 +1748,7 @@ function drawGameCanvas(now) {
       ctx.setLineDash([]);
 
       // Glowing entry spot dot right on the wafer surface
-      ctx.fillStyle = hit.solid.keepOut ? "#ff5252" : bird.color;
+      ctx.fillStyle = hit.solid.keepOut ? "#ff4d4d" : bird.color;
       ctx.beginPath();
       ctx.arc(hx, hy, 3.6, 0, Math.PI * 2);
       ctx.fill();
@@ -1766,7 +1757,7 @@ function drawGameCanvas(now) {
         const sign = state.aim.angleDeg > 0.05 ? "+" : "";
         const tag = `${bird.label}  ${state.aim.energyKev.toFixed(0)} keV  ${sign}${state.aim.angleDeg.toFixed(1)}°${hit.solid.keepOut ? "  [FOUL!]" : ""}`;
         ctx.font = `700 11px ${MONO}`;
-        ctx.fillStyle = hit.solid.keepOut ? "#ff6b6b" : "#ffffff";
+        ctx.fillStyle = hit.solid.keepOut ? "#ff4d4d" : "#ffffff";
         const labelX = Math.min(W - 210, Math.max(vp.padL + 8, anchorPx + 20));
         const labelY = Math.max(22, anchorPy - 8);
         ctx.fillText(tag, labelX, labelY);
@@ -1803,18 +1794,12 @@ function drawGameCanvas(now) {
     ctx.arc(orbPx, orbPy, bird.radiusPx, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#080b10";
+    ctx.fillStyle = "#0b0e13";
     ctx.font = `800 10px ${MONO}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(bird.sym, orbPx, orbPy + 0.5);
     ctx.restore();
-
-    if (state.started && state.shotCounter === 0 && !state.aim.dragging) {
-      ctx.font = `700 10px ${MONO}`;
-      ctx.fillStyle = "rgba(62, 224, 232, 0.85)";
-      ctx.fillText("← CLICK & DRAG TO AIM", orbPx + 20, orbPy + 4);
-    }
   }
 }
 
@@ -2011,7 +1996,7 @@ function wireCanvasSlingshot() {
     } else {
       updateHud();
       showStageToast(
-        "SPOT SET — DRAG TO AIM & RELEASE, OR CLICK ▶ THROW / SPACE"
+        "SPOT SET · DRAG TO AIM & RELEASE, OR CLICK ▶ THROW / SPACE"
       );
     }
   };
@@ -2285,8 +2270,8 @@ async function copyShareLink() {
     : "";
   const text =
     state.score > 0
-      ? `${state.score.toLocaleString("en-US")} pts (${stars}${distTag}) on ${st.code} in lindhard — ${url}`
-      : `lindhard — ${url}`;
+      ? `${state.score.toLocaleString("en-US")} pts (${stars}${distTag}) on ${st.code} in lindhard · ${url}`
+      : `lindhard · ${url}`;
   try {
     await navigator.clipboard.writeText(text);
     showToast("Copied link");
@@ -2306,10 +2291,10 @@ async function exportScorecard() {
       stars: state.stars,
       closestCentroidStr: Number.isFinite(m.bestCentroidDist)
         ? `Δ ${m.bestCentroidDist.toFixed(1)} nm`
-        : "—",
+        : "--",
       closestIonStr: Number.isFinite(m.bestIonDist)
         ? `${m.bestIonDist.toFixed(1)} nm`
-        : "—",
+        : "--",
       ionsInHouseStr: `${m.totalInOuter} (${m.totalInButton} ON BUTTON)`,
       lastShotSummary: state.lastShotStats.summary,
       damagePct: state.damagePct,
@@ -2358,24 +2343,9 @@ function wireUiEvents() {
     el["btn-audio-toggle"].classList.toggle("muted", !on);
   });
 
-  const startGame = () => {
-    audio.arm();
-    state.started = true;
-    el["start-overlay"]?.classList.add("hidden");
-    showStageToast(`${currentStage().shortTitle} — ${currentStage().hint}`);
-  };
-
-  el["btn-start-game"]?.addEventListener("click", startGame);
-  el["start-overlay"]?.addEventListener("click", (e) => {
-    if (e.target === el["start-overlay"]) startGame();
-  });
-
   el["btn-fire-shot"]?.addEventListener("click", () => {
     audio.arm();
-    if (!state.started) {
-      state.started = true;
-      el["start-overlay"]?.classList.add("hidden");
-    }
+    state.started = true;
     if (state.stageDone) {
       advanceOrRetryFromModal();
       return;
@@ -2397,19 +2367,6 @@ function wireUiEvents() {
     }
   });
 
-  el["hud-fault-lamp"]?.addEventListener("click", () => {
-    audio.arm();
-    if (!state.started) {
-      state.started = true;
-      el["start-overlay"]?.classList.add("hidden");
-    }
-    if (state.stageDone) {
-      advanceOrRetryFromModal();
-    } else {
-      fireSlingshot();
-    }
-  });
-
   window.addEventListener("keydown", (e) => {
     if (
       state.mode !== "game" ||
@@ -2418,23 +2375,18 @@ function wireUiEvents() {
     ) {
       return;
     }
-    if (!state.started && (e.code === "Space" || e.code === "Enter")) {
-      e.preventDefault();
-      startGame();
-      return;
-    }
     if (state.stageDone && (e.code === "Space" || e.code === "Enter")) {
       e.preventDefault();
       advanceOrRetryFromModal();
       return;
     }
     if (
-      state.started &&
       !state.stageDone &&
       (e.code === "Space" || e.code === "Enter") &&
       e.target.tagName !== "BUTTON"
     ) {
       e.preventDefault();
+      audio.arm();
       fireSlingshot();
       return;
     }
@@ -2469,7 +2421,6 @@ function wireUiEvents() {
   document.querySelectorAll("#stage-buttons .stage-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.started = true;
-      el["start-overlay"]?.classList.add("hidden");
       resetStage(Number(btn.dataset.stage), true);
     });
   });
@@ -2506,7 +2457,6 @@ function wireUiEvents() {
 
   el["btn-about-play"]?.addEventListener("click", () => setMode("game"));
   el["btn-about-lab"]?.addEventListener("click", () => setMode("lab"));
-  el["btn-footer-about"]?.addEventListener("click", () => setMode("about"));
 }
 
 async function bootstrap() {
