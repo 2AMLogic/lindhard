@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-22T15:07:35Z (snapshot; compare against live labels)_
+_Generated: 2026-12-24T12:01:32Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -172,7 +172,6 @@ _None._
 - **#486**: [Epic #33] Digitize the measured points from the srim.org stopping plots (cited, flagged, count-checked) *(held)*
 - **#497**: [Epic #33] Digitize heavy-ion aggregate stopping plots (STOP<Z>xx / STOPxx<Z>) with cross-view dedup *(held)*
 - **#959**: First PyPI release: register the trusted publisher, tag, verify pip install on three platforms *(held)*
-- **#1061**: Remove the redundant CLI version pin from the Python binding before the 0.1.0 bump
 
 ## Ready
 
@@ -191,7 +190,6 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
-- **#1061**: Remove the redundant CLI version pin from the Python binding before the 0.1.0 bump
 
 ## PRs Awaiting Review
 
@@ -203,7 +201,7 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#1063**: fix: remove the CLI version pin from the Python binding — closes #1061
+_None._
 
 ## Proposed
 
@@ -231,7 +229,8 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-_None._
+- **#1074**: Simplify: remove the caller-less output::export_csv wrapper in lindhard-cli *(hermit)*
+- **#1076**: Remove the finished lindhard-gpu-proto spike, keeping the GPU feasibility report *(hermit)*
 
 ## Epics
 
@@ -247,14 +246,14 @@ _None._
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 1 |
-| Important | 7 |
+| Important | 6 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 2 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 13 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 1 |
+| Approved PRs awaiting merge | 0 |
 | Curated | 19 |
-| Architect / Hermit proposals | 0 |
+| Architect / Hermit proposals | 2 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 
