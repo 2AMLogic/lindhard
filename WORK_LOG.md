@@ -8,6 +8,15 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-24
+
+- **PR #1075**: docs: structure file, what lindhard needs to build a Stack (#1073)
+- **PR #1072**: fix(ci): pin linux-x86_64 wheel runner to ubuntu-24.04 for Python 3.9
+- **PR #1071**: chore: release 0.1.0
+- **PR #1063**: fix: remove the CLI version pin from the Python binding
+- **Issue #1073** (closed): Structure file v1: review the entry face, open layer, lateral extent and material identity for a Stack reader
+- **Issue #1061** (closed): Remove the redundant CLI version pin from the Python binding before the 0.1.0 bump
+
 ### 2026-12-22
 
 - **PR #1069**: docs: retitle a duplicate-keyed WORK_LOG bullet to unblock rotation
@@ -636,25 +645,6 @@ Chronological record of notable decisions and merges.
 ### 2026-10-26
 
 - **PR #476**: chore(deps): bump the cargo-minor-patch group across 1 directory with 2 updates
-
-### 2026-10-24
-
-- **Issue #465** (closed): [Epic #22] Diagnose why the dynamic engine is low against the Cu–Ni measurements (no tuning)
-- **PR #473**: docs: diagnose the Cu-Ni shortfall with static pure-element and fixed-composition runs
-- **Issue #468** (closed): Opt-in ion trajectory recorder in the engine (per-history collision points)
-- **PR #472**: feat: add opt-in trajectory recorder tally for ion and recoil paths
-- **Issue #466** (closed): [Epic #22] Source a measured high-fluence implant depth profile from an openable publication
-- **PR #471**: docs: add measured high-fluence Sb-in-Si SIMS profile with two-read digitization
-- **Issue #36** (closed): Epic: Performance (profile-guided, SIMD, GPU feasibility)
-
-### 2026-10-23
-
-- **Issue #462** (closed): CI: ubuntu-latest moved to 26.04; x86_64 Linux golden digests in crystal_amorphous_identity fail (and macOS job hits 30 min timeout)
-- **PR #463**: ci: raise rust job timeout to 45 min for macOS headroom
-- **Issue #460** (closed): CI: Rust job on main fails linking lindhard-py (unable to find -lpython3.12)
-- **PR #461**: ci: pin the x86_64 Rust test leg to ubuntu-24.04
-- **Issue #425** (closed): [Epic #36] GPU feasibility study: written decision with a prototype benchmark
-- **PR #427**: docs: GPU feasibility decision (defer) with an out-of-workspace wgpu prototype
 
 ## 2026-10-07
 
