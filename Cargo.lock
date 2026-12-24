@@ -454,7 +454,7 @@ checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
 
 [[package]]
 name = "lindhard"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "criterion",
  "rand_chacha",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "lindhard-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "lindhard-plots"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "lindhard",
@@ -494,7 +494,7 @@ dependencies = [
 
 [[package]]
 name = "lindhard-py"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "lindhard",
  "lindhard-cli",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "lindhard-wasm"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "lindhard",
  "lindhard-cli",
