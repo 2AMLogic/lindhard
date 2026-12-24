@@ -1277,8 +1277,14 @@ version, seed, SHA-256 of the input echo) with a `mass_kg` column after
 
 `index,fate,x_nm,y_nm,z_nm,energy_ev,dir_x,dir_y,dir_z,layer`: the final
 state of every primary, by history index. `fate` is `stopped`,
-`backscattered` or `transmitted`; for escaped primaries the position is on the
-face and the energy and direction are outside the target. `x` is depth.
+`backscattered`, `transmitted` or `lateral`: a primary that leaves a
+`[[target.solids]]` target through a side face is `lateral` (see "Lateral
+escapes" under CSG solids). For escaped primaries, `lateral` included, the
+position is on the face and the energy and direction are outside the target,
+pointing out of it. `x` is depth. A `lateral` primary is in none of the
+`results.primaries` counts of `summary.json` (`stopped`, `backscattered`,
+`transmitted`), so with side escapes those three do not add up to
+`results.histories`.
 
 ### Dynamic runs (`[dynamic]`)
 

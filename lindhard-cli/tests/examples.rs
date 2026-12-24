@@ -505,6 +505,74 @@ fn seed_override_changes_results() {
     assert_eq!(json(&b.join("summary.json"))["input"]["run"]["seed"], 2);
 }
 
+/// A primary that leaves a `[[target.solids]]` target through a side face
+/// is `lateral` in `ions.csv`, the fourth fate (#121). The masked example
+/// with the y and z bounds of both solids narrowed from ±500 nm to ±5 nm
+/// sends nearly every primary out of a side face: each such row sits on one
+/// of the side faces, with the energy and the direction it has outside the
+/// target, and the primaries in none of the summary's three counts are
+/// exactly the `lateral` rows.
+#[test]
+fn side_escapes_of_a_solids_target_are_lateral_in_ions_csv() {
+    let dir = scratch("lateral-fate");
+    let example = std::fs::read_to_string(examples_dir().join("b_5keV_si_masked.toml")).unwrap();
+    let mut narrow = example.clone();
+    for (wide, thin) in [
+        ("[0.0, 0.0, -500.0]", "[0.0, 0.0, -5.0]"),
+        ("[40.0, 500.0, 500.0]", "[40.0, 5.0, 5.0]"),
+        ("[0.0, -500.0, -500.0]", "[0.0, -5.0, -5.0]"),
+        ("[500.0, 500.0, 500.0]", "[500.0, 5.0, 5.0]"),
+    ] {
+        assert!(example.contains(wide), "the example's bounds moved: {wide}");
+        narrow = narrow.replace(wide, thin);
+    }
+    let input = dir.join("input.toml");
+    std::fs::write(&input, narrow).unwrap();
+    ok(&lindhard(&["check", input.to_str().unwrap()]));
+    const N: u64 = 100;
+    let out = dir.join("out");
+    run(&input, &out, &["--ions", &N.to_string()]);
+
+    let ions = std::fs::read_to_string(out.join("ions.csv")).unwrap();
+    assert_eq!(
+        ions.lines().next(),
+        Some("index,fate,x_nm,y_nm,z_nm,energy_ev,dir_x,dir_y,dir_z,layer")
+    );
+    let rows: Vec<Vec<&str>> = ions
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').collect())
+        .collect();
+    assert_eq!(rows.len() as u64, N, "one row per primary");
+    let lateral: Vec<&Vec<&str>> = rows.iter().filter(|r| r[1] == "lateral").collect();
+    assert!(!lateral.is_empty(), "a side escape is `lateral`");
+
+    // Side escapes are in none of the three counts of the summary, so those
+    // counts and the `lateral` rows share the primaries between them.
+    let p = &json(&out.join("summary.json"))["results"]["primaries"];
+    let counted: u64 = ["stopped", "backscattered", "transmitted"]
+        .iter()
+        .map(|k| p[k].as_u64().unwrap())
+        .sum();
+    assert_eq!(counted + lateral.len() as u64, N);
+
+    // The side faces of the narrowed scene are y = ±5 nm and z = ±5 nm: a
+    // `lateral` row is on one of them and points out of the target, with
+    // the energy it carries away.
+    for r in &lateral {
+        let f: Vec<f64> = r[2..9].iter().map(|x| x.parse().unwrap()).collect();
+        let (_, y, z, e, _, dy, dz) = (f[0], f[1], f[2], f[3], f[4], f[5], f[6]);
+        let on_y = (y.abs() - 5.0).abs() < 1e-9;
+        let on_z = (z.abs() - 5.0).abs() < 1e-9;
+        assert!(on_y || on_z, "{r:?}: not on a side face");
+        assert!(
+            !(on_y && dy * y <= 0.0) && !(on_z && dz * z <= 0.0),
+            "{r:?}: inward"
+        );
+        assert!(e > 0.0 && e < 5000.0, "{r:?}: energy outside the target");
+    }
+}
+
 /// Write `text` as an input file and return the failing command's stderr.
 fn fails(name: &str, text: &str) -> String {
     let dir = scratch(&format!("bad-{name}"));
