@@ -1455,6 +1455,9 @@ function drawGameCanvas(now) {
   ctx.clip();
 
   // Draw shaded solids from lowest priority (substrate) to highest priority (surface foul zones)
+  const [pinCheckPx, pinCheckPy] = vp.toPx(st.pin.x, st.pin.y);
+  const rOuterCheckPx = st.pin.outerR * vp.scale;
+
   for (let i = st.solids.length - 1; i >= 0; i -= 1) {
     const s = st.solids[i];
     const [x0, y0] = vp.toPx(s.lo[0], s.lo[1]);
@@ -1500,10 +1503,57 @@ function drawGameCanvas(now) {
       ctx.fillStyle = s.keepOut
         ? "#ff4d4d"
         : "rgba(62, 224, 232, 0.82)";
-      ctx.textAlign = "center";
       const labelY = s.keepOut && rh < 34 ? ry + rh * 0.5 + 3.5 : ry + 15;
-      ctx.fillText(s.label, rx + rw * 0.5, labelY);
-      ctx.textAlign = "left";
+      const fullW = ctx.measureText(s.label).width;
+      const cx0 = rx + rw * 0.5 - fullW * 0.5;
+      const cx1 = rx + rw * 0.5 + fullW * 0.5;
+      const cyMid = labelY - 3.5;
+      const nearX = Math.max(cx0, Math.min(cx1, pinCheckPx));
+      const distToPin = Math.hypot(nearX - pinCheckPx, cyMid - pinCheckPy);
+
+      if (!s.keepOut && distToPin < rOuterCheckPx + 8) {
+        // Position cleanly in the top-left corner inside the core box, outside the circular bullseye radius
+        const lx = rx + 10;
+        const lineH = 12;
+        const rSafe = rOuterCheckPx + 8;
+        const words = s.label.split(/\s+/).filter(Boolean);
+        const lines = [];
+        let cur = "";
+        for (const w of words) {
+          const lineIdx = lines.length;
+          const lyMid = ry + 14 + lineIdx * lineH - 3.5;
+          const dy = Math.abs(lyMid - pinCheckPy);
+          const circleLeft =
+            dy < rSafe
+              ? pinCheckPx - Math.sqrt(rSafe * rSafe - dy * dy)
+              : rx + rw - 10;
+          const maxW = Math.max(24, circleLeft - lx);
+          const cand = cur ? `${cur} ${w}` : w;
+          if (!cur || ctx.measureText(cand).width <= maxW) {
+            cur = cand;
+          } else {
+            lines.push(cur);
+            cur = w;
+          }
+        }
+        if (cur) lines.push(cur);
+
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = "#0b0e13";
+        lines.forEach((ln, idx) => {
+          const ly = ry + 14 + idx * lineH;
+          ctx.strokeText(ln, lx, ly);
+          ctx.fillText(ln, lx, ly);
+        });
+        ctx.restore();
+      } else {
+        ctx.textAlign = "center";
+        ctx.fillText(s.label, rx + rw * 0.5, labelY);
+        ctx.textAlign = "left";
+      }
     }
   }
 
