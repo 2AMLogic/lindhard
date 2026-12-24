@@ -7,6 +7,8 @@ the crates use [Semantic Versioning](https://semver.org/) (`lindhard` and
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-24
+
 ### Changed
 
 - **Breaking for library callers**: `BcaTally::lattice` takes the generation of the particle whose collision left the energy in the lattice, after the kind and the energy (0 for the beam particle, the displacing particle's generation for the binding energy of a recoil). Every implementor of the public trait adds the parameter; the energy budget and every histogram of the built-in tallies are unchanged (#1048).
