@@ -780,15 +780,28 @@ test("switching the colour scheme redraws the canvases without a reload", async 
   await configure(page, {});
   await run(page);
   await expectResults(page, 300);
-  // Both system settings keep the dark #0b0e13 canvas background without errors.
-  const corner = () => page.locator(CANVASES).evaluateAll((cs) =>
-    cs.map((c) => Array.from(c.getContext("2d").getImageData(c.width - 2, 2, 1, 1).data.slice(0, 3)).join(",")));
-  const initial = await corner();
-  expect(initial).toEqual(initial.map(() => "11,14,19"));
-  await page.emulateMedia({ colorScheme: "dark" });
-  await expect.poll(async () => await corner()).toEqual(initial);
-  await page.emulateMedia({ colorScheme: "light" });
-  await expect.poll(async () => await corner()).toEqual(initial);
+  // Both system settings keep the dark palette. The expected colours are the
+  // page's own custom properties: a plot's corner is the --bg background, the
+  // trajectory view's lies in a --panel layer band that runs to the edge.
+  const palette = () => page.evaluate(() => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    const css = getComputedStyle(document.documentElement);
+    return Object.fromEntries(["bg", "panel"].map((name) => {
+      ctx.fillStyle = css.getPropertyValue(`--${name}`).trim();
+      ctx.fillRect(0, 0, 1, 1);
+      return [name, Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3))];
+    }));
+  });
+  const corners = () => page.locator(CANVASES).evaluateAll((cs) =>
+    cs.map((c) => [c.id, Array.from(c.getContext("2d").getImageData(c.width - 2, 2, 1, 1).data.slice(0, 3)).join(",")]));
+  for (const colorScheme of ["light", "dark", "light"]) {
+    await page.emulateMedia({ colorScheme });
+    const { bg, panel } = await palette();
+    for (const rgb of [bg, panel]) expect(Math.max(...rgb), `dark under ${colorScheme}`).toBeLessThan(64);
+    await expect.poll(async () => (await corners()).length).toBeGreaterThan(1);
+    await expect.poll(async () => (await corners()).filter(([id, rgb]) => rgb !== (id === "traj" ? panel : bg).join(",")),
+      `canvases off the palette under ${colorScheme}`).toEqual([]);
+  }
 });
 
 test("the PNG export has a fixed size, whatever the window", async ({ page }) => {
