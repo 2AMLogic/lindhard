@@ -378,7 +378,6 @@ def run_figure(site, fig, cit_cache):
         row.update(key=key, status=status, reference=" ".join(e["lines"]) if e else None)
 
     # Markers.
-    colours = {rgb(row["colour"]) for row in rows} | {rgb(c) for c in fig.get("extra_colours", [])}
     # Every symbol's templates (its examples, plus learned variants), matched
     # in the colours its legend rows use. A marker matched by several
     # templates, of one symbol or of several, is one point: the best match

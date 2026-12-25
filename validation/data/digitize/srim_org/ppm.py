@@ -24,19 +24,3 @@ def load(gif_path):
     px = data[i:]
     rows = [[tuple(px[(y * w + x) * 3:(y * w + x) * 3 + 3]) for x in range(w)] for y in range(h)]
     return w, h, rows
-
-
-def ascii_art(rows, x0, y0, x1, y1, legend=None):
-    """Print a region, one character per colour (legend maps colour -> char)."""
-    legend = dict(legend or {})
-    legend.setdefault((255, 255, 255), ".")
-    chars = iter("abcdefghijklmnopqrstuvwxyz")
-    for y in range(y0, y1):
-        line = ""
-        for x in range(x0, x1):
-            c = rows[y][x]
-            if c not in legend:
-                legend[c] = next(chars)
-            line += legend[c]
-        print(f"{y:4d} {line}")
-    return legend
