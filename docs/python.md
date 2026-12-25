@@ -15,7 +15,8 @@ are in `lindhard-py/python/lindhard/`.
 | `Beam` | `ion`, `energy_ev`, `mass_amu`, `tilt_deg`, `azimuth_deg`, and optionally `divergence_model` (`"gaussian"` or `"uniform-cone"`) with `divergence_deg` (the `[beam.divergence]` table) |
 | `Physics` | The `[physics]` table: models (as the TOML names), cutoffs, energy overrides |
 | `Tally` | The `[tally]` table (CLI defaults) |
-| `Run` | Beam, target, physics, tally, `ions`, `seed`, `threads`, named `materials` and `stopping_tables`; `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`, `run_dynamic()` |
+| `Crystal` | One `[[crystal]]` entry: `layers`, `preset`, `normal`, `reference`, `wafer_rotation_deg`, `temperature_k`, `debye_temperature_k`, `p_max_nm`, `q_max_nm`, `search_length_nm` |
+| `Run` | Beam, target, physics, tally, `ions`, `seed`, `threads`, named `materials`, `stopping_tables` and `crystal`; `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`, `run_dynamic()` |
 | `RunResult` | `depth`, `lateral_y`, `lateral_z`, `radial`, `vacancies`, `interstitials`, `replacements` (each a `Histogram` with `edges`, `counts`, `density`, `underflow`, `overflow`), `damage_by_element` (`{species_index: {"species", "symbol", "z", "beam", "displacements", "vacancies", "interstitials", "replacements"}}`, keyed by the integer species index from `results.escapes.species` in `summary()`. The four `Histogram`s match the target profiles in `damage_by_element_profile.csv`. Index 0 is the beam with empty histograms, even when the beam and target share a symbol) and `primary_knock_ons` (a `Histogram`: target atoms displaced by a beam particle by depth), `energy_profile` (`{"electronic", "lattice", "recoil"}`, each an `EnergyHistogram` with `edges`, `energy`, `density`, `underflow`, `overflow`: energy by depth as in `energy_profile.csv`), `energy_split` (`{"electronic_by_ions", "electronic_by_recoils", "lattice_by_ions", "lattice_by_recoils"}`, each an `EnergyHistogram`: the same profiles split into the part lost by the beam particles and the part lost by the recoils, as in `energy_split_profile.csv`; each pair sums to the all-particle profile up to rounding), `escapes`, `ions` (final state of each primary), `summary()` (dict), `write(dir)` |
 | `ElectronRun` | An electron input (an `[electron]` table): `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`; settable `histories`, `seed`, `threads`, `base_dir` |
 | `ElectronRunResult` | Result of `ElectronRun.run()`: `escape_spectra`, `cartesian`, `cylindrical`, `damage_export()`, `summary()` (dict), `summary_json()` |
@@ -36,8 +37,22 @@ transports.
 A `[[crystal]]` section (`cli.md`) is part of that schema: `Run.from_toml()` keeps it,
 `Run.to_toml()` writes it back, and `Run.run()` attaches the crystal in the
 same driver, so `summary()` carries `physics.crystal` as the command's
-`summary.json` does. The Python classes have no crystal constructor of their
-own yet; a crystal run starts from TOML.
+`summary.json` does.
+
+From the classes, `Run(..., crystal=[lh.Crystal(...)])` builds the same
+section, and `run.crystal` reads or replaces it (copies, as for `target`).
+`Crystal`'s arguments have the names and defaults of the `[[crystal]]` keys;
+`[crystal.thermal]` is the two arguments `temperature_k` and
+`debye_temperature_k`, the second only valid with the first. The beam's
+`tilt_deg` and `azimuth_deg` are the crystal's tilt and twist:
+
+```python
+si = lh.Crystal([0], "Si", [0, 0, 1], [0, 1, 0], temperature_k=300.0)
+run = lh.Run(beam, target, physics, ions=2000, seed=1, crystal=[si])
+```
+
+[`../examples/python/crystal_tilt_scan.py`](../examples/python/crystal_tilt_scan.py)
+scans the tilt of a boron implant into crystalline silicon.
 
 ## Fluence-dependent runs
 

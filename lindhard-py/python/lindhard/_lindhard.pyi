@@ -12,6 +12,7 @@ __version__: str
 __all__ = [
     "FATE_NAMES",
     "Beam",
+    "Crystal",
     "DynamicRunResult",
     "ElectronRun",
     "ElectronRunResult",
@@ -195,6 +196,42 @@ class Tally:
     ) -> Self: ...
 
 @final
+class Crystal:
+    """One cubic crystal filling some stack layers (a `[[crystal]]` entry).
+
+    ``layers`` are stack indices (front layer first, the substrate last);
+    ``preset`` is ``"Si"``, ``"Ge"``, ``"GaAs"`` or ``"3C-SiC"``; ``normal``
+    is the surface plane ``(hkl)`` and ``reference`` a direction ``[uvw]`` in
+    it, the zero of the beam azimuth. ``temperature_k`` turns on thermal
+    vibration; ``debye_temperature_k`` is only valid with it.
+    """
+
+    layers: list[int]
+    preset: str
+    normal: list[int]
+    reference: list[int]
+    wafer_rotation_deg: float
+    temperature_k: float | None
+    debye_temperature_k: float | None
+    p_max_nm: float | None
+    q_max_nm: float | None
+    search_length_nm: float | None
+    def __new__(
+        cls,
+        layers: Sequence[int],
+        preset: str,
+        normal: Sequence[int],
+        reference: Sequence[int],
+        *,
+        wafer_rotation_deg: float = 0.0,
+        temperature_k: float | None = None,
+        debye_temperature_k: float | None = None,
+        p_max_nm: float | None = None,
+        q_max_nm: float | None = None,
+        search_length_nm: float | None = None,
+    ) -> Self: ...
+
+@final
 class Histogram:
     """Counts over uniform bins with edges and per-ion densities."""
 
@@ -323,6 +360,7 @@ class Run:
     tally: Tally
     materials: dict[str, Material]
     stopping_tables: list[str]
+    crystal: list[Crystal]
     ions: int
     seed: int
     threads: int | None
@@ -339,6 +377,7 @@ class Run:
         materials: Mapping[str, Material] | None = None,
         stopping_tables: Sequence[str] | None = None,
         base_dir: str | os.PathLike[str] | None = None,
+        crystal: Sequence[Crystal] | None = None,
     ) -> Self: ...
     @staticmethod
     def from_toml(text: str, base_dir: str | os.PathLike[str] | None = None) -> Run: ...
