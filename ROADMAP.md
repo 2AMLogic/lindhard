@@ -24,13 +24,15 @@ file is the later reading.
 
 ## Where it stands
 
-Released: [v0.0.1](https://github.com/2AMLogic/lindhard/releases/tag/v0.0.1)
-(2026-11-19), on crates.io as `lindhard` and `lindhard-cli`
-([`CHANGELOG.md`](CHANGELOG.md)). Since then
-[0.1.0](https://pypi.org/project/lindhard/0.1.0/) (2026-12-24) has been
-published to PyPI as Python wheels and an sdist;
-[`pypi-install.yml`](.github/workflows/pypi-install.yml) installs it from the
-index on three platforms (#959).
+Released: [v0.1.0](https://github.com/2AMLogic/lindhard/releases/tag/v0.1.0)
+(2026-12-24), as binaries on GitHub, as `lindhard` and `lindhard-cli` on
+crates.io, and as Python wheels and an sdist on
+[PyPI](https://pypi.org/project/lindhard/0.1.0/)
+([`CHANGELOG.md`](CHANGELOG.md)).
+[`pypi-install.yml`](.github/workflows/pypi-install.yml) installs the wheel
+from the index on four platforms (#959). The release before it was
+[v0.0.1](https://github.com/2AMLogic/lindhard/releases/tag/v0.0.1)
+(2026-11-19).
 
 The table says, area by area, what is on `main` and what is open. Engine work
 is open in the photon channel: photon transport is on `main`, but
