@@ -26,7 +26,11 @@ file is the later reading.
 
 Released: [v0.0.1](https://github.com/2AMLogic/lindhard/releases/tag/v0.0.1)
 (2026-11-19), on crates.io as `lindhard` and `lindhard-cli`
-([`CHANGELOG.md`](CHANGELOG.md)). No Python wheel has been published (#959).
+([`CHANGELOG.md`](CHANGELOG.md)). Since then
+[0.1.0](https://pypi.org/project/lindhard/0.1.0/) (2026-12-24) has been
+published to PyPI as Python wheels and an sdist;
+[`pypi-install.yml`](.github/workflows/pypi-install.yml) installs it from the
+index on three platforms (#959).
 
 The table says, area by area, what is on `main` and what is open. Engine work
 is open in the photon channel: photon transport is on `main`, but
@@ -44,7 +48,7 @@ or an operator ruling, not on agent work.
 | M2 crystalline implant (#12) | Phase 1 lattice and Phase 2 engine steps (local stopping #513, overlayers #514) | Low-dose SIMS validation #515, then #516; #251. Phase 3 (dose effects) has no issues filed |
 | M3 dynamic composition (#22) | 1-D and 2-D dynamic engines; Cu-Ni and Sb-in-Si comparisons run | Both success criteria unmet and restated (#998); focused-ion-beam validation #565, #561 |
 | 2D/3D geometry (#25) | Voxel, mesh and CSG geometry; voxel tallies; `[[target.solids]]` input ([`docs/cli.md`](docs/cli.md)) | Layout cross-section import #434; #121 |
-| Bindings (#28, closed) | Python package; WASM session and simulator, crystal targets included | First PyPI release #959; real-browser checks #469, #709; `[dynamic]` is rejected in WASM ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)) |
+| Bindings (#28, closed) | Python package; WASM session and simulator, crystal targets included | Real-browser checks #469, #709; `[dynamic]` is rejected in WASM ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)) |
 | SRIM/TRIM parity (#630) | `stopping = "srim"` loader, gas targets, depth profiles, quick damage mode, spectrum primaries, `stopping-table`, `import-trim`, `export-srim` | Book tables #633, #658; compounds #634; straggling beyond Bohr #638 |
 | Stopping-data library (#33, closed) | Loader, residual report, first primary-paper datasets | #497, #486, #503, #723; explorer #487 |
 | Photon channel (#548) | Photon transport, library-only and opt-in (#562) | Bremsstrahlung #566 (PR #1016); characteristic x-rays and Auger #567 |
@@ -55,18 +59,6 @@ or an operator ruling, not on agent work.
   item. PR #1016 delivers the channel and the Al comparison; it is parked on a
   full-statistics rerun of the Al yields, and the issue's two-element
   measured-yield criterion is still open.
-- **First PyPI release (#959).** Approved as v0.1.0 on 2026-12-06. Two things
-  come before the tag: the operator's pypi.org trusted-publisher registration,
-  and a merged release-preparation change, which #959's steps do not list.
-  `main` is at version 0.0.1 and `CHANGELOG.md` has no 0.1.0 section, so a
-  `v0.1.0` tag pushed today fails the tag preflight of both `release.yml` and
-  `wheels.yml` and publishes nothing. The change sets the workspace version in
-  `Cargo.toml`, refreshes `Cargo.lock` and turns `## [Unreleased]` in
-  `CHANGELOG.md` into the 0.1.0 section ([`CONTRIBUTING.md`](CONTRIBUTING.md),
-  "Releasing", steps 1 to 3). Then come the tag and the three-platform
-  `pip install` check. Releases are cut by the operator. Whether 0.1.0 also
-  waits on the M1 gates is open (question 1 below).
-
 Nothing else open can be started by an agent today. Every other open issue is
 held, all but one of them on an input listed under "Blocked and waiting". The
 exception is #121 (under "Next"): its documentation has a reproducible case on
@@ -118,7 +110,6 @@ Each of these follows one named item.
 | Waiting on | Holds |
 |---|---|
 | A full-statistics rerun of the Al bremsstrahlung yields, committed to PR #1016 | #566, then #567 |
-| The operator's pypi.org registration; a merged version, lockfile and changelog change before the tag | #959 |
 | Operator authorization to run the #457 comparison plan, or a closure ruling | #148 |
 | An openable measured resist PSF, and a legitimate PMMA optical ELF source (#162) | #151 |
 | Scans of the SRIM book tables and pages (they stay out of the tree) | #633, #658, #634 |
@@ -154,20 +145,15 @@ Each of these follows one named item.
 
 ## Open direction questions
 
-1. `WORK_PLAN.md` records 0.1.0 as held until the M1 validation gates #148 and
-   #151 close (decision of 2026-11-09). #959 approves v0.1.0 for the first
-   PyPI release (2026-12-06) and names the pypi.org registration as the step
-   owed first; it does not mention the gates. Does the #959 approval lift the
-   gate, or does 0.1.0 still wait on #148 and #151?
-2. M2 Phase 3 (damage accumulation, amorphization, dose-dependent SIMS) has no
+1. M2 Phase 3 (damage accumulation, amorphization, dose-dependent SIMS) has no
    issues. Should it be filed now, or only after the low-dose SIMS validation
    (#515, #516) has reported?
-3. #630 adds SRIM-compatible options and changes no default. Once the book
+2. #630 adds SRIM-compatible options and changes no default. Once the book
    tables are entered (#633), does the default stopping model change, and on
    what evidence?
-4. #148 waits on a ruling: is the #457 comparison plan authorized to run, or
+3. #148 waits on a ruling: is the #457 comparison plan authorized to run, or
    does the backscatter gate close as a recorded and explained failure, as the
    elastic gate did (#902)?
-5. `README.md` and `docs/README.md` name `WORK_PLAN.md` as the roadmap, and its
+4. `README.md` and `docs/README.md` name `WORK_PLAN.md` as the roadmap, and its
    hand-written upper part is five weeks stale. Should those pointers move to
    this file and that part be retired?
