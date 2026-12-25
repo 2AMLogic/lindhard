@@ -239,6 +239,24 @@ struct DepthGrid {
     depth_bin_nm: f64,
 }
 
+impl DepthGrid {
+    /// Refuses a grid no profile can lay out.
+    fn check(&self, what: &str) -> Result<()> {
+        if self.depth_bins == 0 || !self.depth_bin_nm.is_finite() || self.depth_bin_nm <= 0.0 {
+            bail!("{what}: invalid depth grid in summary.json");
+        }
+        Ok(())
+    }
+
+    /// Whether `actual` is the edge `index` of the grid, from 0. The writer
+    /// converts the configured width to metres and back to nm: allow rounding
+    /// in that conversion and the JSON round trip.
+    fn matches(&self, actual: f64, index: usize) -> bool {
+        let expected = index as f64 * self.depth_bin_nm;
+        expected.is_finite() && (actual - expected).abs() <= 4.0 * f64::EPSILON * expected
+    }
+}
+
 #[derive(Deserialize)]
 struct SummaryTarget {
     #[serde(default)]
@@ -465,15 +483,7 @@ fn parse_depth(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<DepthBin>
     if lines.next() != Some(HEADER) {
         bail!("{what}: not a depth profile: expected the header `{HEADER}`");
     }
-    if grid.depth_bins == 0 || !grid.depth_bin_nm.is_finite() || grid.depth_bin_nm <= 0.0 {
-        bail!("{what}: invalid depth grid in summary.json");
-    }
-    // The writer converts the configured width to metres and back to nm.
-    // Allow rounding in that conversion and the JSON round trip.
-    let matches_edge = |actual: f64, index: usize| {
-        let expected = index as f64 * grid.depth_bin_nm;
-        expected.is_finite() && (actual - expected).abs() <= 4.0 * f64::EPSILON * expected
-    };
+    grid.check(what)?;
     let mut bins = Vec::new();
     let mut overflow = false;
     for (i, line) in lines.enumerate() {
@@ -483,9 +493,7 @@ fn parse_depth(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<DepthBin>
         }
         let f = fields(line, 4, &at)?;
         let lo = finite(f[0], &at)?;
-        let hi = f[1]
-            .parse::<f64>()
-            .with_context(|| format!("{at}: `{}` is not a number", f[1]))?;
+        let hi = number(f[1], &at)?;
         if hi.is_nan() || hi < lo {
             bail!("{at}: the upper edge {hi} is not at or above the lower edge {lo}");
         }
@@ -499,7 +507,7 @@ fn parse_depth(text: &str, what: &str, grid: &DepthGrid) -> Result<Vec<DepthBin>
             (true, false) => bail!("{at}: an empty density in a row with a finite upper edge"),
             (false, true) => bail!("{at}: a density in the overflow row"),
         };
-        if !matches_edge(lo, i) || (!overflow && !matches_edge(hi, i + 1)) {
+        if !grid.matches(lo, i) || (!overflow && !grid.matches(hi, i + 1)) {
             bail!("{at}: depth edges disagree with the grid in summary.json");
         }
         bins.push(DepthBin {
@@ -559,6 +567,107 @@ fn parse_ions(text: &str, what: &str) -> Result<Vec<Ion>> {
     Ok(ions)
 }
 
+/// The depth edges of a row of a profile with an underflow row, whose lower
+/// edge is written `-inf`.
+fn edges(lo: &str, hi: &str, at: &str) -> Result<(f64, f64)> {
+    let lo_nm = if lo == "-inf" {
+        f64::NEG_INFINITY
+    } else {
+        finite(lo, at)?
+    };
+    let hi_nm = number(hi, at)?;
+    if hi_nm.is_nan() || hi_nm < lo_nm {
+        bail!("{at}: the upper edge {hi_nm} is not at or above the lower edge {lo_nm}");
+    }
+    Ok((lo_nm, hi_nm))
+}
+
+/// The layout of a profile laid out like `energy_profile.csv`: a row per
+/// depth bin, then the underflow row (`depth_lo_nm = -inf`) and the overflow
+/// row (`depth_hi_nm = inf`), whose densities are empty. Checked row by row.
+struct Layout<'a> {
+    what: &'a str,
+    grid: &'a DepthGrid,
+    /// The rows read so far inside the grid, and those outside it: one after
+    /// the underflow row, two after the overflow row.
+    inside: usize,
+    outside: u8,
+}
+
+impl<'a> Layout<'a> {
+    fn new(what: &'a str, grid: &'a DepthGrid) -> Self {
+        Self {
+            what,
+            grid,
+            inside: 0,
+            outside: 0,
+        }
+    }
+
+    /// Checks the row `i`, of the depth edges `lo_nm` and `hi_nm`: its
+    /// densities are empty only in the two rows outside the grid, which come
+    /// after every bin, the underflow row first, and its edges are the
+    /// grid's. Returns what `read` makes of the density fields `densities`
+    /// in a row inside the grid, and `None` in a row outside it.
+    fn row<C>(
+        &mut self,
+        i: usize,
+        (lo_nm, hi_nm): (f64, f64),
+        densities: &[&str],
+        read: impl FnOnce(&[&str]) -> Result<C>,
+        at: &str,
+    ) -> Result<Option<C>> {
+        let below = lo_nm == f64::NEG_INFINITY;
+        let above = hi_nm == f64::INFINITY;
+        // Only the two rows outside the grid have empty densities.
+        let empty = densities.iter().all(|d| d.is_empty());
+        if empty != (below || above) {
+            if empty {
+                bail!("{at}: an empty density in a row with finite edges");
+            }
+            bail!("{at}: a density in a row outside the grid, whose densities are empty");
+        }
+        let read = if empty { None } else { Some(read(densities)?) };
+        if below || above {
+            // Both come after every bin, the underflow row first, so the
+            // underflow row finds no row outside the grid before it and the
+            // overflow row exactly one.
+            if self.outside != u8::from(!below) || self.inside != self.grid.depth_bins {
+                bail!("{at}: the underflow and overflow rows follow the depth bins, in that order");
+            }
+            let (edge, index) = if below {
+                (hi_nm, 0)
+            } else {
+                (lo_nm, self.grid.depth_bins)
+            };
+            if !self.grid.matches(edge, index) {
+                bail!("{at}: depth edges disagree with the grid in summary.json");
+            }
+            self.outside += 1;
+        } else {
+            if !self.grid.matches(lo_nm, i) || !self.grid.matches(hi_nm, i + 1) {
+                bail!("{at}: depth edges disagree with the grid in summary.json");
+            }
+            self.inside += 1;
+        }
+        Ok(read)
+    }
+
+    /// Refuses a profile whose rows are not every bin, then the underflow
+    /// and the overflow row.
+    fn finish(&self) -> Result<()> {
+        let rows = self.inside + usize::from(self.outside);
+        if rows != self.grid.depth_bins + 2 || self.outside != 2 {
+            bail!(
+                "{}: found {rows} rows, expected {} bins and an underflow and an overflow row",
+                self.what,
+                self.grid.depth_bins
+            );
+        }
+        Ok(())
+    }
+}
+
 /// One row of `energy_split_profile.csv`, with its upper depth edge in nm.
 /// `ev` is the energy summed over all histories in eV, in the order
 /// electronic by ions, electronic by recoils, lattice by ions, lattice by
@@ -587,20 +696,10 @@ fn parse_energy_split(text: &str, what: &str, summary: &Summary) -> Result<Vec<S
         );
     }
     let grid = &summary.input.tally;
-    if grid.depth_bins == 0 || !grid.depth_bin_nm.is_finite() || grid.depth_bin_nm <= 0.0 {
-        bail!("{what}: invalid depth grid in summary.json");
-    }
-    let matches_edge = |actual: f64, index: usize| {
-        let expected = index as f64 * grid.depth_bin_nm;
-        expected.is_finite() && (actual - expected).abs() <= 4.0 * f64::EPSILON * expected
-    };
-    let number = |s: &str, at: &str| {
-        s.parse::<f64>()
-            .with_context(|| format!("{at}: `{s}` is not a number"))
-    };
-    let mut bins: Vec<SplitBin> = Vec::new();
-    let mut underflow = false;
-    let mut overflow = false;
+    grid.check(what)?;
+    let mut layout = Layout::new(what, grid);
+    let histories = summary.results.histories;
+    let mut bins = Vec::new();
     for (i, line) in lines.enumerate() {
         let at = format!("{what}: line {}", i + 2);
         let f = fields(line, 10, &at)?;
@@ -610,68 +709,30 @@ fn parse_energy_split(text: &str, what: &str, summary: &Summary) -> Result<Vec<S
             finite(f[4], &at)?,
             finite(f[5], &at)?,
         ];
-        let below = f[0] == "-inf";
-        let lo_nm = if below {
-            f64::NEG_INFINITY
-        } else {
-            finite(f[0], &at)?
-        };
-        let hi_nm = number(f[1], &at)?;
-        if hi_nm.is_nan() || hi_nm < lo_nm {
-            bail!("{at}: the upper edge {hi_nm} is not at or above the lower edge {lo_nm}");
-        }
-        let above = hi_nm == f64::INFINITY;
-        let empty = f[6..].iter().all(|d| d.is_empty());
-        // Only the two rows outside the grid have empty densities.
-        if empty != (below || above) {
-            if empty {
-                bail!("{at}: an empty density in a row with finite edges");
-            }
-            bail!("{at}: a density in a row outside the grid, whose densities are empty");
-        }
-        let per_nm = if empty {
-            None
-        } else {
-            let mut densities = [0.0; 4];
-            for (k, density) in densities.iter_mut().enumerate() {
-                *density = finite(f[6 + k], &at)?;
-                let expected =
-                    output::energy_density(ev[k], summary.results.histories, grid.depth_bin_nm);
-                // The writer converts the bin width from metres back to nm.
-                let tolerance = 8.0 * f64::EPSILON * expected.abs();
-                if !expected.is_finite() || (*density - expected).abs() > tolerance {
-                    bail!("{at}: density {density} in column {} disagrees with the expected {expected} eV/ion/nm", 7 + k);
+        let (lo_nm, hi_nm) = edges(f[0], f[1], &at)?;
+        let per_nm = layout.row(
+            i,
+            (lo_nm, hi_nm),
+            &f[6..],
+            |density_fields| {
+                let mut read = [0.0; 4];
+                for (k, d) in density_fields.iter().enumerate() {
+                    let density = finite(d, &at)?;
+                    let expected = output::energy_density(ev[k], histories, grid.depth_bin_nm);
+                    // The writer converts the bin width from metres back to nm.
+                    let tolerance = 8.0 * f64::EPSILON * expected.abs();
+                    if !expected.is_finite() || (density - expected).abs() > tolerance {
+                        bail!("{at}: density {density} in column {} disagrees with the expected {expected} eV/ion/nm", 7 + k);
+                    }
+                    read[k] = density;
                 }
-            }
-            Some(densities)
-        };
-        if below || above {
-            // Both come after every bin, the underflow row first.
-            let body = bins.iter().filter(|bin| bin.per_nm.is_some()).count();
-            if overflow || underflow == below || body != grid.depth_bins {
-                bail!("{at}: the underflow and overflow rows follow the depth bins, in that order");
-            }
-            let edge = if below { hi_nm } else { lo_nm };
-            if !matches_edge(edge, if below { 0 } else { grid.depth_bins }) {
-                bail!("{at}: depth edges disagree with the grid in summary.json");
-            }
-            if below {
-                underflow = true;
-            } else {
-                overflow = true;
-            }
-        } else if !matches_edge(lo_nm, i) || !matches_edge(hi_nm, i + 1) {
-            bail!("{at}: depth edges disagree with the grid in summary.json");
-        }
+                Ok(read)
+            },
+            &at,
+        )?;
         bins.push(SplitBin { hi_nm, ev, per_nm });
     }
-    if bins.len() != grid.depth_bins + 2 || !underflow || !overflow {
-        bail!(
-            "{what}: found {} rows, expected {} bins and an underflow and an overflow row",
-            bins.len(),
-            grid.depth_bins
-        );
-    }
+    layout.finish()?;
     Ok(bins)
 }
 
@@ -799,97 +860,50 @@ fn parse_damage_by_element(text: &str, what: &str, summary: &Summary) -> Result<
         );
     }
     let grid = &summary.input.tally;
-    if grid.depth_bins == 0 || !grid.depth_bin_nm.is_finite() || grid.depth_bin_nm <= 0.0 {
-        bail!("{what}: invalid depth grid in summary.json");
-    }
-    let matches_edge = |actual: f64, index: usize| {
-        let expected = index as f64 * grid.depth_bin_nm;
-        expected.is_finite() && (actual - expected).abs() <= 4.0 * f64::EPSILON * expected
-    };
+    grid.check(what)?;
+    let mut layout = Layout::new(what, grid);
     let n = columns.len();
-    let mut bins: Vec<DefectBin> = Vec::new();
-    let mut underflow = false;
-    let mut overflow = false;
+    let histories = summary.results.histories;
+    let mut bins = Vec::new();
     for (i, line) in lines.enumerate() {
         let at = format!("{what}: line {}", i + 2);
         let f = fields(line, 2 + 2 * n, &at)?;
-        let below = f[0] == "-inf";
-        let lo_nm = if below {
-            f64::NEG_INFINITY
-        } else {
-            finite(f[0], &at)?
-        };
-        let hi_nm = f[1]
-            .parse::<f64>()
-            .with_context(|| format!("{at}: `{}` is not a number", f[1]))?;
-        if hi_nm.is_nan() || hi_nm < lo_nm {
-            bail!("{at}: the upper edge {hi_nm} is not at or above the lower edge {lo_nm}");
-        }
-        let above = hi_nm == f64::INFINITY;
+        let (lo_nm, hi_nm) = edges(f[0], f[1], &at)?;
         let counts: Vec<u64> = f[2..2 + n]
             .iter()
             .map(|c| count(c, &at))
             .collect::<Result<_>>()?;
-        // Only the two rows outside the grid have empty densities.
-        let empty = f[2 + n..].iter().all(|d| d.is_empty());
-        if empty != (below || above) {
-            if empty {
-                bail!("{at}: an empty density in a row with finite edges");
-            }
-            bail!("{at}: a density in a row outside the grid, whose densities are empty");
-        }
-        let per_nm = if empty {
-            None
-        } else {
-            let mut densities = Vec::with_capacity(n);
-            for (k, density) in f[2 + n..].iter().enumerate() {
-                let density = finite(density, &at)?;
-                let expected =
-                    output::density(counts[k], summary.results.histories, grid.depth_bin_nm);
-                // The writer converts the bin width from metres back to nm.
-                let tolerance = 8.0 * f64::EPSILON * expected.abs();
-                if !expected.is_finite() || (density - expected).abs() > tolerance {
-                    bail!(
-                        "{at}: density {density} in column {} disagrees with the expected \
-                         {expected} per ion per nm",
-                        3 + n + k
-                    );
+        let per_nm = layout.row(
+            i,
+            (lo_nm, hi_nm),
+            &f[2 + n..],
+            |density_fields| {
+                let mut read = Vec::with_capacity(n);
+                for (k, d) in density_fields.iter().enumerate() {
+                    let density = finite(d, &at)?;
+                    let expected = output::density(counts[k], histories, grid.depth_bin_nm);
+                    // The writer converts the bin width from metres back to nm.
+                    let tolerance = 8.0 * f64::EPSILON * expected.abs();
+                    if !expected.is_finite() || (density - expected).abs() > tolerance {
+                        bail!(
+                            "{at}: density {density} in column {} disagrees with the expected \
+                             {expected} per ion per nm",
+                            3 + n + k
+                        );
+                    }
+                    read.push(density);
                 }
-                densities.push(density);
-            }
-            Some(densities)
-        };
-        if below || above {
-            // Both come after every bin, the underflow row first.
-            let body = bins.iter().filter(|bin| bin.per_nm.is_some()).count();
-            if overflow || underflow == below || body != grid.depth_bins {
-                bail!("{at}: the underflow and overflow rows follow the depth bins, in that order");
-            }
-            let edge = if below { hi_nm } else { lo_nm };
-            if !matches_edge(edge, if below { 0 } else { grid.depth_bins }) {
-                bail!("{at}: depth edges disagree with the grid in summary.json");
-            }
-            if below {
-                underflow = true;
-            } else {
-                overflow = true;
-            }
-        } else if !matches_edge(lo_nm, i) || !matches_edge(hi_nm, i + 1) {
-            bail!("{at}: depth edges disagree with the grid in summary.json");
-        }
+                Ok(read)
+            },
+            &at,
+        )?;
         bins.push(DefectBin {
             hi_nm,
             counts,
             per_nm,
         });
     }
-    if bins.len() != grid.depth_bins + 2 || !underflow || !overflow {
-        bail!(
-            "{what}: found {} rows, expected {} bins and an underflow and an overflow row",
-            bins.len(),
-            grid.depth_bins
-        );
-    }
+    layout.finish()?;
     Ok(bins)
 }
 
@@ -928,10 +942,13 @@ fn check_damage_by_element(dir: &Path, summary: &Summary, by_element: &[DefectBi
     Ok(())
 }
 
+fn number(s: &str, at: &str) -> Result<f64> {
+    s.parse::<f64>()
+        .with_context(|| format!("{at}: `{s}` is not a number"))
+}
+
 fn finite(s: &str, at: &str) -> Result<f64> {
-    let x = s
-        .parse::<f64>()
-        .with_context(|| format!("{at}: `{s}` is not a number"))?;
+    let x = number(s, at)?;
     if !x.is_finite() {
         bail!("{at}: `{s}` is not a finite number");
     }
@@ -2580,5 +2597,81 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(e.contains("a row follows the overflow row"), "{e}");
+    }
+
+    #[test]
+    fn several_faults_in_one_row_are_reported_in_each_reader_s_order() {
+        let run = summary();
+        let split = |bad: &str| {
+            parse_energy_split(bad, "split", &run)
+                .unwrap_err()
+                .to_string()
+        };
+        let by_element = |bad: &str| {
+            parse_damage_by_element(bad, "by element", &run)
+                .unwrap_err()
+                .to_string()
+        };
+        // The energies are read before the edges, the edges before the counts.
+        assert_eq!(
+            split(&SPLIT.replace("0.0,10.0,30.0", "x,10.0,y")),
+            "split: line 2: `y` is not a number"
+        );
+        assert_eq!(
+            split(&SPLIT.replace("0.0,10.0,30.0", "0.0,x,-inf")),
+            "split: line 2: `-inf` is not a finite number"
+        );
+        assert_eq!(
+            by_element(&BY_ELEMENT.replace("0.0,10.0,12,6", "x,10.0,y,6")),
+            "by element: line 2: `x` is not a number"
+        );
+        assert_eq!(
+            by_element(&BY_ELEMENT.replace("0.0,10.0,12,6", "0.0,x,,6")),
+            "by element: line 2: `x` is not a number"
+        );
+        assert_eq!(
+            by_element(&BY_ELEMENT.replace("0.0,10.0,12,6", "0.0,10.0,y,6")),
+            "by element: line 2: `y` is not a count"
+        );
+        // The densities are read before the edges are checked against the grid.
+        assert_eq!(
+            split(&SPLIT.replace(
+                "0.0,10.0,30.0,12.0,3.0,6.0,0.5,",
+                "1.0,10.0,30.0,12.0,3.0,6.0,9,"
+            )),
+            "split: line 2: density 9 in column 7 disagrees with the expected 0.5 eV/ion/nm"
+        );
+        assert_eq!(
+            split(&SPLIT.replace(
+                "-inf,0.0,0.0,0.0,0.0,0.0,,,,",
+                "-inf,5.0,0.0,0.0,0.0,0.0,0,,,"
+            )),
+            "split: line 5: a density in a row outside the grid, whose densities are empty"
+        );
+        // A row both below and above the grid is an underflow row that fails
+        // the grid, not a row out of order; in the overflow row's place, it is
+        // a second row below the grid.
+        assert_eq!(
+            split(&SPLIT.replace(
+                "-inf,0.0,0.0,0.0,0.0,0.0,,,,",
+                "-inf,inf,0.0,0.0,0.0,0.0,,,,"
+            )),
+            "split: line 5: depth edges disagree with the grid in summary.json"
+        );
+        assert_eq!(
+            by_element(&BY_ELEMENT.replace("-inf,0.0,0,0,0,0,", "-inf,inf,0,0,0,0,")),
+            "by element: line 5: depth edges disagree with the grid in summary.json"
+        );
+        assert_eq!(
+            split(&SPLIT.replace(
+                "30.0,inf,6.0,0.0,0.0,3.0,,,,",
+                "-inf,inf,6.0,0.0,0.0,3.0,,,,"
+            )),
+            "split: line 6: the underflow and overflow rows follow the depth bins, in that order"
+        );
+        assert_eq!(
+            by_element(&BY_ELEMENT.replace("30.0,inf,3,3,0,", "-inf,inf,3,3,0,")),
+            "by element: line 6: the underflow and overflow rows follow the depth bins, in that order"
+        );
     }
 }
