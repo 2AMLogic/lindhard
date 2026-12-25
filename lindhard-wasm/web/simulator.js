@@ -560,7 +560,6 @@ function counters(done, total, report) {
 // site/tokens.css), safe for the common colour-vision deficiencies; the second
 // cue is the dash pattern (generation) and an end marker (species).
 // `SPECIES_COLOURS` is re-read from the page at the start of every draw.
-const SERIES_COUNT = 6;
 let SPECIES_COLOURS = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9"];
 function readPalette() {
   const css = getComputedStyle(document.documentElement);
