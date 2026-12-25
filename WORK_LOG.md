@@ -10,6 +10,8 @@ Chronological record of notable decisions and merges.
 
 ### 2026-12-24
 
+- **PR #1078**: docs+test: cover the lateral fate that [[target.solids]] runs write to ions.csv
+- **Issue #121** (closed): docs/cli.md + CHANGELOG + test: cover the lateral fate that [[target.solids]] runs write to ions.csv
 - **PR #1075**: docs: structure file, what lindhard needs to build a Stack (#1073)
 - **PR #1072**: fix(ci): pin linux-x86_64 wheel runner to ubuntu-24.04 for Python 3.9
 - **PR #1071**: chore: release 0.1.0

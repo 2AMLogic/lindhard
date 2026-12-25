@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-24T12:01:32Z (snapshot; compare against live labels)_
+_Generated: 2026-12-25T03:01:20Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -177,7 +177,8 @@ _None._
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-_None._
+- **#1080**: Run fluence-dependent [dynamic] inputs in the WebAssembly session
+- **#1081**: Add a Python Crystal class so Run can build crystalline targets
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -190,12 +191,14 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
+- **#1076**: Remove the finished lindhard-gpu-proto spike, keeping the GPU feasibility report
+- **#1079**: Python ElectronRunResult: add write(dir), PSF, charge and exposure arrays, and table cache control
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-_None._
+- **#1082**: chore: remove the finished lindhard-gpu-proto spike (#1076)
 
 ## Approved (Awaiting Merge)
 
@@ -226,11 +229,13 @@ Issues carrying `loom:curated`.
 - **#634**: [Epic #630] Compound stopping: cores-and-bonds and phase corrections and a compound dictionary from the book *(curated)* *(held)*
 - **#638**: [Epic #630] Energy-loss straggling beyond Bohr (verify transport use, add Chu-type model) *(curated)* *(held)*
 - **#658**: Check the low-energy form of the SRIM-data-sourced stopping against the book before entering coefficients *(curated)* *(held)*
+- **#1079**: Python ElectronRunResult: add write(dir), PSF, charge and exposure arrays, and table cache control *(curated)*
+- **#1080**: Run fluence-dependent [dynamic] inputs in the WebAssembly session *(curated)*
+- **#1081**: Add a Python Crystal class so Run can build crystalline targets *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#1074**: Simplify: remove the caller-less output::export_csv wrapper in lindhard-cli *(hermit)*
-- **#1076**: Remove the finished lindhard-gpu-proto spike, keeping the GPU feasibility report *(hermit)*
+- **#1074**: Simplify: remove the caller-less output::export_csv wrapper in lindhard-cli *(hermit)* *(held)*
 
 ## Epics
 
@@ -247,13 +252,13 @@ Issues carrying `loom:curated`.
 | Operator merge-risk holds | 0 |
 | Very important | 1 |
 | Important | 6 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 13 |
-| PRs awaiting review | 0 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 2 |
+| In Progress (`loom:building`) | 3 |
+| Held, no other bucket | 12 |
+| PRs awaiting review | 1 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 19 |
-| Architect / Hermit proposals | 2 |
+| Curated | 22 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 
