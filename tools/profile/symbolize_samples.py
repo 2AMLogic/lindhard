@@ -12,7 +12,7 @@ expanded); addresses in shared libraries (libm, libc) are labelled with the
 library only, since their internal functions have no exported symbol. Output
 is `perf script -F ip,sym` format, leaf frame first. Standard library only.
 """
-import subprocess,re,bisect,sys
+import subprocess,re,sys
 maps=[]
 for l in open('maps.txt'):
     p=l.split(None,5)
@@ -29,13 +29,6 @@ uniq=sorted({a for s in stacks for a in s})
 def find(a):
     for m in maps:
         if m[0]<=a<m[1]: return m
-syms={}
-def dsyms(path):
-    if path not in syms:
-        o=subprocess.run(['nm','-D','--defined-only','-C',path],capture_output=True,text=True).stdout
-        v=sorted((int(l.split()[0],16),l.split(None,2)[2]) for l in o.split('\n') if len(l.split(None,2))==3)
-        syms[path]=([x[0] for x in v],[x[1] for x in v])
-    return syms[path]
 exe_addrs=[];res={}
 for a in uniq:
     m=find(a)
