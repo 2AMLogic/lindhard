@@ -15,9 +15,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use lindhard::input::electron::ResolvedElectron;
 use lindhard::tally::IonReport;
 
 use crate::dynamic::DynamicSimulation;
+use crate::electron::{self, ElectronSimulation};
 use crate::output;
 use crate::tally::CliTally;
 
@@ -165,6 +167,62 @@ pub fn publish_static_ion(
     set.reconcile_optional(output::VOXEL_CSV_FILE, voxel.as_ref().map(|r| r.to_csv()))?;
     set.reconcile_optional(output::VOXEL_VTK_FILE, voxel.as_ref().map(|r| r.to_vtk()))?;
     set.reconcile_optional(output::DAMAGE_EXPORT_FILE, damage_export)?;
+    // Last, so the summary describes the completed output set.
+    set.publish()
+}
+
+/// Publishes an electron run's outputs into the existing directory `out`:
+/// invalidates the previous `electron_summary.json`, replaces the escape
+/// spectra and table CSVs, writes or removes the CSV of each optional tally
+/// and publishes `summary` last. `summary` is serialized by the caller before
+/// any output is touched. Shared by the `lindhard run` command and the Python
+/// bindings so both follow one directory-reuse policy.
+pub fn publish_electron(
+    out: &Path,
+    summary: String,
+    r: &ResolvedElectron,
+    sim: &ElectronSimulation,
+) -> Result<()> {
+    let set = OutputSet::begin(out, electron::SUMMARY_FILE, summary)?;
+    set.write(electron::SPECTRA_FILE, electron::spectra_csv(&sim.report))?;
+    set.write(electron::TABLES_FILE, electron::tables_csv(r, sim))?;
+    set.reconcile_optional(
+        electron::CARTESIAN_FILE,
+        electron::cartesian_csv(&sim.report),
+    )?;
+    set.reconcile_optional(
+        electron::CYLINDRICAL_FILE,
+        electron::cylindrical_csv(&sim.report),
+    )?;
+    set.reconcile_optional(
+        electron::CHARGE_CARTESIAN_FILE,
+        electron::charge_cartesian_csv(&sim.report),
+    )?;
+    set.reconcile_optional(
+        electron::CHARGE_CYLINDRICAL_FILE,
+        electron::charge_cylindrical_csv(&sim.report),
+    )?;
+    set.reconcile_optional(electron::PSF_PROFILE_FILE, electron::psf_profile_csv(sim))?;
+    set.reconcile_optional(
+        electron::DEPTH_DOSE_FILE,
+        electron::depth_dose_csv(&sim.report),
+    )?;
+    set.reconcile_optional(
+        electron::TRANSMISSION_FILE,
+        electron::transmission_csv(&sim.report),
+    )?;
+    set.reconcile_optional(
+        electron::PSF_PARAMETERS_FILE,
+        electron::psf_parameters_csv(sim),
+    )?;
+    set.reconcile_optional(
+        electron::EXPOSURE_FILE,
+        electron::exposure_histogram_csv(sim),
+    )?;
+    set.reconcile_optional(
+        electron::DAMAGE_EXPORT_FILE,
+        electron::damage_export_csv(r, sim),
+    )?;
     // Last, so the summary describes the completed output set.
     set.publish()
 }

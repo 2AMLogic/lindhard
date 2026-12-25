@@ -2,9 +2,12 @@
 file-relative data paths, optional tallies and error mapping."""
 
 import csv
+import hashlib
 import json
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 
 import lindhard as lh
 import numpy as np
@@ -315,3 +318,226 @@ def test_damage_export_is_thread_invariant_and_optional(voxel_case, res1):
     b = run.run(histories=HISTORIES, seed=SEED, threads=4).damage_export()
     same(a, b)
     assert res1.damage_export() is None
+
+
+ALL_TALLIES = """
+[electron.tally.psf]
+depth_lo_nm = 0.0
+depth_hi_nm = 300.0
+r_min_nm = 0.001
+r_max_nm = 2000.0
+bins = 30
+fits = ["double", "triple"]
+
+[electron.tally.exposure]
+lambda = 5.0
+bins = 8
+beam = { model = "rectangle", width_y_nm = 240.0, width_z_nm = 240.0 }
+[[electron.tally.exposure.volumes]]
+name = "centre"
+shape = "box"
+half_y_nm = 40.0
+half_z_nm = 40.0
+depth_lo_nm = 0.0
+depth_hi_nm = 100.0
+[[electron.tally.exposure.volumes]]
+name = "offset"
+shape = "cylinder"
+radius_nm = 50.0
+offset_y_nm = 100.0
+depth_lo_nm = 0.0
+depth_hi_nm = 50.0
+"""
+
+OPTIONAL_FILES = [
+    "electron_deposition_cartesian.csv",
+    "electron_deposition_cylindrical.csv",
+    "electron_charge_cartesian.csv",
+    "electron_charge_cylindrical.csv",
+    "electron_psf_profile.csv",
+    "electron_psf_parameters.csv",
+    "electron_depth_dose.csv",
+    "electron_interface_transmission.csv",
+    "electron_exposure_histogram.csv",
+    "damage_export.csv",
+]
+
+
+@pytest.fixture(scope="module")
+def full_case(case):
+    """Every electron tally at once, on a film over a substrate (so there is an
+    interface to cross)."""
+    text = case.read_text()
+    old = '[target]\nsubstrate = "Si"\n'
+    assert old in text
+    text = text.replace(old, old + '[[target.layers]]\nmaterial = "Si"\nthickness_nm = 100.0\n')
+    p = case.parent / "e_full.toml"
+    p.write_text(text + VOXEL + ALL_TALLIES)
+    return p
+
+
+@pytest.fixture(scope="module")
+def full_cli(cli, full_case, tmp_path_factory):
+    out = tmp_path_factory.mktemp("cli_full")
+    subprocess.run(
+        [str(cli), "run", str(full_case), "--out", str(out), "--histories", str(HISTORIES),
+         "--seed", str(SEED), "--threads", "1"],
+        check=True, capture_output=True,
+    )
+    return out
+
+
+@pytest.fixture(scope="module", params=[1, 4])
+def full_res(request, full_case):
+    run = lh.ElectronRun.from_toml_file(full_case)
+    return run.run(histories=HISTORIES, seed=SEED, threads=request.param)
+
+
+def bits(a, b):
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    assert a.shape == b.shape and a.tobytes() == b.tobytes(), (a, b)
+
+
+def test_write_matches_the_cli_files(full_cli, full_res, tmp_path):
+    out = tmp_path / "new" / "dir"
+    full_res.write(out)
+    names = sorted(p.name for p in full_cli.iterdir())
+    assert sorted(p.name for p in out.iterdir()) == names
+    assert set(OPTIONAL_FILES) <= set(names)
+    for name in names:
+        if name.endswith(".csv"):
+            assert (out / name).read_bytes() == (full_cli / name).read_bytes(), name
+    mine = json.loads((out / "electron_summary.json").read_text())
+    theirs = json.loads((full_cli / "electron_summary.json").read_text())
+    assert strip_nondeterministic(mine) == strip_nondeterministic(theirs)
+
+
+def test_charge_equals_the_csv(full_cli, full_res):
+    keys = ["stopped_primary", "stopped_secondary", "created_by_primary",
+            "created_by_secondary", "net", "net_per_primary", "net_per_primary_se"]
+    for attr, name, shape, edges in (
+        ("charge_cartesian", "electron_charge_cartesian.csv", (5, 4, 3), ("x", "y", "z")),
+        ("charge_cylindrical", "electron_charge_cylindrical.csv", (20, 40), ("r", "depth")),
+    ):
+        header, rows = read_csv(full_cli / name)
+        cols = dict(zip(header, zip(*rows)))
+        c = getattr(full_res, attr)
+        for k in keys:
+            assert c[k].shape == shape, k
+            bits(c[k].ravel(), floats(cols[k]))
+        for axis, edge in enumerate(edges):
+            index = tuple(slice(None) if i == axis else 0 for i in range(len(shape)))
+            for end, sl in (("lo", slice(None, -1)), ("hi", slice(1, None))):
+                bits(c[f"{edge}_edges_nm"][sl], floats(cols[f"{edge}_{end}_nm"]).reshape(shape)[index])
+
+
+def test_psf_equals_the_csv(full_cli, full_res):
+    psf = full_res.psf
+    header, rows = read_csv(full_cli / "electron_psf_profile.csv")
+    cols = dict(zip(header, zip(*rows)))
+    bits(psf["r_edges_m"][:-1], floats(cols["r_lo_m"]))
+    bits(psf["r_edges_m"][1:], floats(cols["r_hi_m"]))
+    for k in ("r_center_m", "area_m2", "energy_ev", "std_err_ev", "density_ev_per_m2",
+              "density_std_err_ev_per_m2"):
+        bits(psf[k], floats(cols[k]))
+    assert "double_gaussian" in psf["fits"]
+    models = {h[len("model_"):-len("_ev")] for h in header if h.startswith("model_")}
+    assert set(psf["fits"]) == models
+
+    _, prows = read_csv(full_cli / "electron_psf_parameters.csv")
+    table = {(m, p): (v, e) for m, p, v, e in prows}
+    excluded = psf["std_err_ev"] == 0.0
+    assert excluded.any() and not excluded.all()
+    for model, f in psf["fits"].items():
+        bits(f["model_ev"], floats(cols[f"model_{model}_ev"]))
+        r = f["normalized_residual"]
+        assert np.array_equal(np.isnan(r), excluded)
+        keep = ~excluded
+        bits(r[keep], (psf["energy_ev"][keep] - f["model_ev"][keep]) / psf["std_err_ev"][keep])
+        for name, pair in f["parameters"].items():
+            bits(pair, floats(table[model, name]))
+        for name in ("chi2", "dof", "reduced_chi2", "converged", "iterations"):
+            bits(float(f[name]), float(table[model, name][0]))
+
+
+def test_exposure_histogram_equals_the_csv(full_cli, full_res):
+    _, rows = read_csv(full_cli / "electron_exposure_histogram.csv")
+    hist = full_res.exposure_histogram
+    assert [h["volume"] for h in hist] == ["centre", "offset"]
+    assert len(rows) == 2 * 9
+    for h in hist:
+        cols = list(zip(*[r for r in rows if r[0] == h["volume"]]))
+        for k, col in (("lo_ev", 2), ("hi_ev", 3), ("count", 4), ("fraction", 5)):
+            bits(h[k], floats(cols[col]))
+
+
+def test_new_accessors_are_none_without_their_tally(case, res1):
+    assert res1.psf is None and res1.exposure_histogram is None
+    head = _small_input().split("[electron.tally.cartesian]")[0]
+    tail = '[target]\nsubstrate = "Si"\n[run]\nhistories = 5\nseed = 1\n'
+    res = lh.ElectronRun.from_toml(head + "\n" + tail, base_dir=case.parent).run(threads=1)
+    assert res.charge_cartesian is None and res.charge_cylindrical is None
+    assert res.psf is None and res.exposure_histogram is None
+
+
+def test_write_removes_stale_files(case, full_res, tmp_path):
+    full_res.write(tmp_path)
+    (tmp_path / "unrelated.txt").write_text("keep")
+    head = _small_input().split("[electron.tally.cartesian]")[0]
+    tail = '[target]\nsubstrate = "Si"\n[run]\nhistories = 5\nseed = 1\n'
+    res = lh.ElectronRun.from_toml(head + "\n" + tail, base_dir=case.parent).run(threads=1)
+    res.write(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "electron_escape_spectra.csv", "electron_summary.json", "electron_tables.csv",
+        "unrelated.txt",
+    ]
+
+
+def test_write_to_a_file_path_fails(res1, tmp_path):
+    target = tmp_path / "not-a-dir"
+    target.write_text("x")
+    with pytest.raises(OSError, match="not-a-dir"):
+        res1.write(target)
+    assert target.read_text() == "x"
+    assert not list(tmp_path.rglob("electron_summary.json"))
+
+
+def origins(res):
+    return [m[t]["source"] for m in res.summary()["physics"]["materials"]
+            for t in ("elastic_table", "inelastic_table")]
+
+
+def test_table_cache(case, res1, tmp_path):
+    run = lh.ElectronRun.from_toml_file(case)
+    cache = tmp_path / "tables"
+    kw = dict(histories=HISTORIES, seed=SEED, threads=1, table_cache=cache)
+    first, second = run.run(**kw), run.run(**kw)
+    assert origins(first) == ["built", "built"]
+    assert origins(second) == ["cache", "cache"]
+    for res in (first, second):
+        assert strip_nondeterministic(res.summary()) == strip_nondeterministic(res1.summary())
+        bits(res.cylindrical["energy_ev"], res1.cylindrical["energy_ev"])
+        bits(res.cartesian["energy_ev"], res1.cartesian["energy_ev"])
+        for face in ("front", "back"):
+            for key, h in res1.escape_spectra[face].items():
+                bits(res.escape_spectra[face][key].density, h.density)
+
+    # The key names the extension module's bytes, not the interpreter's.
+    def sha(path):
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    keys = list(cache.glob("*.key.json"))
+    assert len(keys) == 2
+    for key in keys:
+        build = json.loads(key.read_text())["build"]
+        assert build["executable_sha256"] == sha(lh._lindhard.__file__)
+        assert build["executable_sha256"] != sha(sys.executable)
+
+
+def test_table_cache_that_is_a_file_fails(case, tmp_path):
+    target = tmp_path / "not-a-dir"
+    target.write_text("x")
+    with pytest.raises(OSError, match="not-a-dir"):
+        lh.ElectronRun.from_toml_file(case).run(histories=1, table_cache=target)
+    assert target.read_text() == "x"
+    assert list(tmp_path.iterdir()) == [target]

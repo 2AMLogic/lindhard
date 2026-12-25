@@ -427,6 +427,7 @@ class ElectronRun:
         histories: int | None = None,
         seed: int | None = None,
         threads: int | None = None,
+        table_cache: str | os.PathLike[str] | None = None,
     ) -> ElectronRunResult: ...
 
 @final
@@ -463,6 +464,31 @@ class ElectronRunResult:
     def transmission(self) -> list[dict[str, Any]] | None:
         """Interface crossings, four per interface (forward/back, primary/
         secondary), or ``None``."""
+    @property
+    def charge_cartesian(self) -> dict[str, Any] | None:
+        """``x_edges_nm``, ``y_edges_nm``, ``z_edges_nm``; ``stopped_primary``,
+        ``stopped_secondary``, ``created_by_primary``, ``created_by_secondary``,
+        ``net``, ``net_per_primary`` and ``net_per_primary_se`` of shape
+        ``(nx, ny, nz)``. ``None`` if the grid is not configured."""
+    @property
+    def charge_cylindrical(self) -> dict[str, Any] | None:
+        """``r_edges_nm``, ``depth_edges_nm`` and the arrays of
+        ``charge_cartesian`` of shape ``(nr, ndepth)``, or ``None``."""
+    @property
+    def psf(self) -> dict[str, Any] | None:
+        """In metres: ``r_edges_m``, ``r_center_m``, ``area_m2``,
+        ``energy_ev``, ``std_err_ev``, ``density_ev_per_m2``,
+        ``density_std_err_ev_per_m2``, ``fits`` (per model: ``model_ev``,
+        ``normalized_residual`` (NaN for excluded bins), ``parameters``,
+        ``chi2``, ``dof``, ``reduced_chi2``, ``converged``, ``iterations``)
+        and ``fit_errors``. ``None`` without ``[electron.tally.psf]``."""
+    @property
+    def exposure_histogram(self) -> list[dict[str, Any]] | None:
+        """Per volume: ``volume``, ``lo_ev``, ``hi_ev``, ``count`` and
+        ``fraction``; entry 0 is ``X = 0``. ``None`` without
+        ``[electron.tally.exposure]``."""
+    def write(self, dir: str | os.PathLike[str]) -> None:
+        """Write the files of ``lindhard run`` into ``dir``."""
     def damage_export(self) -> dict[str, Any] | None:
         """The ``[electron.tally.voxel]`` tally in the damage-export layout
         (as ``read_damage_export``, including ``mass_kg``), or ``None``
