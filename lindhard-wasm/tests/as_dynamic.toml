@@ -1,0 +1,39 @@
+# Test input of tests/dynamic.rs and tests/node/dynamic.test.mjs: 1 keV As into
+# a thin Si film on Si with erosion, a retention limit and fixed fluence steps.
+# The energies are illustrative model parameters.
+[beam]
+ion = "As"
+energy_ev = 1000.0
+
+[target]
+substrate = "Si"
+
+[[target.layers]]
+material = "Si"
+thickness_nm = 8.0
+
+[physics]
+primary_cutoff_ev = 5.0
+recoil_cutoff_ev = 2.0
+
+[physics.energies.Si]
+e_d_ev = 15.0
+
+[run]
+ions = 2000
+seed = 1
+
+[dynamic]
+fluence_cm2 = 1.0e16
+ions_per_step = 250
+slab_nm = 2.0
+erosion = true
+
+# As is in no initial layer: without seeding it would take the element
+# default, not this value.
+[dynamic.energies.As]
+e_d_ev = 40.0
+e_b_ev = 3.0
+
+[dynamic.retention_limit]
+As = 0.1

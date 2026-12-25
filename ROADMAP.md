@@ -50,7 +50,7 @@ or an operator ruling, not on agent work.
 | M2 crystalline implant (#12) | Phase 1 lattice and Phase 2 engine steps (local stopping #513, overlayers #514) | Low-dose SIMS validation #515, then #516; #251. Phase 3 (dose effects) has no issues filed |
 | M3 dynamic composition (#22) | 1-D and 2-D dynamic engines; Cu-Ni and Sb-in-Si comparisons run | Both success criteria unmet and restated (#998); focused-ion-beam validation #565, #561 |
 | 2D/3D geometry (#25) | Voxel, mesh and CSG geometry; voxel tallies; `[[target.solids]]` input ([`docs/cli.md`](docs/cli.md)) | Layout cross-section import #434; #121 |
-| Bindings (#28, closed) | Python package; WASM session and simulator, crystal targets included | Real-browser checks #469, #709; `[dynamic]` is rejected in WASM ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)) |
+| Bindings (#28, closed) | Python package; WASM session and simulator, crystal targets included | Real-browser checks #469, #709; `[dynamic]` runs in a WASM session the page does not use yet; electron runs are not in WASM ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)) |
 | SRIM/TRIM parity (#630) | `stopping = "srim"` loader, gas targets, depth profiles, quick damage mode, spectrum primaries, `stopping-table`, `import-trim`, `export-srim` | Book tables #633, #658; compounds #634; straggling beyond Bohr #638 |
 | Stopping-data library (#33, closed) | Loader, residual report, first primary-paper datasets | #497, #486, #503, #723; explorer #487 |
 | Photon channel (#548) | Photon transport, library-only and opt-in (#562) | Bremsstrahlung #566 (PR #1016); characteristic x-rays and Auger #567 |
@@ -96,9 +96,9 @@ Each of these follows one named item.
 - **Layout cross-section import (#434)**: needs a `klayout-tools` export of
   per-layer merged polygons as coordinates. The pinned release and the latest
   one checked do not offer it.
-- **Dynamic and electron runs in the browser**: the WASM session rejects
-  `[dynamic]`, and the CLI run driver cannot be used there
-  ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)).
+- **Electron runs in the browser, and dynamic runs on the page**: the WASM
+  module has no electron session, and the simulator page does not yet drive
+  `DynamicSimulation` ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)).
 - **Stopping-data explorer in the book (#487)**: after the digitized
   compilation (#497, #486).
 - **More wheel platforms**: musllinux and Windows arm64 are not covered
