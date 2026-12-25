@@ -32,6 +32,7 @@ fn _lindhard(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<spec::Beam>()?;
     m.add_class::<spec::Physics>()?;
     m.add_class::<spec::Tally>()?;
+    m.add_class::<spec::Crystal>()?;
     m.add_class::<run::Run>()?;
     m.add_class::<electron::ElectronRun>()?;
     m.add_class::<electron::ElectronRunResult>()?;
