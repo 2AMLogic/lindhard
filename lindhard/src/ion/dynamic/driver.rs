@@ -138,6 +138,7 @@
 //! the conventions of the [parent module](super).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::ion::bca::{Bca, BcaConfig, BcaError, Beam};
 use crate::ion::scattering::ScatteringTable;
@@ -322,13 +323,43 @@ pub struct StepRecord {
     pub re_emitted_m2: BTreeMap<u8, f64>,
 }
 
+/// The stopping model of a run: the caller's, or shared by the run.
+enum Stopping<'a> {
+    Borrowed(&'a (dyn ElectronicStopping + Sync)),
+    Shared(Arc<dyn ElectronicStopping + Send + Sync>),
+}
+
+impl Stopping<'_> {
+    fn get(&self) -> &(dyn ElectronicStopping + Sync) {
+        match self {
+            Self::Borrowed(s) => *s,
+            Self::Shared(s) => &**s,
+        }
+    }
+}
+
+/// The scattering table of a run: the caller's, or shared by the run.
+enum Table<'a> {
+    Borrowed(&'a ScatteringTable),
+    Shared(Arc<ScatteringTable>),
+}
+
+impl Table<'_> {
+    fn get(&self) -> &ScatteringTable {
+        match self {
+            Self::Borrowed(t) => t,
+            Self::Shared(t) => t,
+        }
+    }
+}
+
 /// A fluence-stepped run. See the [module docs](super).
 pub struct DynamicRun<'a> {
     grid: CompositionGrid,
     beam: Beam,
     config: BcaConfig,
-    stopping: &'a (dyn ElectronicStopping + Sync),
-    table: &'a ScatteringTable,
+    stopping: Stopping<'a>,
+    table: Table<'a>,
     cfg: DynamicConfig,
     next_index: u64,
     steps: u64,
@@ -339,7 +370,7 @@ pub struct DynamicRun<'a> {
     re_emitted_m2: BTreeMap<u8, f64>,
 }
 
-// Manual: the borrowed stopping model is a trait object without `Debug`, and
+// Manual: the stopping model is a trait object without `Debug`, and
 // the scattering table is large.
 impl std::fmt::Debug for DynamicRun<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -365,6 +396,45 @@ impl<'a> DynamicRun<'a> {
         config: BcaConfig,
         stopping: &'a (dyn ElectronicStopping + Sync),
         table: &'a ScatteringTable,
+        cfg: DynamicConfig,
+    ) -> Result<Self, DynamicRunError> {
+        Self::build(
+            grid,
+            beam,
+            config,
+            Stopping::Borrowed(stopping),
+            Table::Borrowed(table),
+            cfg,
+        )
+    }
+
+    /// Like [`new`](Self::new), but the run shares ownership of the stopping
+    /// model and the table, so it borrows nothing and can be kept in a
+    /// session.
+    pub fn new_owned(
+        grid: CompositionGrid,
+        beam: Beam,
+        config: BcaConfig,
+        stopping: Arc<dyn ElectronicStopping + Send + Sync>,
+        table: Arc<ScatteringTable>,
+        cfg: DynamicConfig,
+    ) -> Result<DynamicRun<'static>, DynamicRunError> {
+        DynamicRun::build(
+            grid,
+            beam,
+            config,
+            Stopping::Shared(stopping),
+            Table::Shared(table),
+            cfg,
+        )
+    }
+
+    fn build(
+        grid: CompositionGrid,
+        beam: Beam,
+        config: BcaConfig,
+        stopping: Stopping<'a>,
+        table: Table<'a>,
         cfg: DynamicConfig,
     ) -> Result<Self, DynamicRunError> {
         let bad = |m: &str| Err(DynamicRunError::Invalid(m.to_string()));
@@ -482,7 +552,13 @@ impl<'a> DynamicRun<'a> {
                 count: n,
                 ..self.beam
             };
-            let bca = Bca::new(beam, &stack, self.config, self.stopping, self.table)?;
+            let bca = Bca::new(
+                beam,
+                &stack,
+                self.config,
+                self.stopping.get(),
+                self.table.get(),
+            )?;
             let tally = bca.run_range(first, n, || InventoryTally::new(n_slabs))?;
 
             let per_ion = self.fluence_per_ion_m2();

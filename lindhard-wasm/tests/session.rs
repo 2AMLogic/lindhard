@@ -119,14 +119,14 @@ fn input_errors_are_text_not_panics() {
     // Energy out of range.
     let bad_energy = input(SCREEN_TOML, 10).replace("energy_ev = 50000.0", "energy_ev = -5.0");
     assert!(!err(&bad_energy).is_empty());
-    // The one unsupported section left is `[dynamic]`, with its own message.
+    // `[dynamic]` has its own session, which the message names.
     let dynamic = format!(
         "{}\n[dynamic]\nfluence_cm2 = 1e15\nions_per_step = 100\n",
         input(SCREEN_TOML, 10)
     );
     assert_eq!(
         err(&dynamic),
-        "[dynamic] composition is not supported by the session"
+        "[dynamic] composition is not supported by Simulation; use DynamicSimulation"
     );
     // `[[crystal]]` is not one of them: a crystal input resolves.
     Simulation::new(&input(CRYSTAL_TOML, 10), 0, 10).unwrap();

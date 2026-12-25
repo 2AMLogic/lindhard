@@ -35,8 +35,8 @@ elements_json();                       // the element table, from lindhard::elem
 - Targets may be amorphous or crystalline: `[[crystal]]` is accepted and
   applied, so a session transports the lattice (channeling under the beam's
   tilt and twist) exactly as the CLI does for the same input.
-- `[dynamic]` composition is rejected with an error: the session transports a
-  static target.
+- `[dynamic]` composition is rejected with an error: `Simulation` transports a
+  static target. Use [`DynamicSimulation`](#dynamic-session).
 - `step(count)` runs at least `count` more histories, **rounded up to a whole
   engine chunk** (`chunk_size`, 64 by default; the last chunk may be shorter)
   and returns the total done. This is what makes the result independent of the
@@ -54,6 +54,38 @@ elements_json();                       // the element table, from lindhard::elem
   `weight_is_mass_number`, `density_g_cm3`, `default_displacement_ev` and
   `default_surface_binding_ev` (`null` where the table records none). The
   table has no element names, isotope masses or default binding energies.
+
+## Dynamic session
+
+`DynamicSimulation` runs a fluence-dependent `[dynamic]` input (sputter
+erosion, retention, composition against depth) with the same setup and fluence
+loop as `lindhard run`:
+
+```js
+const sim = new DynamicSimulation(inputToml); // throws Error on bad input
+while (!sim.done()) {
+  sim.step();                                 // one accepted fluence step; returns the steps so far
+  const snapshot = JSON.parse(sim.snapshot_json());
+}
+sim.warnings();                               // the resolver's warnings
+```
+
+- The input must have a `[dynamic]` table (`docs/cli.md`); `run.ions` is at
+  most 1,000,000.
+- One `step()` runs a whole fluence step (`dynamic.ions_per_step` primaries, or
+  fewer with adaptive steps, plus any rejected attempts), so choose
+  `ions_per_step` for the responsiveness the worker needs. After `done()` it
+  runs nothing.
+- A failed step throws with the library's message and changes nothing: the
+  earlier steps are still in `snapshot_json()`.
+- `snapshot_json()` returns everything so far as
+  `{"rejected_attempts", "steps": T, "composition": T}`, with
+  `T = {"columns": [...], "rows": [[...], ...]}`. The columns and values are
+  those of `dynamic_steps.csv` and `dynamic_composition.csv`; an empty CSV
+  field is `null`. Natively they equal the command line's bit for bit
+  (`tests/dynamic.rs`).
+
+The simulator page does not use this session yet.
 
 ## Build
 
@@ -88,6 +120,10 @@ compare the report against a recorded native golden:
   two-layer target with recoils followed.
 
 The tolerance (one standard error) and its reason are in `tests/parity.rs`.
+
+`tests/dynamic.rs` and `tests/node/dynamic.test.mjs` do the same for
+`DynamicSimulation`, with `tests/as_dynamic.toml` and
+`tests/as_dynamic.golden.json`; its tolerance is stated in `tests/dynamic.rs`.
 CI runs both Node files and prints the size of the browser `.wasm` (raw and
 gzipped) in the log of `.github/workflows/wasm.yml`.
 
