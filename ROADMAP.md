@@ -59,6 +59,7 @@ or an operator ruling, not on agent work.
   item. PR #1016 delivers the channel and the Al comparison; it is parked on a
   full-statistics rerun of the Al yields, and the issue's two-element
   measured-yield criterion is still open.
+
 Nothing else open can be started by an agent today. Every other open issue is
 held, all but one of them on an input listed under "Blocked and waiting". The
 exception is #121 (under "Next"): its documentation has a reproducible case on
