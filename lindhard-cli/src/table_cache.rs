@@ -166,7 +166,8 @@ pub struct BuildId {
     /// `git describe --always --dirty` of the build (`"unknown"` outside a
     /// checkout).
     pub git_describe: String,
-    /// SHA-256 of the running executable.
+    /// SHA-256 of the file holding the code that builds the tables: the
+    /// running executable, or the loaded extension module in Python.
     pub executable_sha256: String,
 }
 
@@ -174,12 +175,16 @@ impl BuildId {
     /// The identity of the running executable.
     pub fn current() -> Result<Self> {
         let exe = std::env::current_exe().context("locating the running executable")?;
-        let bytes = std::fs::read(&exe).with_context(|| {
-            format!(
-                "reading the running executable {} to key the table cache",
-                exe.display()
-            )
-        })?;
+        Self::of_file(&exe)
+    }
+
+    /// The identity of the code in the file at `path`: the running executable
+    /// ([`current`](Self::current)), or a loaded library that holds the table
+    /// builders when the executable is some other program (the Python
+    /// extension module under the interpreter).
+    pub fn of_file(path: &Path) -> Result<Self> {
+        let bytes = std::fs::read(path)
+            .with_context(|| format!("reading {} to key the table cache", path.display()))?;
         Ok(Self {
             lindhard_version: lindhard::VERSION.to_string(),
             git_describe: env!("LINDHARD_GIT_DESCRIBE").to_string(),

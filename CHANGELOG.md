@@ -9,6 +9,7 @@ the crates use [Semantic Versioning](https://semver.org/) (`lindhard` and
 
 ### Added
 
+- Python: `ElectronRunResult.write(dir)` writes the files of `lindhard run`; new accessors `psf`, `charge_cartesian`, `charge_cylindrical` and `exposure_histogram`; `ElectronRun.run(table_cache=DIR)` reuses built cross-section tables, keyed on the compiled extension module. Library: `PsfModel::tag()`, `publish::publish_electron` and `table_cache::BuildId::of_file` (#1079).
 - Python: a `Crystal` class for the `[[crystal]]` table, and a `crystal` argument and property on `Run`, so a crystalline-target run (a tilt or wafer-rotation scan, say) no longer has to start from TOML text. Example: `examples/python/crystal_tilt_scan.py` (#1081).
 - The fourth fate of a primary, `lateral`, is recorded: `ions.csv` `fate` and Python's `lindhard.FATE_NAMES` (4 entries: `stopped`, `backscattered`, `transmitted`, `lateral`) include `lateral`, a primary that leaves a `[[target.solids]]` target through a side face. It has been written since 0.0.1, but no release note named it. `docs/cli.md` lists it with the state its row holds, and a CLI test pins it on the masked example narrowed to ±5 nm in `y` and `z` (#121).
 

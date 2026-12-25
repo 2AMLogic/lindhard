@@ -7,6 +7,7 @@
 //! schema is duplicated here, so a configuration can go to the command line
 //! and back, and a result matches the command's for the same input and seed.
 
+mod build_id;
 mod damage;
 mod dynamic_result;
 mod electron;
@@ -24,6 +25,7 @@ use pyo3::prelude::*;
 fn _lindhard(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", lindhard::VERSION)?;
 
+    build_id::record(m);
     errors::register(m)?;
     m.add_class::<spec::Element>()?;
     m.add_class::<spec::Material>()?;
