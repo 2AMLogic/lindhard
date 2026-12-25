@@ -21,14 +21,25 @@ Scharff, Phys. Rev. 124, 128 (1961)), per `(eps, beta)` point. Inputs are the
 same deterministic log-uniform sample as `benches/scattering.rs`, ZBL
 universal screening, Si on Si, 32 points per decade (a 161 x 161 table).
 
-It is a separate crate, [`lindhard-gpu-proto/`](../lindhard-gpu-proto/). It is
-not a workspace member (its manifest carries an empty `[workspace]` table),
-so default builds, `cargo test --workspace`, CI, `Cargo.lock` and `deny.toml`
-never see it or wgpu. Run it explicitly:
+It was a separate crate, `lindhard-gpu-proto`, outside the root workspace
+(its manifest carried an empty `[workspace]` table), so default builds,
+`cargo test --workspace`, CI, `Cargo.lock` and `deny.toml` never saw it or
+wgpu.
+
+The crate is no longer in the tree. The study closed with the decision above,
+so it was removed (#1076), and the measurements on this page can no longer be
+rerun from `main`. It is in git history at commit `ac720f35`, and its files
+were not changed between that commit and the removal, so a rerun starts by
+restoring it:
 
 ```sh
-cargo run --release --manifest-path lindhard-gpu-proto/Cargo.toml
+git restore --source=ac720f35 -- lindhard-gpu-proto
 ```
+
+The run command is in the restored manifest's header comment. A copy restored
+this way passed `cargo check` against the library at the time of the removal
+(#1076). Nothing builds the crate after that, so a later library change can
+break it unannounced.
 
 ## Measurement
 
@@ -172,8 +183,8 @@ has a CUDA layout that could be read and ported with attribution; it was not
 consulted here.
 
 Dependencies of the prototype were checked on 2026-10-16 with `cargo
-metadata` over `lindhard-gpu-proto/Cargo.toml` (150 packages including
-`lindhard` itself and its own dependencies). SPDX expressions found:
+metadata` over its manifest (150 packages including `lindhard` itself and its
+own dependencies). SPDX expressions found:
 
 | count | licence expression |
 |---:|---|
