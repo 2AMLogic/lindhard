@@ -41,6 +41,7 @@ import math
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -420,37 +421,47 @@ def verdict(rel: float, tol: float) -> str:
 # --- the runs ---------------------------------------------------------------
 
 
-class Runner:
+class CachedRunner:
     """Runs and analyses one input at a time. The analysed result of a run is
     kept in `analysis.json` next to its input and reused when the input text and
     the executable are the same (`reuse`); the large CSV files are deleted after
     the analysis unless `keep_output`."""
 
+    default_root: Path
+
     def __init__(self, binary: Path, threads: int, root: Path | None = None, reuse: bool = False,
                  keep_output: bool = False):
         self.binary, self.threads, self.reuse, self.keep_output = binary, threads, reuse, keep_output
-        self.root = root or RUNDIR
+        self.root = root or self.default_root
         self.binary_id = lindhard_cli.binary_sha256(binary)
 
-    def one(self, tag: str, c: float, tilt: float, relaxation: str, ar_mode: str, ions: int, seed: int,
-            **over) -> dict:
-        scale = over.pop("ions_scale", 1)
-        ions *= scale
-        text = build_input(c, tilt, 2000.0, relaxation, ar_mode, ions, seed, **over)
+    def run_input(self, tag: str, text: str, read_result: Callable[[Path], dict]) -> dict:
+        workdir = self.root / tag
         key = hashlib.sha256((self.binary_id + text).encode()).hexdigest()
-        cache = self.root / tag / "analysis.json"
+        cache = workdir / "analysis.json"
         if self.reuse and cache.exists():
             cached = json.loads(cache.read_text())
             if cached["key"] == key:
                 return cached["result"]
-        out = run_lindhard(text, self.root / tag, self.binary, self.threads)
-        res = analyze(out, ions)
+        out = run_lindhard(text, workdir, self.binary, self.threads)
+        res = read_result(out)
         res["input_sha256"] = hashlib.sha256(text.encode()).hexdigest()
         cache.write_text(json.dumps({"key": key, "result": res}))
         if not self.keep_output:
             for name in ("dynamic_composition.csv", "dynamic_steps.csv"):
                 (out / name).unlink()
         return res
+
+
+class Runner(CachedRunner):
+    default_root = RUNDIR
+
+    def one(self, tag: str, c: float, tilt: float, relaxation: str, ar_mode: str, ions: int, seed: int,
+            **over) -> dict:
+        scale = over.pop("ions_scale", 1)
+        ions *= scale
+        text = build_input(c, tilt, 2000.0, relaxation, ar_mode, ions, seed, **over)
+        return self.run_input(tag, text, lambda out: analyze(out, ions))
 
 
 def ho_case(runner: Runner, row: dict, seeds: list[int], ions: int, sensitivity: bool) -> dict:
