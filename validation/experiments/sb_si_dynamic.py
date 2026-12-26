@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import json
 import math
 import sys
@@ -57,7 +56,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
 sys.path.insert(0, str(HERE))
 import lindhard_cli  # noqa: E402
-from cuni_dynamic import mean_se, rel_diff, run_lindhard, verdict  # noqa: E402
+from cuni_dynamic import CachedRunner, mean_se, rel_diff, verdict  # noqa: E402
 
 DATA = HERE.parent / "data" / "implant"
 RESULTS = HERE / "sb_si_dynamic_results.json"
@@ -290,31 +289,12 @@ def compare(profile: list[dict], markers: list[dict]) -> dict:
 # --- the runs ---------------------------------------------------------------
 
 
-class Runner:
-    """Runs and analyses one input at a time; the analysed seed result is kept
-    in `analysis.json` next to its input and reused when the input text and the
-    executable are the same (`reuse`)."""
-
-    def __init__(self, binary: Path, threads: int, root: Path | None = None, reuse: bool = False):
-        self.binary, self.threads, self.reuse = binary, threads, reuse
-        self.root = root or RUNDIR
-        self.binary_id = lindhard_cli.binary_sha256(binary)
+class Runner(CachedRunner):
+    default_root = RUNDIR
 
     def one(self, tag: str, convention: str, ions: int, seed: int, **over) -> dict:
         text = build_input(convention, ions, seed, **over)
-        key = hashlib.sha256((self.binary_id + text).encode()).hexdigest()
-        cache = self.root / tag / "analysis.json"
-        if self.reuse and cache.exists():
-            cached = json.loads(cache.read_text())
-            if cached["key"] == key:
-                return cached["result"]
-        out = run_lindhard(text, self.root / tag, self.binary, self.threads)
-        res = read_final_profile(out)
-        res["input_sha256"] = hashlib.sha256(text.encode()).hexdigest()
-        cache.write_text(json.dumps({"key": key, "result": res}))
-        for name in ("dynamic_composition.csv", "dynamic_steps.csv"):
-            (out / name).unlink()
-        return res
+        return self.run_input(tag, text, read_final_profile)
 
     def case(self, tag: str, convention: str, ions: int, seeds: list[int], markers: list[dict], **over) -> dict:
         runs = [self.one(f"{tag}_s{s}", convention, ions, s, **over) for s in seeds]
