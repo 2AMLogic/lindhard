@@ -170,6 +170,7 @@ body {
 }
 
 .instrument-id {
+  margin: 0;
   font-family: var(--mono);
   font-weight: 700;
   font-size: 0.95rem;

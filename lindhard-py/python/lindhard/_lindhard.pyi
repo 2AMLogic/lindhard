@@ -12,6 +12,7 @@ __version__: str
 __all__ = [
     "FATE_NAMES",
     "Beam",
+    "Crystal",
     "DynamicRunResult",
     "ElectronRun",
     "ElectronRunResult",
@@ -195,6 +196,42 @@ class Tally:
     ) -> Self: ...
 
 @final
+class Crystal:
+    """One cubic crystal filling some stack layers (a `[[crystal]]` entry).
+
+    ``layers`` are stack indices (front layer first, the substrate last);
+    ``preset`` is ``"Si"``, ``"Ge"``, ``"GaAs"`` or ``"3C-SiC"``; ``normal``
+    is the surface plane ``(hkl)`` and ``reference`` a direction ``[uvw]`` in
+    it, the zero of the beam azimuth. ``temperature_k`` turns on thermal
+    vibration; ``debye_temperature_k`` is only valid with it.
+    """
+
+    layers: list[int]
+    preset: str
+    normal: list[int]
+    reference: list[int]
+    wafer_rotation_deg: float
+    temperature_k: float | None
+    debye_temperature_k: float | None
+    p_max_nm: float | None
+    q_max_nm: float | None
+    search_length_nm: float | None
+    def __new__(
+        cls,
+        layers: Sequence[int],
+        preset: str,
+        normal: Sequence[int],
+        reference: Sequence[int],
+        *,
+        wafer_rotation_deg: float = 0.0,
+        temperature_k: float | None = None,
+        debye_temperature_k: float | None = None,
+        p_max_nm: float | None = None,
+        q_max_nm: float | None = None,
+        search_length_nm: float | None = None,
+    ) -> Self: ...
+
+@final
 class Histogram:
     """Counts over uniform bins with edges and per-ion densities."""
 
@@ -323,6 +360,7 @@ class Run:
     tally: Tally
     materials: dict[str, Material]
     stopping_tables: list[str]
+    crystal: list[Crystal]
     ions: int
     seed: int
     threads: int | None
@@ -339,6 +377,7 @@ class Run:
         materials: Mapping[str, Material] | None = None,
         stopping_tables: Sequence[str] | None = None,
         base_dir: str | os.PathLike[str] | None = None,
+        crystal: Sequence[Crystal] | None = None,
     ) -> Self: ...
     @staticmethod
     def from_toml(text: str, base_dir: str | os.PathLike[str] | None = None) -> Run: ...
@@ -388,6 +427,7 @@ class ElectronRun:
         histories: int | None = None,
         seed: int | None = None,
         threads: int | None = None,
+        table_cache: str | os.PathLike[str] | None = None,
     ) -> ElectronRunResult: ...
 
 @final
@@ -424,6 +464,31 @@ class ElectronRunResult:
     def transmission(self) -> list[dict[str, Any]] | None:
         """Interface crossings, four per interface (forward/back, primary/
         secondary), or ``None``."""
+    @property
+    def charge_cartesian(self) -> dict[str, Any] | None:
+        """``x_edges_nm``, ``y_edges_nm``, ``z_edges_nm``; ``stopped_primary``,
+        ``stopped_secondary``, ``created_by_primary``, ``created_by_secondary``,
+        ``net``, ``net_per_primary`` and ``net_per_primary_se`` of shape
+        ``(nx, ny, nz)``. ``None`` if the grid is not configured."""
+    @property
+    def charge_cylindrical(self) -> dict[str, Any] | None:
+        """``r_edges_nm``, ``depth_edges_nm`` and the arrays of
+        ``charge_cartesian`` of shape ``(nr, ndepth)``, or ``None``."""
+    @property
+    def psf(self) -> dict[str, Any] | None:
+        """In metres: ``r_edges_m``, ``r_center_m``, ``area_m2``,
+        ``energy_ev``, ``std_err_ev``, ``density_ev_per_m2``,
+        ``density_std_err_ev_per_m2``, ``fits`` (per model: ``model_ev``,
+        ``normalized_residual`` (NaN for excluded bins), ``parameters``,
+        ``chi2``, ``dof``, ``reduced_chi2``, ``converged``, ``iterations``)
+        and ``fit_errors``. ``None`` without ``[electron.tally.psf]``."""
+    @property
+    def exposure_histogram(self) -> list[dict[str, Any]] | None:
+        """Per volume: ``volume``, ``lo_ev``, ``hi_ev``, ``count`` and
+        ``fraction``; entry 0 is ``X = 0``. ``None`` without
+        ``[electron.tally.exposure]``."""
+    def write(self, dir: str | os.PathLike[str]) -> None:
+        """Write the files of ``lindhard run`` into ``dir``."""
     def damage_export(self) -> dict[str, Any] | None:
         """The ``[electron.tally.voxel]`` tally in the damage-export layout
         (as ``read_damage_export``, including ``mass_kg``), or ``None``
