@@ -35,6 +35,15 @@ impl PsfModel {
         2 * self.terms()
     }
 
+    /// The name of the model in the CSV exports (`double_gaussian` or
+    /// `triple_gaussian`).
+    pub fn tag(&self) -> &'static str {
+        match self {
+            PsfModel::DoubleGaussian => "double_gaussian",
+            PsfModel::TripleGaussian => "triple_gaussian",
+        }
+    }
+
     /// Parameter names in [`PsfFit::values`](super::PsfFit::values) order.
     pub fn parameter_names(&self) -> Vec<&'static str> {
         match self {

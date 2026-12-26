@@ -15,10 +15,11 @@ are in `lindhard-py/python/lindhard/`.
 | `Beam` | `ion`, `energy_ev`, `mass_amu`, `tilt_deg`, `azimuth_deg`, and optionally `divergence_model` (`"gaussian"` or `"uniform-cone"`) with `divergence_deg` (the `[beam.divergence]` table) |
 | `Physics` | The `[physics]` table: models (as the TOML names), cutoffs, energy overrides |
 | `Tally` | The `[tally]` table (CLI defaults) |
-| `Run` | Beam, target, physics, tally, `ions`, `seed`, `threads`, named `materials` and `stopping_tables`; `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`, `run_dynamic()` |
+| `Crystal` | One `[[crystal]]` entry: `layers`, `preset`, `normal`, `reference`, `wafer_rotation_deg`, `temperature_k`, `debye_temperature_k`, `p_max_nm`, `q_max_nm`, `search_length_nm` |
+| `Run` | Beam, target, physics, tally, `ions`, `seed`, `threads`, named `materials`, `stopping_tables` and `crystal`; `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`, `run_dynamic()` |
 | `RunResult` | `depth`, `lateral_y`, `lateral_z`, `radial`, `vacancies`, `interstitials`, `replacements` (each a `Histogram` with `edges`, `counts`, `density`, `underflow`, `overflow`), `damage_by_element` (`{species_index: {"species", "symbol", "z", "beam", "displacements", "vacancies", "interstitials", "replacements"}}`, keyed by the integer species index from `results.escapes.species` in `summary()`. The four `Histogram`s match the target profiles in `damage_by_element_profile.csv`. Index 0 is the beam with empty histograms, even when the beam and target share a symbol) and `primary_knock_ons` (a `Histogram`: target atoms displaced by a beam particle by depth), `energy_profile` (`{"electronic", "lattice", "recoil"}`, each an `EnergyHistogram` with `edges`, `energy`, `density`, `underflow`, `overflow`: energy by depth as in `energy_profile.csv`), `energy_split` (`{"electronic_by_ions", "electronic_by_recoils", "lattice_by_ions", "lattice_by_recoils"}`, each an `EnergyHistogram`: the same profiles split into the part lost by the beam particles and the part lost by the recoils, as in `energy_split_profile.csv`; each pair sums to the all-particle profile up to rounding), `escapes`, `ions` (final state of each primary), `summary()` (dict), `write(dir)` |
 | `ElectronRun` | An electron input (an `[electron]` table): `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`; settable `histories`, `seed`, `threads`, `base_dir` |
-| `ElectronRunResult` | Result of `ElectronRun.run()`: `escape_spectra`, `cartesian`, `cylindrical`, `damage_export()`, `summary()` (dict), `summary_json()` |
+| `ElectronRunResult` | Result of `ElectronRun.run()`: `escape_spectra`, `cartesian`, `cylindrical`, `charge_cartesian`, `charge_cylindrical`, `psf`, `exposure_histogram`, `damage_export()`, `summary()` (dict), `summary_json()`, `write(dir)` |
 | `DynamicRunResult` | Result of `Run.run_dynamic()`: `species`, `steps` (per-step arrays), `composition` (per-step slab profiles), `summary()` (dict), `write(dir)` |
 
 ## One schema, one engine
@@ -36,8 +37,22 @@ transports.
 A `[[crystal]]` section (`cli.md`) is part of that schema: `Run.from_toml()` keeps it,
 `Run.to_toml()` writes it back, and `Run.run()` attaches the crystal in the
 same driver, so `summary()` carries `physics.crystal` as the command's
-`summary.json` does. The Python classes have no crystal constructor of their
-own yet; a crystal run starts from TOML.
+`summary.json` does.
+
+From the classes, `Run(..., crystal=[lh.Crystal(...)])` builds the same
+section, and `run.crystal` reads or replaces it (copies, as for `target`).
+`Crystal`'s arguments have the names and defaults of the `[[crystal]]` keys;
+`[crystal.thermal]` is the two arguments `temperature_k` and
+`debye_temperature_k`, the second only valid with the first. The beam's
+`tilt_deg` and `azimuth_deg` are the crystal's tilt and twist:
+
+```python
+si = lh.Crystal([0], "Si", [0, 0, 1], [0, 1, 0], temperature_k=300.0)
+run = lh.Run(beam, target, physics, ions=2000, seed=1, crystal=[si])
+```
+
+[`../examples/python/crystal_tilt_scan.py`](../examples/python/crystal_tilt_scan.py)
+scans the tilt of a boron implant into crystalline silicon.
 
 ## Fluence-dependent runs
 
@@ -77,16 +92,26 @@ An input with an `[electron]` table (`cli.md`, "Electron runs") is read with
 `ElectronRun.from_toml()` / `ElectronRun.from_toml_file()`. This first
 increment is TOML-first: there are no electron configuration classes, because
 the TOML already defines the choices. `ElectronRun.run(histories=, seed=,
-threads=)` applies call-local overrides, resolves the input with the same
+threads=, table_cache=)` applies call-local overrides, resolves the input with the same
 validation as `lindhard check`, and calls the CLI's driver
-(`lindhard_cli::electron::simulate_electron`, no table cache) with the GIL
+(`lindhard_cli::electron::simulate_electron`) with the GIL
 released during both table construction and transport. Resolution warnings are
 issued as `UserWarning` (`validate()` returns them); a bad configuration raises
 `InputError`, a failed build or transport `RunError`. Relative paths to optical
 and other data files resolve against the file's directory
 (`from_toml_file`) or the `base_dir` argument/attribute, the working directory
-otherwise. Disk-cache controls, result-file writers and PSF array accessors are
-not exposed yet; use the CLI for those.
+otherwise.
+
+`table_cache` is a directory (created if missing) of built cross-section
+tables, used as `lindhard run --table-cache` uses it (`cli.md`, "Cross-section
+table cache"): a hit is bit-identical to a build, and each table's `source` in
+`summary()` says `"built"` or `"cache"`. The key holds the SHA-256 of the
+loaded extension module in place of the executable's, so a rebuilt extension
+never reads tables built by older code, and Python and the `lindhard` command
+keep separate entries even in one directory. If the extension file is replaced
+on disk while the interpreter runs, a first use of the cache raises `OSError`;
+restart the interpreter. A directory that cannot be used also raises
+`OSError`, naming it.
 
 `ElectronRunResult`:
 
@@ -109,6 +134,26 @@ not exposed yet; use the CLI for those.
   configured; else `r_edges_nm`, `depth_edges_nm`, `energy_ev` and
   `ev_per_primary_per_nm3` of shape `(nr, ndepth)` (cell volume is the annulus
   times the depth bin) and `outside_ev`.
+- `res.charge_cartesian`, `res.charge_cylindrical`: the deposited charge on
+  the same grids, or `None`. The edges as above, and `stopped_primary`,
+  `stopped_secondary`, `created_by_primary`, `created_by_secondary`, `net`
+  (stopped minus created, over all histories), `net_per_primary` and
+  `net_per_primary_se`, each of shape `(nx, ny, nz)` or `(nr, ndepth)`.
+- `res.psf`: `None` without `[electron.tally.psf]`; else the radial profile
+  and its fits, with lengths in **metres** as in the two PSF CSV files:
+  `r_edges_m`, and per bin `r_center_m`, `area_m2`, `energy_ev`, `std_err_ev`,
+  `density_ev_per_m2`, `density_std_err_ev_per_m2`. `fits[model]`
+  (`"double_gaussian"`, `"triple_gaussian"`) holds `model_ev`,
+  `normalized_residual` (`(observed - model) / std_err`; NaN in a bin left out
+  of the fit for its zero error), `parameters` (`{name: (value, std_error)}`),
+  `chi2`, `dof`, `reduced_chi2`, `converged` and `iterations`; `fit_errors`
+  maps a model whose fit failed to the message.
+- `res.exposure_histogram`: `None` without `[electron.tally.exposure]`; else
+  one dict per volume with `volume`, `lo_ev`, `hi_ev`, `count` and `fraction`.
+  The arrays have `bins + 1` entries: entry 0 is exactly `X = 0`.
+- `res.write(dir)`: the files of `lindhard run` (`cli.md`, "Electron runs"),
+  with the command's policy: the old summary is removed first, files of
+  tallies this run lacks are removed, and the new summary is written last.
 
 As for ions, the arrays equal the CSV values bit for bit for the same input and
 seed at any thread count (`tests/test_electron.py` compares against the

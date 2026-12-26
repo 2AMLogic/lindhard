@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use lindhard::geometry::Geometry;
 use lindhard::input::electron::{ElectronInput, ResolvedElectron};
 use lindhard::input::{Input, Resolved};
-use lindhard_cli::publish::{self, OutputSet};
+use lindhard_cli::publish;
 use lindhard_cli::table_cache::TableCache;
 use lindhard_cli::{dynamic, electron, export_srim, exposure, output, sim, stopping_table};
 
@@ -210,49 +210,7 @@ fn run_electron(
     }
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     let summary = electron::summary_json(&r, &sim)?;
-    // Invalidate the old summary right before the first output changes.
-    let set = OutputSet::begin(out, electron::SUMMARY_FILE, summary)?;
-    set.write(electron::SPECTRA_FILE, electron::spectra_csv(&sim.report))?;
-    set.write(electron::TABLES_FILE, electron::tables_csv(&r, &sim))?;
-    set.reconcile_optional(
-        electron::CARTESIAN_FILE,
-        electron::cartesian_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::CYLINDRICAL_FILE,
-        electron::cylindrical_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::CHARGE_CARTESIAN_FILE,
-        electron::charge_cartesian_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::CHARGE_CYLINDRICAL_FILE,
-        electron::charge_cylindrical_csv(&sim.report),
-    )?;
-    set.reconcile_optional(electron::PSF_PROFILE_FILE, electron::psf_profile_csv(&sim))?;
-    set.reconcile_optional(
-        electron::DEPTH_DOSE_FILE,
-        electron::depth_dose_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::TRANSMISSION_FILE,
-        electron::transmission_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::PSF_PARAMETERS_FILE,
-        electron::psf_parameters_csv(&sim),
-    )?;
-    set.reconcile_optional(
-        electron::EXPOSURE_FILE,
-        electron::exposure_histogram_csv(&sim),
-    )?;
-    set.reconcile_optional(
-        electron::DAMAGE_EXPORT_FILE,
-        electron::damage_export_csv(&r, &sim),
-    )?;
-    // Last, so the summary describes the completed output set.
-    set.publish()?;
+    publish::publish_electron(out, summary, &r, &sim)?;
     let y = &sim.report.yields;
     eprintln!(
         "{} electrons: eta {:.4}, delta {:.4}, energy balance residual {:.2e}; wrote {}",

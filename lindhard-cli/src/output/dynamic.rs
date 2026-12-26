@@ -1,112 +1,19 @@
 //! Dynamic-target CSV and `dynamic_summary.json` writers.
 
+use lindhard::ion::dynamic::{dynamic_composition_table, dynamic_steps_table};
+
 use super::*;
 
 /// `dynamic_steps.csv`: one row per accepted fluence step (step 0 is the
 /// initial target), with cumulative yields. Layout in `docs/cli.md`.
 pub fn dynamic_steps_csv(d: &DynamicSimulation) -> String {
-    let mut out = String::from(
-        "step,first_index,ions,ions_done,fluence_cm2,attempts,max_change,clamped,\
-         removed_slabs,n_slabs,surface_nm,thickness_nm,cum_backscattered,cum_transmitted,\
-         cum_stopped_in_target,cum_stopped_in_substrate,cum_sputtered,sputter_yield,\
-         cum_recoils_transmitted",
-    );
-    for &z in &d.species {
-        write!(out, ",cum_sputtered_{}", symbol(z)).unwrap();
-    }
-    if d.retention {
-        for &z in &d.species {
-            write!(out, ",cum_re_emitted_atoms_per_cm2_{}", symbol(z)).unwrap();
-        }
-    }
-    out.push('\n');
-    for s in &d.steps {
-        let y = &s.cumulative;
-        let thickness: f64 = s.slabs.iter().map(|b| b.back_m - b.front_m).sum();
-        let sputtered = y.sputtered_total();
-        let per_ion = if y.histories > 0 {
-            format!("{:?}", sputtered as f64 / y.histories as f64)
-        } else {
-            String::new()
-        };
-        write!(
-            out,
-            "{},{},{},{},{:?},{},{:?},{},{},{},{:?},{:?},{},{},{},{},{},{},{}",
-            s.step,
-            s.first_index,
-            s.ions,
-            s.ions_done,
-            s.fluence_m2 * 1e-4,
-            s.attempts,
-            s.max_change,
-            s.clamped,
-            s.removed_slabs,
-            s.slabs.len(),
-            s.recession_m / NM,
-            thickness / NM,
-            y.backscattered,
-            y.transmitted,
-            y.primaries_in_slabs,
-            y.primaries_in_substrate,
-            sputtered,
-            per_ion,
-            y.recoils_transmitted,
-        )
-        .unwrap();
-        for &z in &d.species {
-            write!(out, ",{}", y.sputtered.get(&z).copied().unwrap_or(0)).unwrap();
-        }
-        if d.retention {
-            for &z in &d.species {
-                let a = s.re_emitted_m2.get(&z).copied().unwrap_or(0.0);
-                write!(out, ",{:?}", a * 1e-4).unwrap();
-            }
-        }
-        out.push('\n');
-    }
-    out
+    dynamic_steps_table(&d.species, d.retention, &d.steps).to_csv()
 }
 
 /// `dynamic_composition.csv`: the slab profile after every step (step 0 is the
 /// initial target), one row per step and slab.
 pub fn dynamic_composition_csv(d: &DynamicSimulation) -> String {
-    let mut out = String::from("step,slab,front_nm,back_nm,thickness_nm");
-    for &z in &d.species {
-        write!(out, ",atoms_per_cm2_{}", symbol(z)).unwrap();
-    }
-    for &z in &d.species {
-        write!(out, ",fraction_{}", symbol(z)).unwrap();
-    }
-    out.push('\n');
-    for s in &d.steps {
-        for (i, b) in s.slabs.iter().enumerate() {
-            write!(
-                out,
-                "{},{},{:?},{:?},{:?}",
-                s.step,
-                i,
-                b.front_m / NM,
-                b.back_m / NM,
-                (b.back_m - b.front_m) / NM
-            )
-            .unwrap();
-            let get = |z: u8| {
-                b.inventory
-                    .iter()
-                    .find(|&&(zz, _)| zz == z)
-                    .map_or(0.0, |&(_, a)| a)
-            };
-            let total: f64 = b.inventory.iter().map(|&(_, a)| a).sum();
-            for &z in &d.species {
-                write!(out, ",{:?}", get(z) * 1e-4).unwrap();
-            }
-            for &z in &d.species {
-                write!(out, ",{:?}", get(z) / total).unwrap();
-            }
-            out.push('\n');
-        }
-    }
-    out
+    dynamic_composition_table(&d.species, &d.steps).to_csv()
 }
 
 #[derive(Serialize)]

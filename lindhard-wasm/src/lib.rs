@@ -1,5 +1,6 @@
 //! WebAssembly front end for `lindhard`: the steppable [`Simulation`] session
-//! behind the static simulator page in `web/`, plus the element table
+//! behind the static simulator page in `web/`, the [`DynamicSimulation`]
+//! session for fluence-dependent `[dynamic]` runs, plus the element table
 //! ([`elements_json`]) and the library version.
 //!
 //! [`Simulation`] is plain Rust (it resolves an ordinary `lindhard` input and
@@ -14,7 +15,7 @@
 
 mod session;
 
-pub use session::{elements_json, Simulation, MAX_IONS};
+pub use session::{elements_json, DynamicSimulation, Simulation, MAX_IONS};
 
 use wasm_bindgen::prelude::*;
 
@@ -86,6 +87,45 @@ impl WasmSimulation {
     /// The resolver's warnings.
     pub fn warnings(&self) -> Vec<String> {
         self.0.warnings()
+    }
+}
+
+/// A steppable fluence-dependent (`[dynamic]`) run for a Web Worker. The
+/// methods marshal to [`DynamicSimulation`], where the behaviour is
+/// documented.
+#[wasm_bindgen(js_name = DynamicSimulation)]
+#[derive(Debug)]
+pub struct WasmDynamicSimulation(DynamicSimulation);
+
+#[wasm_bindgen(js_class = DynamicSimulation)]
+impl WasmDynamicSimulation {
+    /// Resolve the TOML run description `input_toml`, which must have a
+    /// `[dynamic]` section. Throws a JavaScript `Error` on invalid input.
+    #[wasm_bindgen(constructor)]
+    pub fn new(input_toml: &str) -> Result<WasmDynamicSimulation, JsError> {
+        DynamicSimulation::new(input_toml)
+            .map(WasmDynamicSimulation)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Run one accepted fluence step; returns the steps accepted so far.
+    pub fn step(&mut self) -> Result<u32, JsError> {
+        self.0.step().map_err(|e| JsError::new(&e))
+    }
+
+    /// True once all `run.ions` primaries have been used.
+    pub fn done(&self) -> bool {
+        self.0.done()
+    }
+
+    /// The resolver's warnings.
+    pub fn warnings(&self) -> Vec<String> {
+        self.0.warnings()
+    }
+
+    /// The per-step and per-slab tables of everything run so far, as JSON.
+    pub fn snapshot_json(&self) -> Result<String, JsError> {
+        self.0.snapshot_json().map_err(|e| JsError::new(&e))
     }
 }
 

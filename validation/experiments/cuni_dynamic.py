@@ -335,7 +335,6 @@ def analyze(out: Path, ions: int, aes_scales=AES_SCALES) -> dict:
     argon is re-emitted gas, not erosion of the alloy). The window is the
     second half of the run, in `BLOCKS` blocks of equal ions."""
     steps = read_steps(out)
-    done = [r["ions_done"] for r in steps]
     edges = [ions * (WINDOW_START + (1 - WINDOW_START) * i / BLOCKS) for i in range(BLOCKS + 1)]
 
     def row_at(n_ions: float) -> dict:

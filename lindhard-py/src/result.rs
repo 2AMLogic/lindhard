@@ -12,7 +12,7 @@ use lindhard::input::Resolved;
 use lindhard::tally::{Histogram as LibHistogram, WeightedHistogram};
 use lindhard_cli::output::{self, density, energy_density, NM};
 use lindhard_cli::sim::Simulation;
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods};
+use numpy::{IntoPyArray, PyArray1, PyArrayMethods};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
@@ -585,7 +585,3 @@ impl RunResult {
         )
     }
 }
-
-// The 2-D reshape above needs this trait in scope on some numpy versions.
-#[allow(unused_imports)]
-use PyArray2 as _;

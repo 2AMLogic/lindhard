@@ -160,6 +160,13 @@ const SURFACES = [
 ];
 const BAR_LINKS = ["Game", "Manual", "Simulator", "Range calculator", "Validation", "Status", "GitHub", "2amlogic.com"];
 
+// The tool pages load the engine and run an example on opening. Call this
+// before navigating away: leaving mid-load cancels the fetches of worker.js or
+// the .wasm, which counts as a failure.
+async function engineSettled(page, path) {
+  if (path.startsWith("calculator/")) await expect(page.locator("#status")).toHaveText(/^Done/, { timeout: 60_000 });
+}
+
 for (const [name, path] of SURFACES) {
   test(`the ${name} has the site bar and footer`, async ({ page }) => {
     await page.goto(path);
@@ -173,6 +180,7 @@ for (const [name, path] of SURFACES) {
 
   test(`the wordmark leads home from the ${name}`, async ({ page }) => {
     await page.goto(path);
+    await engineSettled(page, path);
     await page.locator("header.lh-bar .lh-wordmark").click();
     await expect(page).toHaveURL(/\/index\.html$|\/$/);
     await expect(page.locator("h1")).toHaveText("lindhard");
@@ -198,9 +206,7 @@ test("the site bar marks the current section", async ({ page }) => {
   ]) {
     await page.goto(path);
     expect(await current(), path).toEqual([label]);
-    // The tool pages load the engine and run an example on opening. Let that
-    // finish: leaving mid-load cancels the requests, which counts as a failure.
-    if (path.startsWith("calculator/")) await expect(page.locator("#status")).toHaveText(/^Done/, { timeout: 60_000 });
+    await engineSettled(page, path);
   }
 });
 
