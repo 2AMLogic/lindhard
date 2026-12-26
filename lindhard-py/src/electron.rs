@@ -206,12 +206,12 @@ impl ElectronRun {
     }
 }
 
-/// The columns of one charge CSV file as arrays of the grid's `shape`, added to
-/// `d`. `order` is the cell index of each row in the CSV's row order.
+/// The columns of one charge CSV file as arrays of the grid's `shape`, added
+/// to `d`. The cells are stored in the grid's flat index order, which is the
+/// CSV's row order, so each column is the cells as stored.
 fn set_charge<'py, const N: usize>(
     d: &Bound<'py, PyDict>,
     cells: &ChargeCells,
-    order: &[usize],
     shape: [usize; N],
     histories: u64,
 ) -> PyResult<()>
@@ -220,31 +220,36 @@ where
 {
     let py = d.py();
     macro_rules! set {
-        ($key:literal, $value:expr) => {
+        ($key:literal, $values:expr) => {
             d.set_item(
                 $key,
-                order
-                    .iter()
-                    .map($value)
+                $values
                     .collect::<Vec<_>>()
                     .into_pyarray(py)
                     .reshape(shape)?,
             )?
         };
     }
-    set!("stopped_primary", |&i| cells.counts[i].stopped_primary);
-    set!("stopped_secondary", |&i| cells.counts[i].stopped_secondary);
-    set!("created_by_primary", |&i| cells.counts[i]
-        .created_by_primary);
-    set!("created_by_secondary", |&i| cells.counts[i]
-        .created_by_secondary);
-    set!("net", |&i| cells.counts[i].net());
-    set!("net_per_primary", |&i| cells
-        .net_per_primary(i, histories)
-        .0);
-    set!("net_per_primary_se", |&i| cells
-        .net_per_primary(i, histories)
-        .1);
+    let counts = &cells.counts;
+    set!("stopped_primary", counts.iter().map(|c| c.stopped_primary));
+    set!(
+        "stopped_secondary",
+        counts.iter().map(|c| c.stopped_secondary)
+    );
+    set!(
+        "created_by_primary",
+        counts.iter().map(|c| c.created_by_primary)
+    );
+    set!(
+        "created_by_secondary",
+        counts.iter().map(|c| c.created_by_secondary)
+    );
+    set!("net", counts.iter().map(|c| c.net()));
+    let per_primary: Vec<_> = (0..counts.len())
+        .map(|i| cells.net_per_primary(i, histories))
+        .collect();
+    set!("net_per_primary", per_primary.iter().map(|p| p.0));
+    set!("net_per_primary_se", per_primary.iter().map(|p| p.1));
     Ok(())
 }
 
@@ -412,20 +417,12 @@ impl ElectronRunResult {
             return Ok(None);
         };
         let g = &c.grid;
-        let mut order = Vec::with_capacity(c.cells.counts.len());
-        for ix in 0..g.x.bins {
-            for iy in 0..g.y.bins {
-                for iz in 0..g.z.bins {
-                    order.push(g.index(ix, iy, iz));
-                }
-            }
-        }
         let d = PyDict::new(py);
         d.set_item("x_edges_nm", edges_nm(&g.x).into_pyarray(py))?;
         d.set_item("y_edges_nm", edges_nm(&g.y).into_pyarray(py))?;
         d.set_item("z_edges_nm", edges_nm(&g.z).into_pyarray(py))?;
         let shape = [g.x.bins, g.y.bins, g.z.bins];
-        set_charge(&d, &c.cells, &order, shape, r.histories)?;
+        set_charge(&d, &c.cells, shape, r.histories)?;
         Ok(Some(d))
     }
 
@@ -441,17 +438,11 @@ impl ElectronRunResult {
             return Ok(None);
         };
         let g = &c.grid;
-        let mut order = Vec::with_capacity(c.cells.counts.len());
-        for ir in 0..g.r.bins {
-            for ix in 0..g.depth.bins {
-                order.push(g.index(ir, ix));
-            }
-        }
         let d = PyDict::new(py);
         d.set_item("r_edges_nm", edges_nm(&g.r).into_pyarray(py))?;
         d.set_item("depth_edges_nm", edges_nm(&g.depth).into_pyarray(py))?;
         let shape = [g.r.bins, g.depth.bins];
-        set_charge(&d, &c.cells, &order, shape, r.histories)?;
+        set_charge(&d, &c.cells, shape, r.histories)?;
         Ok(Some(d))
     }
 
