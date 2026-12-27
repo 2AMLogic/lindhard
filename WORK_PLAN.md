@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-25T03:01:20Z (snapshot; compare against live labels)_
+_Generated: 2026-12-27T06:11:54Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -171,14 +171,12 @@ _None._
 - **#162**: Source the PMMA optical ELF (Ritsko 1978) via a legitimate copy; ask operator about CXRO tables *(held)*
 - **#486**: [Epic #33] Digitize the measured points from the srim.org stopping plots (cited, flagged, count-checked) *(held)*
 - **#497**: [Epic #33] Digitize heavy-ion aggregate stopping plots (STOP<Z>xx / STOPxx<Z>) with cross-view dedup *(held)*
-- **#959**: First PyPI release: register the trusted publisher, tag, verify pip install on three platforms *(held)*
 
 ## Ready
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-- **#1080**: Run fluence-dependent [dynamic] inputs in the WebAssembly session
-- **#1081**: Add a Python Crystal class so Run can build crystalline targets
+_None._
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -191,14 +189,12 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
-- **#1076**: Remove the finished lindhard-gpu-proto spike, keeping the GPU feasibility report
-- **#1079**: Python ElectronRunResult: add write(dir), PSF, charge and exposure arrays, and table cache control
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#1082**: chore: remove the finished lindhard-gpu-proto spike (#1076)
+_None._
 
 ## Approved (Awaiting Merge)
 
@@ -229,13 +225,11 @@ Issues carrying `loom:curated`.
 - **#634**: [Epic #630] Compound stopping: cores-and-bonds and phase corrections and a compound dictionary from the book *(curated)* *(held)*
 - **#638**: [Epic #630] Energy-loss straggling beyond Bohr (verify transport use, add Chu-type model) *(curated)* *(held)*
 - **#658**: Check the low-energy form of the SRIM-data-sourced stopping against the book before entering coefficients *(curated)* *(held)*
-- **#1079**: Python ElectronRunResult: add write(dir), PSF, charge and exposure arrays, and table cache control *(curated)*
-- **#1080**: Run fluence-dependent [dynamic] inputs in the WebAssembly session *(curated)*
-- **#1081**: Add a Python Crystal class so Run can build crystalline targets *(curated)*
 
 ## Proposed (Architect / Hermit)
 
 - **#1074**: Simplify: remove the caller-less output::export_csv wrapper in lindhard-cli *(hermit)* *(held)*
+- **#1103**: Reuse photon cross sections between flight and collision sampling *(hermit)* *(held)*
 
 ## Epics
 
@@ -251,14 +245,14 @@ Issues carrying `loom:curated`.
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 1 |
-| Important | 6 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 2 |
-| In Progress (`loom:building`) | 3 |
-| Held, no other bucket | 12 |
-| PRs awaiting review | 1 |
+| Important | 5 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
+| In Progress (`loom:building`) | 1 |
+| Held, no other bucket | 11 |
+| PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 22 |
-| Architect / Hermit proposals | 1 |
+| Curated | 19 |
+| Architect / Hermit proposals | 2 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 
