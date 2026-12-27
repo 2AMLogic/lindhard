@@ -1,60 +1,34 @@
 # `/repo:update-tools` Reference — Landing (step 5)
 
-Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 4, before applying the update, then finish the remaining landing procedure in step 5. The default landing behavior and explicit confirmation for pushing the `tooling/…` branch stay inline in the command.
+Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 4, before running the update, then finish the remaining landing procedure in step 5. The default landing behavior and explicit confirmation for pushing the `tooling/…` branch stay inline in the command.
 
-1. **Establish the updater's file list before applying.** Use the exact
-   repo-relative files the confirmed updater will create, change or delete in
-   Git, including both sides of moves, mode changes, marker blocks and tracked
-   receipts. Check the list against the selected source revision and installer
-   mode. A dry run that lists only payload copies omits receipt and wiring
-   updates. A directory, a wildcard or a list of dirty paths in `$LAND` does
-   not establish which files the updater owns.
+1. **Run the update in a private worktree.** No updater or installer ever
+   writes to `$LAND`. A list of filenames cannot say which process wrote a
+   file's contents, so an edit saved in `$LAND` while an installer runs there
+   could be overwritten or committed. Every tool takes this one route. Keep
+   the commands below in the same Bash session.
 
-   Choose one source for the plan per tool and per action. Clear
-   the preceding plan during checkout selection on every run.
-
-   - **In-place installer with a verified manifest.** Build the Bash array
-     `UPDATE_PATHS` from its complete write set for this checkout, source
-     revision and options. Include files it can rewrite even when their bytes
-     would match HEAD on a clean checkout. For example, an updater that writes
-     only the version file has `UPDATE_PATHS=(.loom/VERSION)`. Check ignored
-     host-local outputs separately against the installer's own preservation
-     rules. Confirm the destructive Loom reinstall separately and use its
-     uninstall **and** install manifests.
-   - **Isolated update.** For a checkout-scoped updater without a complete
-     manifest, run the confirmed update once in a fresh private worktree at
-     `$LAND_BASE`, with the source, options, pins and configuration from
-     the preview. Use this route for Git-deliverable output. Use the in-place
-     route for installers that must provision the destination's local state.
-     Keep the real landing checkout untouched while generating the diff.
-     For Loom resync, use its native `--output` support and stage the literal
-     files its successful run reports there. For another relocatable tool,
-     prepare the checkout before running the approved updater against `$PLAN`:
-
-     ```bash
-     plan_dir=$(mktemp -d) || exit 1
-     PLAN="$plan_dir/update"
-     git -C "$LAND" worktree add --detach "$PLAN" "$LAND_BASE" || exit 1
-     initial_status=$(git -C "$PLAN" status --porcelain --untracked-files=all) || exit 1
-     [ -z "$initial_status" ] || { echo "Private worktree contains checkout-hook changes." >&2; exit 1; }
-     ```
-
-     Re-apply any agreed patch there. If the output includes
-     foreign files, use the updater's own verified list or stop. When every
-     change in that private worktree belongs to this update, stage it with:
-
-     ```bash
-     (set -o pipefail
-      git -C "$PLAN" ls-files -z --modified --others --exclude-standard |
-        git --literal-pathspecs -C "$PLAN" add --pathspec-from-file=- --pathspec-file-nul
-     ) || exit 1
-     ```
-
-   For the isolated route, save the exact staged diff and its literal
-   filenames. Use the absolute path of that private worktree as `PLAN`:
+   After the operator confirms, prepare `$PLAN` (step 4 named it) at the
+   pinned head. Loom's `--output` creates it itself:
 
    ```bash
-   [ "$(git -C "$PLAN" rev-parse HEAD)" = "$LAND_BASE" ] || exit 1
+   case "<tool>" in
+     [Ll][Oo][Oo][Mm]) ;;
+     *)
+       git -C "$LAND" worktree add --detach "$PLAN" "$LAND_BASE" || exit 1
+       initial_status=$(git -C "$PLAN" status --porcelain --untracked-files=all) || exit 1
+       [ -z "$initial_status" ] || { echo "Private worktree contains checkout-hook changes." >&2; exit 1; }
+       ;;
+   esac
+   ```
+
+   Run the confirmed update against `$PLAN` as shown in the update guide. When
+   the operator chose *apply and re-patch*, apply the agreed patch in `$PLAN`
+   too. Then save the exact output:
+
+   ```bash
+   [ "$(git -C "$PLAN" rev-parse HEAD)" = "$LAND_BASE" ] || { echo "ERROR: the updater moved the private worktree's head." >&2; exit 1; }
+   git -C "$PLAN" add -A || exit 1
    UPDATE_TREE=$(git -C "$PLAN" write-tree) || exit 1
    PLAN_FILES=$(mktemp -d) || exit 1
    git -C "$PLAN" diff --no-renames --name-only -z --output="$PLAN_FILES/paths" \
@@ -64,130 +38,27 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
      "$LAND_BASE" "$UPDATE_TREE" || exit 1
    UPDATE_PATHS=()
    while IFS= read -r -d '' path; do UPDATE_PATHS+=("$path"); done < "$PLAN_FILES/paths"
+   # Ignored outputs are destination-local state and are NOT delivered.
+   git -C "$PLAN" status --porcelain --ignored | sed -n 's/^!! /not delivered (ignored): /p'
    ```
 
-   If neither source establishes the update, stop before applying. Keep the
-   plan and the commands below in the same Bash session.
+   If an installer must also provision state in the destination (an ignored
+   sidecar, a virtualenv, host links), that is a separate operation which the
+   operator confirms and runs after landing. It is never part of this capture.
+   If an installer cannot run against `$PLAN`, or would redirect its writes to
+   the primary checkout, stop: there is no in-place fallback.
 
-   After confirmation and immediately before apply, check the destination,
-   the index and all planned paths. An unrelated unstaged change may remain.
-   `--no-commit` also allows unrelated staged work and detached HEAD.
+2. **Review the captured output before delivering it.**
 
    ```bash
-   same_landing_checkout() {
-     [ "$(git -C "$LAND" rev-parse --verify HEAD)" = "$LAND_BASE" ] &&
-       [ "$(git -C "$LAND" symbolic-ref --quiet HEAD || :)" = "$LAND_REF" ]
-   }
-   literal_leaf_paths() {
-     local path parent
-     for path in "${UPDATE_PATHS[@]}"; do
-       case "/$path/" in *//*|*/./*|*/../*|*/.git/*) return 1 ;; esac
-       parent="$path"
-       while [[ "$parent" = */* ]]; do
-         parent=${parent%/*}
-         [ ! -L "$LAND/$parent" ] || return 1
-       done
-       [ ! -d "$LAND/$path" ] || [ -L "$LAND/$path" ] || return 1
-     done
-   }
-   check_landing_inputs() {
-     local flags overlap
-     same_landing_checkout || { echo "ERROR: landing branch changed before apply." >&2; return 1; }
-     if [ "$LAND_SHAPE" != "uncommitted" ] && ! git -C "$LAND" diff --cached --quiet --; then
-       echo "ERROR: landing index contains staged work or cannot be read." >&2
-       return 1
-     fi
-     if ! declare -p UPDATE_PATHS 2>/dev/null | grep -q '^declare -a '; then
-       echo "ERROR: missing verified updater file list." >&2
-       return 1
-     fi
-     literal_leaf_paths || { echo "ERROR: updater plan must name literal repo-relative files." >&2; return 1; }
-     if [ "${#UPDATE_PATHS[@]}" -gt 0 ]; then
-       flags=$(git --literal-pathspecs -C "$LAND" ls-files -v -- "${UPDATE_PATHS[@]}") || return 1
-       if grep -Eq '^[a-zS] ' <<< "$flags"; then
-         echo "ERROR: Git may hide local edits on an assume-unchanged or skip-worktree path." >&2
-         return 1
-       fi
-       overlap=$(git --literal-pathspecs -C "$LAND" status --porcelain=v1 --no-renames \
-         --untracked-files=all --ignored=matching -- "${UPDATE_PATHS[@]}") || return 1
-       if [ -n "$overlap" ]; then
-         printf 'ERROR: local changes overlap the updater plan:\n%s\n' "$overlap" >&2
-         return 1
-       fi
-     fi
-   }
-   # Capture just the installer's files as soon as it returns. Its own
-   # staging operations use a private index, including under --no-commit.
-   run_landing_updater() {
-     check_landing_inputs || return 1
-     local initial_tree index_dir rc=0
-     initial_tree=$(git -C "$LAND" write-tree) || return 1
-     index_dir=$(mktemp -d) || return 1
-     (
-       cd "$LAND" || exit 1
-       export GIT_INDEX_FILE="$index_dir/index"
-       git read-tree "$initial_tree" || exit 1
-       "$@" || exit 1
-       if [ "$LAND_SHAPE" != "uncommitted" ]; then
-         literal_leaf_paths || { echo "ERROR: updater plan now includes a directory." >&2; exit 1; }
-         git read-tree "$LAND_BASE" || exit 1
-         if [ "${#UPDATE_PATHS[@]}" -gt 0 ]; then
-           git --literal-pathspecs add -- "${UPDATE_PATHS[@]}" || exit 1
-         fi
-       fi
-     ) || rc=$?
-     if [ "$rc" = 0 ] && [ "$LAND_SHAPE" != "uncommitted" ]; then
-       UPDATE_TREE=$(GIT_INDEX_FILE="$index_dir/index" git -C "$LAND" write-tree) || rc=1
-     fi
-     rm -f -- "$index_dir/index" && rmdir "$index_dir" || return 1
-     return "$rc"
-   }
+   REVIEW_TREE="$UPDATE_TREE"
+   git -C "$LAND" diff "$LAND_BASE" "$REVIEW_TREE" || exit 1
+   git -C "$LAND" diff --stat "$LAND_BASE" "$REVIEW_TREE" || exit 1
+   git -C "$LAND" diff --numstat "$LAND_BASE" "$REVIEW_TREE" || exit 1
    ```
 
-   For the isolated route, apply only the saved patch to the working tree.
-   This is the apply step for this tool. For the in-place route, run the
-   confirmed installer in `$LAND` as shown in the update guide. When the
-   operator chose *apply and re-patch*, pass a Bash function to
-   `run_landing_updater` that runs the installer and applies the approved
-   patch on success. Both operations finish before the wrapper saves the
-   update tree.
-
-   ```bash
-   check_landing_inputs || exit 1
-   [ -f "$PLAN_FILES/update.patch" ] || exit 1
-   if [ -s "$PLAN_FILES/update.patch" ]; then
-     git -C "$LAND" apply --binary --whitespace=nowarn "$PLAN_FILES/update.patch" || exit 1
-   fi
-   ```
-
-2. **Stage and review the updater's files.** After apply and any agreed
-   re-patch, recheck the branch and index. Both routes have already saved
-   the exact output in `UPDATE_TREE`. Stage the planned paths from that tree
-   and check the entire destination index against it before review.
-
-   ```bash
-   REVIEW_TREE=""
-   if [ "$LAND_SHAPE" != "uncommitted" ]; then
-     if ! same_landing_checkout || ! git -C "$LAND" diff --cached --quiet --; then
-       echo "ERROR: landing branch or index changed during update — stopping before staging." >&2
-       exit 1
-     fi
-     if [ "${#UPDATE_PATHS[@]}" -gt 0 ]; then
-       git --literal-pathspecs -C "$LAND" restore --source="$UPDATE_TREE" --staged -- "${UPDATE_PATHS[@]}" || exit 1
-     fi
-     REVIEW_TREE=$(git -C "$LAND" write-tree) || exit 1
-     if [ "$REVIEW_TREE" != "$UPDATE_TREE" ]; then
-       echo "ERROR: staged tree differs from the captured updater output." >&2
-       exit 1
-     fi
-     git -C "$LAND" diff "$LAND_BASE" "$REVIEW_TREE" || exit 1
-     git -C "$LAND" diff --stat "$LAND_BASE" "$REVIEW_TREE" || exit 1
-     git -C "$LAND" diff --numstat "$LAND_BASE" "$REVIEW_TREE" || exit 1
-   fi
-   ```
-
-   Inspect the saved diff for each planned file, including deletions and mode
-   changes. Check any edit to a planned path against the expected installer output.
+   Inspect the diff for each file, including deletions and mode changes. If
+   the output includes files the update should not own, stop.
 
    **Any file from step 4's `LOCAL MODIFICATIONS` set whose net delta is
    negative must be called out by name in the landing summary** — e.g.
@@ -205,10 +76,31 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
 3. **Commit + land on the checkout step 4 selected — without ever committing
    straight to the default branch.**
 
-   The three shapes use the same commit procedure. Create the commit in a
-   private worktree from the reviewed tree. Then fast-forward the selected
-   branch to that commit. This preserves later edits in the destination's
-   index and working tree. Git refuses a conflicting fast-forward.
+   Delivery is the only step that writes to `$LAND`, and Git refuses it
+   rather than overwrite a conflicting local edit. The three committing shapes
+   create the commit in a private worktree from the reviewed tree, then
+   fast-forward the selected branch to it. `--no-commit` applies the saved
+   patch to the working tree and leaves the index alone. Either way, unrelated
+   edits and staged work stay as they were.
+
+   First define the checks that both deliveries run:
+
+   ```bash
+   same_landing_checkout() {
+     [ "$(git -C "$LAND" rev-parse --verify HEAD)" = "$LAND_BASE" ] &&
+       [ "$(git -C "$LAND" symbolic-ref --quiet HEAD || :)" = "$LAND_REF" ]
+   }
+   check_delivery() {
+     local flags
+     same_landing_checkout || { echo "ERROR: landing branch changed during the update." >&2; return 1; }
+     [ "${#UPDATE_PATHS[@]}" -gt 0 ] || return 0
+     flags=$(git --literal-pathspecs -C "$LAND" ls-files -v -- "${UPDATE_PATHS[@]}") || return 1
+     if grep -Eq '^[a-zS] ' <<< "$flags"; then
+       echo "ERROR: Git may hide local edits on an assume-unchanged or skip-worktree path." >&2
+       return 1
+     fi
+   }
+   ```
 
    ```bash
    MSG="chore(tooling): update <tool> <old>→<new>"
@@ -232,7 +124,13 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
    content-based guard: rjwalters/loom#12618.)
 
    ```bash
-   if [ "$LAND_SHAPE" != "uncommitted" ]; then
+   check_delivery || exit 1
+   if [ "$LAND_SHAPE" = "uncommitted" ]; then
+     if [ -s "$PLAN_FILES/update.patch" ]; then
+       git -C "$LAND" apply --binary --whitespace=nowarn "$PLAN_FILES/update.patch" ||
+         { echo "Delivery refused: local edits conflict. Update saved in $PLAN_FILES/update.patch" >&2; exit 1; }
+     fi
+   else
      base_tree=$(git -C "$LAND" rev-parse "$LAND_BASE^{tree}") || exit 1
      if [ "$REVIEW_TREE" = "$base_tree" ]; then
        echo "The verified update produced no version-controlled changes."
@@ -247,10 +145,15 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
        commit=$(git -C "$review_wt" rev-parse HEAD) || exit 1
        [ "$(git -C "$review_wt" rev-parse 'HEAD^{tree}')" = "$REVIEW_TREE" ] &&
          [ "$(git -C "$review_wt" rev-parse HEAD^)" = "$LAND_BASE" ] &&
-         same_landing_checkout ||
+         check_delivery ||
          { echo "ERROR: commit or destination differs from review. Inspect $review_wt." >&2; exit 1; }
-       git -C "$LAND" merge --ff-only --no-autostash --no-overwrite-ignore "$commit" ||
+       # --no-squash overrides a configured branch.<name>.mergeOptions.
+       git -C "$LAND" merge --ff-only --no-squash --no-autostash --no-overwrite-ignore "$commit" ||
          { echo "Fast-forward refused. Reviewed commit $commit is in $review_wt." >&2; exit 1; }
+       # A zero exit is not proof that the branch moved.
+       [ "$(git -C "$LAND" symbolic-ref --quiet HEAD)" = "$LAND_REF" ] &&
+         [ "$(git -C "$LAND" rev-parse --verify "$LAND_REF")" = "$commit" ] ||
+         { echo "ERROR: $LAND_REF is not at reviewed commit $commit, which is in $review_wt." >&2; exit 1; }
        git -C "$LAND" worktree remove "$review_wt" && rmdir "$review_dir" || exit 1
        if [ "$LAND_SHAPE" = "tooling" ]; then
          echo "Landed on '$BRANCH' in $LAND instead of '$CUR' ($PROTECTION_SOURCE)."
@@ -261,7 +164,7 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
    fi
    ```
 
-   After a successful isolated update, remove its session scratch files and
+   After a successful update, remove its session scratch files and
    its private plan worktree after verifying the reviewed output is preserved.
    Keep the worktree available for inspection if a check fails.
 

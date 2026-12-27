@@ -248,15 +248,12 @@ in this order:
    fallback**, used only when resync cannot resolve the drift. Confirm that
    separately with the user; do not escalate to it just because a resync pass
    exited non-zero — see the re-run caveat first.
-4. **Verify the updater's file list before applying.** Run item 1 of
-   `.claude/skills/repo/references/update-tools-landing.md` or its
-   `.agents/skills/repo/references/` mirror. Use the selected installer's complete write
-   manifest or generate the exact update in a private checkout at the pinned
-   head. Stop for overlapping local edits or an unverifiable plan.
-5. **Apply the confirmed update.** For an in-place install, pass the verified
-   destination to the installer. For an isolated update, deliver its saved
-   Git diff to that destination. Re-apply any agreed local patches before
-   staging the result.
+4. **Run the confirmed update in a private worktree**, never in `$LAND`. Run
+   item 1 of `.claude/skills/repo/references/update-tools-landing.md` or its
+   `.agents/skills/repo/references/` mirror. Re-apply any agreed local patches
+   there.
+5. **Capture the exact output** of that run. Stop if the tool cannot run
+   against the private worktree.
 
 After updating, check the metadata and finish this tool's landing before
 starting the next tool. `--no-commit` leaves the working changes for review.
@@ -281,8 +278,7 @@ uncommitted for manual review instead (the old behavior).
 Land each tool's bump as its own commit, **in the landing checkout `$LAND`
 that step 4 selected**:
 
-1. **Stage the updater's files.** Use the verified plan from step 4, freeze
-   the staged tree, and review its diff against the pinned head.
+1. **Review the captured output** from step 4 against the pinned head.
 2. **Cross-check the flagged set before committing.** **Any file from step 4's
    `LOCAL MODIFICATIONS` set whose net delta is negative must be called out by
    name in the landing summary** — never let it land silently. If the operator
@@ -291,7 +287,7 @@ that step 4 selected**:
 3. **Commit + land on the checkout step 4 selected — without ever committing
    straight to the default branch.** Build the commit from the frozen tree in
    a private worktree and fast-forward the selected branch for all three
-   shapes (`default`, `feature` and `tooling`). **Loom's commit subject
+   committing shapes (`default`, `feature` and `tooling`). **Loom's commit subject
    is not negotiable**: `chore(loom): resync installed Loom to v<new>`; every
    other tool uses `chore(tooling): update <tool> <old>→<new>`.
 
@@ -322,7 +318,7 @@ that step 4 selected**:
    shape's PR, once opened, is already shared; report its URL instead of a
    push reminder.
 
-**Read before running this step:** `.claude/skills/repo/references/update-tools-landing.md` (or `.agents/skills/repo/references/update-tools-landing.md`) — the write manifest or isolated diff, the staged review and the fast-forward procedure.
+**Read before running this step:** `.claude/skills/repo/references/update-tools-landing.md` (or `.agents/skills/repo/references/update-tools-landing.md`) — the private-worktree capture, the review and the delivery procedure.
 
 ## Safety Rules
 

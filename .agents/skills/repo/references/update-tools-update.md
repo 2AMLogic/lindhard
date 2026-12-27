@@ -1,6 +1,6 @@
 # `/repo:update-tools` Reference — Update (step 4)
 
-Companion to `commands/repo/update-tools.md` (step 4). Read this before running step 4 of the command, before the first `--dry-run`. Follow the inline order, including the confirmation gates and verified updater file list, before applying.
+Companion to `commands/repo/update-tools.md` (step 4). Read this before running step 4 of the command, before the first `--dry-run`. Follow the inline order, including the confirmation gates and the private-worktree update, before delivering.
 
 **Never offer a dev-mode tool (step 1/3) an update here — not even when its
 source clone reports behind in step 3.** There is nothing to update: the
@@ -58,8 +58,8 @@ plus the lib override assets, with no undo. So for a tool reported
 #### Select the landing checkout before anything is previewed, applied or staged
 
 Select the landing checkout before preview. Use its verified branch, head and
-absolute path for the live apply, staging and landing steps. A private checkout
-may supply the update plan or hold the commit built from the reviewed tree.
+absolute path for preview and delivery. The update itself runs in a private
+worktree, and so does the commit built from the reviewed tree.
 
 Detect whether `<this-repo>`'s own default branch is push-protected,
 mirroring `.loom/scripts/land-resync-commit.sh`'s
@@ -140,7 +140,7 @@ it selects nothing:
 
 ```bash
 # Select the destination and discard any preceding tool's plan.
-unset UPDATE_PATHS UPDATE_TREE PLAN_FILES
+unset UPDATE_PATHS UPDATE_TREE PLAN_FILES PLAN
 LAND="<this-repo>"
 if [ "${NO_COMMIT:-0}" = "1" ]; then
   LAND_SHAPE="uncommitted"        # --no-commit / --stage-only: nothing is landed
@@ -263,40 +263,42 @@ git -C "<source>" pull --ff-only || exit 1
 # The resync rows resolve their target from cwd (see below), so enter the
 # landing checkout first.
 cd "$LAND" || exit 1
-# Select Loom's native output worktree for a linked checkout. Also set these
-# output options on a primary checkout serviced by a live daemon.
+# $PLAN is the private worktree the confirmed update will run in.
+plan_dir=$(mktemp -d) || exit 1
+PLAN="$plan_dir/update"
 resync_options=()
 case "<tool>" in
-  [Ll][Oo][Oo][Mm])
-    if [ "$(git rev-parse --absolute-git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]; then
-      plan_dir=$(mktemp -d) || exit 1
-      PLAN="$plan_dir/resync"
-      resync_options=(--output "$PLAN" --base "$LAND_BASE")
-    fi
-    ;;
+  [Ll][Oo][Oo][Mm]) resync_options=(--output "$PLAN" --base "$LAND_BASE") ;;
 esac
 preview_rc=0
-"$LAND/<tool-root>/scripts/resync-installed.sh" --dry-run "${resync_options[@]}" || preview_rc=$?
+preview_file="$plan_dir/preview"
+"$LAND/<tool-root>/scripts/resync-installed.sh" --dry-run "${resync_options[@]}" > "$preview_file" || preview_rc=$?
+cat "$preview_file"
 case "$preview_rc" in 0|2) ;; *) exit "$preview_rc" ;; esac
 ```
 
 Report the preview, check for repo-local modifications and obtain the
-operator's choice. For an in-place update, complete item 1 of the landing
-guide and run the applicable command below. For an isolated update, run the
-approved updater in its private checkout and deliver the resulting Git diff
-as described in the landing guide.
+operator's choice. Then prepare `$PLAN` (item 1 of the landing guide) and run
+the applicable command below **against `$PLAN`, never `$LAND`**. Loom resolves
+its target itself, so it runs from `$LAND` with `--output`:
 
 ```bash
-run_landing_updater "$LAND/<tool-root>/scripts/resync-installed.sh" || exit 1    # apply after the confirmation and file-list checks
-# Installer-only tools use the same wrapper and pass the landing destination:
-# Anvil:       run_landing_updater "<source>/scripts/install-anvil.sh" "$LAND"
-# kicad-tools: run_landing_updater "<source>/scripts/install-kct.sh" "$LAND"
+case "<tool>" in    # apply after the confirmation
+  [Ll][Oo][Oo][Mm]) ( cd "$LAND" && "$LAND/.loom/scripts/resync-installed.sh" "${resync_options[@]}" ) || exit 1 ;;
+  *) ( cd "$PLAN" && "$PLAN/<tool-root>/scripts/resync-installed.sh" ) || exit 1 ;;
+esac
+# Installer-only tools run the same way, with $PLAN as the destination:
+# Anvil:       ( cd "$PLAN" && "<source>/scripts/install-anvil.sh" "$PLAN" )
+# kicad-tools: ( cd "$PLAN" && "<source>/scripts/install-kct.sh" "$PLAN" )
 # squad:       <source>/scripts/release-install.sh                      # in the source clone, builds the release
-#              run_landing_updater bash "<SQUAD_HOME>/current/install.sh" [--no-codex] [--no-link] "$LAND"
+#              ( cd "$PLAN" && bash "<SQUAD_HOME>/current/install.sh" [--no-codex] [--no-link] "$PLAN" )
 #              (squad ships no C7 resync-installed.sh)
 # Unknown tools: look for <tool-root>/scripts/resync-installed.sh first (contract
 #                C7); failing that, install.sh / scripts/install-*.sh in the source
 ```
+
+Installer-only tools have no dry run: the captured diff is their preview, and
+delivering it needs the operator's confirmation.
 
 **squad's update is two commands, and its source is a release install.** Run
 `scripts/release-install.sh` in the squad source clone first (do not `git pull`
@@ -313,8 +315,7 @@ every conforming tool the same consumer-side entry point —
 `<tool-root>/scripts/resync-installed.sh`, with `--dry-run` / `--quiet` and the
 same exit codes (`0` in sync, `2` drift found, `1` error) — so the same two
 commands drive any tool that ships one. Run `--dry-run` first, report it, check
-local modifications, obtain confirmation and check the verified file list in the landing guide
-before applying. Loom and Repo Skills
+local modifications and obtain confirmation before applying. Loom and Repo Skills
 ship one today; Anvil and kicad-tools do not, so
 their rows re-run the installer (see the verified note below).
 
@@ -331,8 +332,7 @@ appending a bare target path: Loom's script rejects a positional with exit `1`
 <path>` instead) — in both cases with an error that does not obviously point back
 to the cause.
 
-The in-place wrapper enters `$LAND` for both cwd-based and positional
-installers. Keep source-clone operations scoped to the source checkout.
+Keep source-clone operations scoped to the source checkout.
 
 - **Loom** resolves its target via `git rev-parse --git-common-dir`, which points
   at the **primary** checkout even from a linked worktree — so running it from a
@@ -343,15 +343,10 @@ installers. Keep source-clone operations scoped to the source checkout.
   over an existing `.loom/` and exits with an error, which is the only situation
   this step ever runs in.
 
-  **Use the isolated route for a linked landing worktree or a live daemon.**
-  Start the command in `$LAND` and give `--output` a fresh path
-  outside the consumer. For preview, pass `--dry-run --output "$PLAN" --base "$LAND_BASE"`
-  (a completed dry run removes its private checkout). After confirmation run
-  `(cd "$LAND" && "$LAND/.loom/scripts/resync-installed.sh" "${resync_options[@]}")`
-  with the same output options to produce the actual diff. Run the
-  reported file-specific staging command there and continue with the landing
-  guide's isolated route. Stop if the installed revision cannot target that
-  checkout. `--allow-worktree` redirects writes to the primary checkout.
+  **Always pass `--output`**, with a fresh path outside the consumer. Start the
+  command in `$LAND`. A completed dry run removes its private checkout, and the
+  confirmed run creates it again. Stop if the installed revision cannot target
+  that checkout. `--allow-worktree` redirects writes to the primary checkout.
 
 - **Repo Skills** resolves its target via `git rev-parse --show-toplevel`, so
   writes land in the worktree you are standing in; there is no `--allow-worktree`
@@ -397,7 +392,7 @@ across the board:**
 
 #### Between the dry-run and the apply: flag repo-local modifications
 
-**A `would update` path that upstream never touched is a repo-local
+**A `would update` (or `would sync`) path that upstream never touched is a repo-local
 modification about to be destroyed — diff the dry-run against upstream before
 applying.** A resync rewrites managed files wholesale, so any repo-local patch
 to one of them is silently reverted. That has already eaten the same
@@ -406,20 +401,22 @@ only thing that caught it was a session memory note — nothing in this flow
 (repo#405). The signal was in the dry-run output every time, and reading it
 costs one `git diff --name-only` per candidate file:
 
-1. **Capture the dry-run's `would update` set.** Exit `2` means drift was
+1. **Capture the dry-run's `would update` / `would sync` set.** Exit `2` means drift was
    found; the preview lines have the shape `  would update <rel>` (alongside
    `would create` and `would remove`). Only `would update` can destroy local
    content — a `would create` has nothing to overwrite yet.
 
+   Loom prints `would update`; Repo Skills prints `would sync`, sometimes with
+   a parenthesised reason. Parse the selected tool's saved preview:
+
    ```bash
-   ( cd "$LAND" && "$LAND/.loom/scripts/resync-installed.sh" --dry-run "${resync_options[@]}" ) \
-     | sed -n 's/^[[:space:]]*would update[[:space:]]*//p' \
-     > /tmp/update-tools-would-update.txt
+   sed -nE 's/^[[:space:]]*would (update|sync)[[:space:]]+//p' "$preview_file" \
+     | sed -E 's/[[:space:]]+\(.*\)$//' | sort -u > "$preview_file.updates" || exit 1
+   cat "$preview_file.updates"
    ```
 
    Redirecting to a file already disables the script's ANSI colors, so the
-   captured lines are plain paths; strip escapes yourself if you teed the run
-   through a TTY.
+   captured lines are plain paths.
 
 2. **Map each `<rel>` back to a path in the source clone.** The two trees
    mirror each other, but the prefix is per tool and is documented in that
@@ -527,10 +524,11 @@ available as a middle option the way it is for the other three tools):
 ```bash
 # Destructive — uninstalls the existing Loom payload before writing the new version.
 # Inventory and back up project-owned Loom hooks, scripts, and agent configuration first.
-run_landing_updater "<source>/install.sh" --quick -y --confirm-reinstall "$LAND" || exit 1
+[ -e "$PLAN/.git" ] || git -C "$LAND" worktree add --detach "$PLAN" "$LAND_BASE" || exit 1
+( cd "$PLAN" && "<source>/install.sh" --quick -y --confirm-reinstall "$PLAN" ) || exit 1
 ```
 
-Use the verified file list for this reinstall, including deletions. If the
+Review the captured diff for this reinstall, including deletions. If the
 selected installer revision or its uninstall phase redirects a linked
 worktree to the primary checkout, stop before invocation. Confirm the
 reinstall separately with the user; do not escalate to it just because a
