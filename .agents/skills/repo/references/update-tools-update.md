@@ -78,7 +78,7 @@ command does not source that script:
 ```bash
 DEFAULT=$(git -C <this-repo> symbolic-ref --quiet --short refs/remotes/origin/HEAD | sed 's#^origin/##')
 DEFAULT=${DEFAULT:-main}
-CUR=$(git -C <this-repo> symbolic-ref --short HEAD)
+CUR=$(git -C <this-repo> symbolic-ref --quiet --short HEAD) || CUR=""
 
 # Try the rulesets API, fall back to legacy branch protection, and treat
 # ANY API failure or unparseable answer as protected — never assume
@@ -153,6 +153,9 @@ if [ "${NO_COMMIT:-0}" = "1" ]; then
 elif [ "${FORCE_BRANCH:-0}" = "1" ]; then
   default_branch_requires_pr      # FORCE_BRANCH short-circuits it: "protected", with PROTECTION_SOURCE set
   LAND_SHAPE="tooling"            # --branch wins from EITHER branch
+elif [ -z "$CUR" ]; then
+  echo "ERROR: no named branch for an in-place commit — stopping before any update. Use --branch or --no-commit." >&2
+  exit 1
 elif [ "$CUR" != "$DEFAULT" ]; then
   LAND_SHAPE="feature"            # on a feature branch, no --branch: commit right here
 elif default_branch_requires_pr; then
@@ -161,9 +164,12 @@ else
   LAND_SHAPE="default"            # on the default branch, unprotected: land on it
 fi
 
+EXPECTED_BRANCH="$CUR"
 if [ "$LAND_SHAPE" = "tooling" ]; then
-  WANT_BRANCH="tooling/update-<tool>-<new>"   # requested name; may be rewritten below
-  git -C <this-repo> fetch origin "$DEFAULT" --quiet
+  WANT_BRANCH="tooling/update-<tool>-<new>"   # requested name
+  EXPECTED_BRANCH="$WANT_BRANCH"
+  git -C <this-repo> fetch origin "$DEFAULT" --quiet \
+    || { echo "ERROR: could not fetch the base — stopping before any update." >&2; exit 1; }
   if [ -x <this-repo>/.loom/scripts/worktree.sh ] && [ -n "${ISSUE_NUMBER:-}" ]; then
     # A Loom-managed repo, and this run is already attached to a real issue
     # number: use the repo's own worktree helper — never a bare
@@ -180,8 +186,9 @@ if [ "$LAND_SHAPE" = "tooling" ]; then
     # NOTE: worktree.sh ALWAYS rewrites a custom branch argument to
     # `feature/<arg>` (BRANCH_NAME="feature/$CUSTOM_BRANCH", and it prints
     # "Custom branch '…' resolved to '…' (feature/ prefix applied)"), so the
-    # branch this creates is `feature/tooling/update-<tool>-<new>`, NOT the
-    # name passed in — read the real one below, never $WANT_BRANCH.
+    # branch this creates is `feature/tooling/update-<tool>-<new>`. Require
+    # that exact branch even when worktree.sh reuses an existing checkout.
+    EXPECTED_BRANCH="feature/$WANT_BRANCH"
     if ! WT_JSON="$(<this-repo>/.loom/scripts/worktree.sh --json "$ISSUE_NUMBER" "$WANT_BRANCH")"; then
       echo "ERROR: worktree.sh could not prepare the tooling worktree for issue $ISSUE_NUMBER — stopping before any update." >&2
       exit 1
@@ -207,13 +214,19 @@ if [ "$LAND_SHAPE" = "tooling" ]; then
     echo "ERROR: no usable tooling worktree at '$WT' — stopping before any update." >&2
     exit 1
   fi
-  # The two paths above end up with differently-shaped branch names
-  # (`feature/tooling/update-…` vs. `tooling/update-…`). Never reuse
-  # $WANT_BRANCH for the push or the PR — ask the worktree what it is
-  # actually on, which also covers worktree.sh's "directory already exists"
-  # fast path (it reuses that worktree's current branch, typically
-  # `feature/issue-$ISSUE_NUMBER`, and creates nothing new):
-  BRANCH="$(git -C "$WT" symbolic-ref --short HEAD)"
+  # A checkout root from an unrelated repository is not a usable worktree.
+  if ! LAND_COMMON="$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)" ||
+     [ "$LAND_COMMON" != "$(git -C <this-repo> rev-parse --path-format=absolute --git-common-dir)" ]; then
+    echo "ERROR: tooling worktree does not share the consumer Git directory — stopping before any update." >&2
+    exit 1
+  fi
+  # The helper may reuse a worktree holding another branch. Verify its
+  # actual named ref, independently of the JSON response, before previewing.
+  if ! BRANCH="$(git -C "$WT" symbolic-ref --short HEAD)" ||
+     [ "$BRANCH" != "$EXPECTED_BRANCH" ]; then
+    echo "ERROR: tooling worktree must be on '$EXPECTED_BRANCH' (found '${BRANCH:-detached}') — stopping before any update." >&2
+    exit 1
+  fi
   LAND="$WT"
 fi
 ```
@@ -229,8 +242,9 @@ The four shapes, and what each means for the rest of the run:
   any checkout. The update is applied and committed on a `tooling/…` branch in
   a fresh worktree off `origin/$DEFAULT`; `$CUR` and local `$DEFAULT` are never
   touched. On the managed arm `$WT` is whatever `worktreePath` the helper
-  **reports**, and a failed or unusable answer stops the run *before* any
-  update is applied.
+  **reports**, and its actual branch must match the expected tooling ref.
+  A failed or unusable answer, including an existing issue branch or detached
+  checkout, stops the run before preview or apply.
 - **`default`** — on the default branch, unprotected, and no `--branch`. The
   update is applied and committed in `<this-repo>` and landed on `$DEFAULT` by
   fast-forward.

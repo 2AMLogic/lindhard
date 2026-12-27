@@ -14,28 +14,55 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
    own scratchpad directory when the agent has one; otherwise spell out a
    `/tmp/...` path directly:
 
+   Automatic landing requires a named branch and an empty index in
+   `$LAND`. Existing staged work belongs to the user. Stop before applying
+   if the branch has changed since selection or if anything is staged. The
+   user can land the staged work separately or use `--no-commit` for a manual
+   review.
+
    In step 4, after confirmation and before applying each tool's update, run:
 
    ```bash
-   git -C "$LAND" status --porcelain | sed 's/^...//' | sort > /tmp/update-tools-pre.txt
+   if [ "$LAND_SHAPE" != "uncommitted" ]; then
+     if [ "$(git -C "$LAND" symbolic-ref --quiet HEAD)" != "refs/heads/$EXPECTED_BRANCH" ]; then
+       echo "ERROR: landing branch changed — stopping before apply." >&2
+       exit 1
+     fi
+     if ! git -C "$LAND" diff --cached --quiet --; then
+       echo "ERROR: landing index contains staged work or cannot be read — stopping before apply." >&2
+       exit 1
+     fi
+   fi
+   git -C "$LAND" status --porcelain --no-renames -uall | sed 's/^...//' | sort > /tmp/update-tools-pre.txt
    ```
 
-   After the updater runs, continue in step 5 with the saved pre-update list:
+   After the updater runs, continue in step 5 with the saved pre-update
+   list. Recheck the ref and index before staging in case either changed
+   while the installer was running:
 
    ```bash
-   git -C "$LAND" status --porcelain | sed 's/^...//' | sort > /tmp/update-tools-post.txt
-   # Paths the installer actually changed = post minus pre:
-   comm -13 /tmp/update-tools-pre.txt /tmp/update-tools-post.txt > /tmp/update-tools-changed.txt
-   # Stage ONLY those paths — never `git add -A`:
-   git -C "$LAND" add -- $(cat /tmp/update-tools-changed.txt)
+   if [ "$LAND_SHAPE" != "uncommitted" ]; then
+     if [ "$(git -C "$LAND" symbolic-ref --quiet HEAD)" != "refs/heads/$EXPECTED_BRANCH" ] ||
+        ! git -C "$LAND" diff --cached --quiet --; then
+       echo "ERROR: landing branch or index changed during update — stopping before staging." >&2
+       exit 1
+     fi
+     git -C "$LAND" status --porcelain --no-renames -uall | sed 's/^...//' | sort > /tmp/update-tools-post.txt
+     # Paths the installer actually changed = post minus pre:
+     comm -13 /tmp/update-tools-pre.txt /tmp/update-tools-post.txt > /tmp/update-tools-changed.txt
+     # Stage ONLY those paths — never `git add -A`:
+     if [ -s /tmp/update-tools-changed.txt ]; then
+       git --literal-pathspecs -C "$LAND" add --pathspec-from-file=/tmp/update-tools-changed.txt || exit 1
+     else
+       echo "Already current — no update paths to stage."
+     fi
+   fi
    ```
 
-   Stage **only** those paths — the block's last line — never
-   `git add -A`. If `/tmp/update-tools-changed.txt` is empty the installer was
-   a no-op (that `add` then stages nothing) — report "already current" and
-   skip the commit for that tool.
+   Stage **only** those paths — using the pathspec file — never
+   `git add -A`. An empty changed-path list skips the commit for that tool.
 
-   **This recipe is unchanged whether step 4 ran a resync or a full installer
+   **Use the same recipe whether step 4 ran a resync or a full installer
    re-run for a `layout_version` bump** — `post − pre` captures whatever the
    installer actually touched either way, moved/new/rewired files included; a
    real Repo Skills `layout_version` re-run staged 39 files this way with no
@@ -44,13 +71,15 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
 2. **Cross-check the flagged set before committing.** Staging is the last point
    at which a dropped repo-local patch is still cheap to recover, so show the
    per-file diffstat and the net line delta of everything the installer
-   touched:
+   touched. The saved path list is the commit boundary. If additional
+   staged paths appear in the diff, leave them outside the update:
 
    ```bash
-   git -C "$LAND" diff --stat --cached -- $(cat /tmp/update-tools-changed.txt)
+   cat /tmp/update-tools-changed.txt
+   git -C "$LAND" diff --stat --cached
    # Net line delta per changed file (added - removed), most-negative first —
    # a resync that dropped a local patch shows up as a large negative number:
-   git -C "$LAND" diff --numstat --cached -- $(cat /tmp/update-tools-changed.txt) \
+   git -C "$LAND" diff --numstat --cached \
      | awk '{printf "%+d\t%s\n", $(1) - $(2), $(3)}' | sort -n
    ```
 
@@ -82,10 +111,16 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
    the checkout *before* the update ran: on the `tooling` shape the updater,
    the footprint snapshot and the commit all happen in the worktree, so
    neither local `$DEFAULT` nor the feature branch the run started on is ever
-   written to. Exactly one of the three blocks below fires, keyed on
-   `$LAND_SHAPE`:
+   written to. Each commit uses the verified path list, so unrelated files
+   staged after the footprint check cannot enter it. Exactly one of the three
+   blocks below fires, keyed on `$LAND_SHAPE`:
 
    ```bash
+   if [ "$LAND_SHAPE" != "uncommitted" ] && [ -s /tmp/update-tools-changed.txt ] &&
+      [ "$(git -C "$LAND" symbolic-ref --quiet HEAD)" != "refs/heads/$EXPECTED_BRANCH" ]; then
+     echo "ERROR: landing branch changed before commit — stopping." >&2
+     exit 1
+   fi
    MSG="chore(tooling): update <tool> <old>→<new>"
    # Commit-drift update (version identical on both sides): <old>→<new> would
    # read "0.9.0→0.9.0" and say nothing. Use the installed commits instead:
@@ -116,15 +151,15 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
    flow, unchanged:**
 
    ```bash
-   if [ "$LAND_SHAPE" = "default" ]; then
+   if [ "$LAND_SHAPE" = "default" ] && [ -s /tmp/update-tools-changed.txt ]; then
      # On the default branch, and it takes a plain push: commit on a
      # short-lived branch, then fast-forward merge it in — lands on the
      # default branch without a straight-to-main commit.
      tmp="tooling/update-<tool>-<new>"
-     git -C "$LAND" checkout -b "$tmp"
-     git -C "$LAND" commit -m "$MSG"
-     git -C "$LAND" checkout "$DEFAULT"
-     git -C "$LAND" merge --ff-only "$tmp"
+     git -C "$LAND" checkout -b "$tmp" || exit 1
+     GIT_LITERAL_PATHSPECS=1 git -C "$LAND" commit -m "$MSG" --only --pathspec-from-file=/tmp/update-tools-changed.txt || exit 1
+     git -C "$LAND" checkout "$DEFAULT" || exit 1
+     git -C "$LAND" merge --ff-only "$tmp" || exit 1
      git -C "$LAND" branch -d "$tmp"
    fi
    ```
@@ -132,10 +167,10 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
    **Shape `feature` — on a feature branch, and no `--branch` was passed:**
 
    ```bash
-   if [ "$LAND_SHAPE" = "feature" ]; then
+   if [ "$LAND_SHAPE" = "feature" ] && [ -s /tmp/update-tools-changed.txt ]; then
      # Commit here and report where it landed — do NOT switch branches
      # mid-session and disturb the user's working state.
-     git -C "$LAND" commit -m "$MSG"
+     GIT_LITERAL_PATHSPECS=1 git -C "$LAND" commit -m "$MSG" --only --pathspec-from-file=/tmp/update-tools-changed.txt || exit 1
      echo "Landed the update on '$CUR' (not '$DEFAULT') — you are on a feature branch."
    fi
    ```
@@ -147,8 +182,8 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
    it from either branch:**
 
    ```bash
-   if [ "$LAND_SHAPE" = "tooling" ]; then
-     git -C "$LAND" commit -m "$MSG"
+   if [ "$LAND_SHAPE" = "tooling" ] && [ -s /tmp/update-tools-changed.txt ]; then
+     GIT_LITERAL_PATHSPECS=1 git -C "$LAND" commit -m "$MSG" --only --pathspec-from-file=/tmp/update-tools-changed.txt || exit 1
      echo "Landed on '$BRANCH' in $LAND instead of '$CUR' ($PROTECTION_SOURCE)."
    fi
    ```

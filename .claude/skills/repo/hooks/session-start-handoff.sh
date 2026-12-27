@@ -392,16 +392,20 @@ if [[ -n "${LOOM_ROLE:-}" ]]; then
     exit 0
 fi
 
-# Resolve the repo root from cwd (handles worktrees). Fall back to cwd itself
-# when it is not a git repo, mirroring the original proposal's
-# `root=$(git rev-parse --show-toplevel) || root=$PWD`.
+# Resolve the repo root from cwd (handles worktrees). Fall back to cwd for
+# the sibling scan when there is no Git checkout; loading a local note still
+# requires the ignore check below to succeed.
 [[ -n "$CWD" && -d "$CWD" ]] || exit 0
 REPO_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || REPO_ROOT=""
 [[ -n "$REPO_ROOT" ]] || REPO_ROOT="$CWD"
 
 NOTE="$REPO_ROOT/.claude/handoff.md"
-if [[ ! -f "$NOTE" || ! -r "$NOTE" ]]; then
-    # No note HERE. Before going silent, the opt-in sibling scan (issue #257)
+# This file supplies session context and must remain local-only. Neither
+# the note nor its parent may be a symlink. Without --no-index, check-ignore
+# succeeds only for ignored paths that are not tracked by Git.
+if [[ -L "$REPO_ROOT/.claude" || -L "$NOTE" || ! -f "$NOTE" || ! -r "$NOTE" ]] ||
+   ! git -C "$REPO_ROOT" check-ignore -q -- .claude/handoff.md 2>/dev/null; then
+    # No admissible note HERE. Before going silent, the opt-in sibling scan (issue #257)
     # gets a chance to say whether there is one somewhere else - path and age
     # only. Unset root => sibling_context prints nothing => unchanged silence.
     SIB_CONTEXT=$(sibling_context) || SIB_CONTEXT=""
