@@ -25,7 +25,7 @@ Chronological record of notable decisions and merges.
 - **PR #1098**: Simplify: remove the no-op PyArray2 import shim in lindhard-py and the unread SERIES_COUNT constant
 - **PR #1095**: ci: check pip install from PyPI on Linux, macOS and Windows
 - **PR #1094**: Simplify: share the duplicated BCA test helpers
-- **PR #1093**: Python: electron write(dir), tally accessors and table cache control
+- **PR #1093**: Python: electron write(dir), tally accessors and table cache
 - **PR #1092**: test(e2e): let the calculator pages finish loading before clicking the wordmark
 - **PR #1091**: Remove unused Python definitions, locals and imports in scripts and tests
 - **PR #1090**: Add a Python Crystal class so Run can build crystalline targets
