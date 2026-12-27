@@ -8,6 +8,39 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-26
+
+- **PR #1104**: Drop the identity index vectors from the Python charge getters
+- **PR #1102**: refactor: share resume caching between dynamic validation drivers
+- **PR #1082**: chore: remove the finished lindhard-gpu-proto spike (#1076)
+- **Issue #1101** (closed): Remove redundant charge-grid index vectors from Python getters
+- **Issue #1097** (closed): Simplify: share one resume cache between the two dynamic-composition Runner classes
+- **Issue #1076** (closed): Remove the finished lindhard-gpu-proto spike, keeping the GPU feasibility report
+- **Issue #469** (closed): Live-verify the in-browser ion-implantation simulator (lindhard-wasm) in a real browser
+
+### 2026-12-25
+
+- **PR #1100**: Share the depth-profile row checks between the three export-srim readers
+- **PR #1099**: Run fluence-dependent [dynamic] inputs in the WebAssembly session
+- **PR #1098**: Simplify: remove the no-op PyArray2 import shim in lindhard-py and the unread SERIES_COUNT constant
+- **PR #1095**: ci: check pip install from PyPI on Linux, macOS and Windows
+- **PR #1094**: Simplify: share the duplicated BCA test helpers
+- **PR #1093**: Python: electron write(dir), tally accessors and table cache control
+- **PR #1092**: test(e2e): let the calculator pages finish loading before clicking the wordmark
+- **PR #1091**: Remove unused Python definitions, locals and imports in scripts and tests
+- **PR #1090**: Add a Python Crystal class so Run can build crystalline targets
+- **PR #1087**: Fix red site browser tests after the dark 2AM palette push
+- **Issue #1096** (closed): Simplify: share the depth-profile row checks between the three CSV readers in export-srim
+- **Issue #1080** (closed): Run fluence-dependent [dynamic] inputs in the WebAssembly session
+- **Issue #1086** (closed): Simplify: remove the no-op PyArray2 import shim in lindhard-py and the unread SERIES_COUNT constant
+- **Issue #959** (closed): First PyPI release: register the trusted publisher, tag, verify pip install on three platforms
+- **Issue #1084** (closed): Simplify: share the duplicated test helpers between ion/bca mod.rs and setup.rs
+- **Issue #1079** (closed): Python ElectronRunResult: add write(dir), PSF, charge and exposure arrays, and table cache control
+- **Issue #1089** (closed): main is red: wordmark tests on the calculator pages cancel the WASM/Worker load (Book workflow, intermittent)
+- **Issue #1088** (closed): Simplify: remove unused Python definitions, locals and imports in scripts and tests
+- **Issue #1081** (closed): Add a Python Crystal class so Run can build crystalline targets
+- **Issue #1085** (closed): main is red: site browser tests fail since the dark 2AM palette push (9b31d390)
+
 ### 2026-12-24
 
 - **PR #1078**: docs+test: cover the lateral fate that [[target.solids]] runs write to ions.csv
@@ -636,17 +669,6 @@ Chronological record of notable decisions and merges.
 - **Issue #431** (closed): [Epic #33] Stopping residual report: one command, published in the docs
 - **PR #443**: feat: generate the stopping-residual report page and check it in CI
 - **PR #475**: chore(deps): bump the github-actions group across 1 directory with 2 updates
-
-### 2026-10-27
-
-- **Issue #474** (closed): Remove one-off #131 start-rule measurement harness from elastic tests
-- **PR #478**: test(elastic): remove the one-off start-rule measurement harness
-- **Issue #464** (closed): Benchmark lindhard-gpu-proto on real GPU hardware and add the rows to gpu-feasibility.md
-- **PR #477**: docs(gpu-feasibility): add Apple M3 Ultra (Metal) rows, restate defer (#464)
-
-### 2026-10-26
-
-- **PR #476**: chore(deps): bump the cargo-minor-patch group across 1 directory with 2 updates
 
 ## 2026-10-07
 

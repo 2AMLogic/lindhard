@@ -2,6 +2,17 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-27
+
+- **Issue #474** (closed): Remove one-off #131 start-rule measurement harness from elastic tests
+- **PR #478**: test(elastic): remove the one-off start-rule measurement harness
+- **Issue #464** (closed): Benchmark lindhard-gpu-proto on real GPU hardware and add the rows to gpu-feasibility.md
+- **PR #477**: docs(gpu-feasibility): add Apple M3 Ultra (Metal) rows, restate defer (#464)
+
+### 2026-10-26
+
+- **PR #476**: chore(deps): bump the cargo-minor-patch group across 1 directory with 2 updates
+
 ### 2026-10-24
 
 - **Issue #465** (closed): [Epic #22] Diagnose why the dynamic engine is low against the Cu–Ni measurements (no tuning)
