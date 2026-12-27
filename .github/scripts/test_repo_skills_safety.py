@@ -50,7 +50,7 @@ class GitFixture(unittest.TestCase):
             REPO_HANDOFF_SIBLING_ROOT="",
             LOOM_FORGE_TYPE="github",
         )
-        self.repo = self.scratch / "consumer"
+        self.repo = self.scratch / "consumer repo"
         self.repo.mkdir()
         self.git("init", "-qb", "main")
 
@@ -83,6 +83,7 @@ class UpdateToolsTests(GitFixture):
             'if [ "$1" = "--dry-run" ]; then exit 2; fi\n'
             "printf '2\\n' > .loom/VERSION\n",
         )
+        self.updater = updater
         updater.chmod(0o755)
         self.git("add", ".")
         self.git("commit", "-qm", "consumer base")
@@ -92,8 +93,17 @@ class UpdateToolsTests(GitFixture):
         self.git("remote", "add", "origin", str(origin))
         self.git("fetch", "-q", "origin")
         self.git("remote", "set-head", "origin", "main")
-        self.source = self.scratch / "source"
+        self.source = self.scratch / "tool source"
         self.git("clone", "-q", str(origin), str(self.source))
+        installer = self.source / "install.sh"
+        self.install_log = self.scratch / "install-target"
+        installer.write_text(
+            "#!/usr/bin/env bash\n"
+            f'printf "%s\\n" "${{!#}}" > {shlex.quote(str(self.install_log))}\n'
+            'printf "2\\n" > "${!#}/.loom/VERSION"\n'
+            'git -C "${!#}" add -- .loom/VERSION\n'
+        )
+        installer.chmod(0o755)
         self.git("switch", "-qc", "feature/topic")
 
         # This fixture only uses local Git repos. Stub branch protection so
@@ -106,23 +116,39 @@ class UpdateToolsTests(GitFixture):
         self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
 
     def run_recipe(self, force=False, issue="", no_commit=False,
-                   after_preview="", after_apply="", after_stage=""):
+                   after_preview="", after_apply="", after_stage="", reinstall=False,
+                   planned_paths=(".loom/VERSION",), isolated=False):
         update = CLAUDE / "references/update-tools-update.md"
         landing = CLAUDE / "references/update-tools-landing.md"
+        # The fixture updater has a known exact write set. The alternate route
+        # runs it in a fresh checkout and derives the plan from its output.
+        plan = ""
+        if isolated:
+            plan = "\n".join((
+                bash_block(landing, 'worktree add --detach "$PLAN"'),
+                '(cd "$PLAN" && .loom/scripts/resync-installed.sh) || exit 1',
+                bash_block(landing, 'git -C "$PLAN" ls-files'),
+                bash_block(landing, "PLAN_FILES=$(mktemp -d)"),
+            ))
+        elif planned_paths is not None:
+            plan = f"UPDATE_PATHS=({shlex.join(planned_paths)})"
+        apply = (bash_block(update, '--confirm-reinstall "$LAND"')
+                 if reinstall else bash_block(update, "# apply after the confirmation"))
+        if isolated:
+            apply = bash_block(landing, 'git -C "$LAND" apply')
         blocks = [
             bash_block(update, "default_branch_requires_pr() {"),
             bash_block(update, 'LAND_SHAPE="tooling"'),
             bash_block(update, '"$LAND/<tool-root>/scripts/resync-installed.sh" --dry-run'),
             after_preview,
-            bash_block(landing, "> /tmp/update-tools-pre.txt"),
-            bash_block(update, "# apply after the confirmation and snapshot gates"),
+            plan,
+            bash_block(landing, "same_landing_checkout()"),
+            apply,
             after_apply,
-            bash_block(landing, "> /tmp/update-tools-post.txt"),
+            bash_block(landing, 'REVIEW_TREE=""'),
             after_stage,
             bash_block(landing, 'MSG="chore(tooling): update'),
-            bash_block(landing, '"$LAND_SHAPE" = "default"'),
-            bash_block(landing, '"$LAND_SHAPE" = "feature"'),
-            bash_block(landing, "Landed on '$BRANCH' in $LAND"),
+            bash_block(landing, 'worktree add --detach "$review_wt"'),
             'echo "RECIPE_COMPLETE"',
         ]
         recipe = "\n".join(blocks)
@@ -133,10 +159,9 @@ class UpdateToolsTests(GitFixture):
             "<tool>": "demo",
             "<old>": "1",
             "<new>": "2",
-            "/tmp/update-tools-": f"{self.scratch}/update-tools-",
         }.items():
             recipe = recipe.replace(placeholder, value)
-        env = dict(self.env, FORCE_BRANCH=str(int(force)),
+        env = dict(self.env, TMPDIR=str(self.scratch), FORCE_BRANCH=str(int(force)),
                    ISSUE_NUMBER=issue, NO_COMMIT=str(int(no_commit)))
         return subprocess.run(
             ["bash", "-c", recipe], env=env, cwd=self.repo,
@@ -198,6 +223,49 @@ class UpdateToolsTests(GitFixture):
         self.assertEqual(self.git("show", "--format=", "--name-only", "HEAD", cwd=worktree),
                          ".loom/VERSION")
 
+    def test_reinstall_uses_selected_tooling_worktree(self):
+        worktree = self.repo / ".loom/worktrees/tooling-update-demo-2"
+        self.assert_succeeded(self.run_recipe(force=True, reinstall=True))
+        self.assertEqual(Path(self.install_log.read_text().strip()), worktree)
+        self.assertEqual((self.repo / ".loom/VERSION").read_text(), "1\n")
+        self.assertEqual(self.head(), self.base)
+        self.assertEqual(self.git("show", "HEAD:.loom/VERSION", cwd=worktree), "2")
+
+    def test_local_edit_to_update_path_survives(self):
+        self.write(".loom/VERSION", "local version\n")
+        result = self.run_recipe()
+        self.assert_stopped(result, "overlap the updater plan", version="local version")
+        self.assertEqual(self.updater_runs(), ["--dry-run"])
+
+    def test_unrelated_edit_after_apply_stays_unstaged(self):
+        result = self.run_recipe(after_apply="echo concurrent > README.md")
+        self.assert_succeeded(result)
+        self.assertEqual(self.git("show", "--format=", "--name-only", "HEAD"), ".loom/VERSION")
+        self.assertEqual(self.git("diff", "--name-only"), "README.md")
+
+    def check_edit_after_stage(self, *, force=False):
+        result = self.run_recipe(force=force, after_stage="echo concurrent > .loom/VERSION")
+        self.assert_succeeded(result)
+        dest = self.repo / ".loom/worktrees/tooling-update-demo-2" if force else self.repo
+        self.assertEqual(self.git("show", "HEAD:.loom/VERSION", cwd=dest), "2")
+        self.assertEqual((dest / ".loom/VERSION").read_text(), "concurrent\n")
+        self.assertEqual(self.git("diff", "--name-only", cwd=dest), ".loom/VERSION")
+        self.assertEqual(self.git("diff", "--cached", "--name-only", cwd=dest), "")
+
+    def test_feature_commit_preserves_working_edit_after_stage(self):
+        self.check_edit_after_stage()
+        self.assertEqual(self.git("branch", "--show-current"), "feature/topic")
+
+    def test_default_landing_preserves_working_edit_after_stage(self):
+        self.git("switch", "main")
+        self.check_edit_after_stage()
+        self.assertEqual(self.git("branch", "--show-current"), "main")
+
+    def test_tooling_landing_preserves_working_edit_after_stage(self):
+        self.check_edit_after_stage(force=True)
+        self.assertEqual(self.head(), self.base)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
     def test_same_branch_in_unrelated_repository_is_rejected(self):
         other = self.scratch / "unrelated"
         self.git("clone", "-q", str(self.source), str(other))
@@ -235,8 +303,12 @@ class UpdateToolsTests(GitFixture):
 
     def test_late_staged_paths_stay_out_of_update_commit(self):
         self.write("README.md", "operator's unstaged work\n")
+        with self.updater.open("a") as script:
+            script.write("touch 'new updater file.txt'\n")
+        self.git("add", ".loom/scripts/resync-installed.sh")
+        self.git("commit", "-qm", "configure fixture addition")
         result = self.run_recipe(
-            after_apply="touch 'new updater file.txt'",
+            planned_paths=(".loom/VERSION", "new updater file.txt"),
             after_stage="touch wip.txt\ngit add -- wip.txt",
         )
         self.assert_succeeded(result)
@@ -245,13 +317,73 @@ class UpdateToolsTests(GitFixture):
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "wip.txt")
         self.assertEqual(self.git("diff", "--name-only"), "README.md")
 
+    def test_unknown_write_set_stops_before_apply(self):
+        self.assert_stopped(self.run_recipe(planned_paths=None), "missing verified updater file list")
+        self.assertEqual(self.updater_runs(), ["--dry-run"])
+
+    def test_untracked_update_destination_survives(self):
+        self.write("new output", "user work\n")
+        result = self.run_recipe(planned_paths=(".loom/VERSION", "new output"))
+        self.assert_stopped(result, "overlap the updater plan")
+        self.assertEqual((self.repo / "new output").read_text(), "user work\n")
+        self.assertEqual(self.updater_runs(), ["--dry-run"])
+
+    def test_in_place_update_preserves_same_path_edit_before_stage(self):
+        result = self.run_recipe(after_apply="echo concurrent > .loom/VERSION")
+        self.assert_succeeded(result)
+        self.assertEqual(self.git("show", "HEAD:.loom/VERSION"), "2")
+        self.assertEqual((self.repo / ".loom/VERSION").read_text(), "concurrent\n")
+
+    def test_isolated_output_preserves_same_path_edit_before_stage(self):
+        result = self.run_recipe(isolated=True, after_apply="echo concurrent > .loom/VERSION")
+        self.assert_succeeded(result)
+        self.assertEqual(self.git("show", "HEAD:.loom/VERSION"), "2")
+        self.assertEqual((self.repo / ".loom/VERSION").read_text(), "concurrent\n")
+
+    def test_isolated_output_rejects_dirty_destination(self):
+        self.write(".loom/VERSION", "local version\n")
+        result = self.run_recipe(isolated=True)
+        self.assert_stopped(result, "overlap the updater plan", version="local version")
+
+    def test_hidden_local_edit_stops_native_updater(self):
+        self.git("update-index", "--assume-unchanged", ".loom/VERSION")
+        self.write(".loom/VERSION", "local version\n")
+        self.assert_stopped(self.run_recipe(), "Git may hide local edits", version="local version")
+        self.assertEqual(self.updater_runs(), ["--dry-run"])
+
+    def test_isolated_binary_mode_and_literal_filename(self):
+        name = "payload[*]\npart"
+        with self.updater.open("a") as script:
+            script.write(f"printf '\\000\\377' > {shlex.quote(name)}\n")
+            script.write(f"chmod +x -- {shlex.quote(name)}\n")
+        self.git("add", ".loom/scripts/resync-installed.sh")
+        self.git("commit", "-qm", "configure binary fixture")
+        self.assert_succeeded(self.run_recipe(isolated=True))
+        self.assertEqual((self.repo / name).read_bytes(), bytes([0, 255]))
+        self.assertTrue(self.git("ls-tree", "HEAD", "--", name).startswith("100755 blob "))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_no_commit_reinstall_preserves_real_index(self):
+        self.write("wip.txt", "staged\n")
+        self.git("add", "wip.txt")
+        index = self.git("write-tree")
+        self.assert_succeeded(self.run_recipe(no_commit=True, reinstall=True))
+        self.assertEqual(self.git("write-tree"), index)
+        self.assertEqual(self.head(), self.base)
+        self.assertEqual((self.repo / ".loom/VERSION").read_text(), "2\n")
+
     def test_noop_has_no_commit(self):
-        self.assert_succeeded(self.run_recipe(after_apply="printf '1\\n' > .loom/VERSION"))
+        self.updater.write_text("#!/usr/bin/env bash\nexit 0\n")
+        self.assert_succeeded(self.run_recipe(planned_paths=()))
         self.assertEqual(self.head(), self.base)
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
 
     def test_renamed_updater_path_is_staged_and_committed(self):
-        self.assert_succeeded(self.run_recipe(after_apply="mv README.md 'renamed file.md'"))
+        with self.updater.open("a") as script:
+            script.write("mv README.md 'renamed file.md'\n")
+        self.git("add", ".loom/scripts/resync-installed.sh")
+        self.git("commit", "-qm", "configure fixture rename")
+        self.assert_succeeded(self.run_recipe(isolated=True))
         self.assertEqual(
             self.git("show", "--format=", "--no-renames", "--name-only", "HEAD").splitlines(),
             [".loom/VERSION", "README.md", "renamed file.md"],

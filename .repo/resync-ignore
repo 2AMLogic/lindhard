@@ -6,3 +6,5 @@
 .claude/skills/repo/references/update-tools-landing.md
 .agents/skills/repo/references/update-tools-landing.md
 .claude/skills/repo/hooks/session-start-handoff.sh
+.claude/commands/repo/update-tools.md
+.agents/skills/repo-update-tools/SKILL.md

@@ -2,95 +2,199 @@
 
 Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 4, before applying the update, then finish the remaining landing procedure in step 5. The default landing behavior and explicit confirmation for pushing the `tooling/…` branch stay inline in the command.
 
-1. **Isolate the installer's footprint.** Snapshot `$LAND`'s working tree
-   *before* running the installer so a pre-existing dirty tree is never folded
-   into the update commit. **Use a literal, spelled-out scratch path — never a
-   `$(mktemp)`-assigned shell variable — as the `>` redirect target.** In a
-   Loom-managed repo the destructive-write guard denies a write whose target
-   is an unexpanded shell variable outright, because it cannot statically
-   resolve where the write lands (fail-closed, #4921/#4178); a literal path
-   sidesteps that ambiguity entirely, so do not "clean this back up" into
-   `$pre`/`$post`/`$changed` variables for readability. Prefer the session's
-   own scratchpad directory when the agent has one; otherwise spell out a
-   `/tmp/...` path directly:
+1. **Establish the updater's file list before applying.** Use the exact
+   repo-relative files the confirmed updater will create, change or delete in
+   Git, including both sides of moves, mode changes, marker blocks and tracked
+   receipts. Check the list against the selected source revision and installer
+   mode. A dry run that lists only payload copies omits receipt and wiring
+   updates. A directory, a wildcard or a list of dirty paths in `$LAND` does
+   not establish which files the updater owns.
 
-   Automatic landing requires a named branch and an empty index in
-   `$LAND`. Existing staged work belongs to the user. Stop before applying
-   if the branch has changed since selection or if anything is staged. The
-   user can land the staged work separately or use `--no-commit` for a manual
-   review.
+   Choose one source for the plan per tool and per action. Clear
+   the preceding plan during checkout selection on every run.
 
-   In step 4, after confirmation and before applying each tool's update, run:
+   - **In-place installer with a verified manifest.** Build the Bash array
+     `UPDATE_PATHS` from its complete write set for this checkout, source
+     revision and options. Include files it can rewrite even when their bytes
+     would match HEAD on a clean checkout. For example, an updater that writes
+     only the version file has `UPDATE_PATHS=(.loom/VERSION)`. Check ignored
+     host-local outputs separately against the installer's own preservation
+     rules. Confirm the destructive Loom reinstall separately and use its
+     uninstall **and** install manifests.
+   - **Isolated update.** For a checkout-scoped updater without a complete
+     manifest, run the confirmed update once in a fresh private worktree at
+     `$LAND_BASE`, with the source, options, pins and configuration from
+     the preview. Use this route for Git-deliverable output. Use the in-place
+     route for installers that must provision the destination's local state.
+     Keep the real landing checkout untouched while generating the diff.
+     For Loom resync, use its native `--output` support and stage the literal
+     files its successful run reports there. For another relocatable tool,
+     prepare the checkout before running the approved updater against `$PLAN`:
+
+     ```bash
+     plan_dir=$(mktemp -d) || exit 1
+     PLAN="$plan_dir/update"
+     git -C "$LAND" worktree add --detach "$PLAN" "$LAND_BASE" || exit 1
+     initial_status=$(git -C "$PLAN" status --porcelain --untracked-files=all) || exit 1
+     [ -z "$initial_status" ] || { echo "Private worktree contains checkout-hook changes." >&2; exit 1; }
+     ```
+
+     Re-apply any agreed patch there. If the output includes
+     foreign files, use the updater's own verified list or stop. When every
+     change in that private worktree belongs to this update, stage it with:
+
+     ```bash
+     (set -o pipefail
+      git -C "$PLAN" ls-files -z --modified --others --exclude-standard |
+        git --literal-pathspecs -C "$PLAN" add --pathspec-from-file=- --pathspec-file-nul
+     ) || exit 1
+     ```
+
+   For the isolated route, save the exact staged diff and its literal
+   filenames. Use the absolute path of that private worktree as `PLAN`:
 
    ```bash
-   if [ "$LAND_SHAPE" != "uncommitted" ]; then
-     if [ "$(git -C "$LAND" symbolic-ref --quiet HEAD)" != "refs/heads/$EXPECTED_BRANCH" ]; then
-       echo "ERROR: landing branch changed — stopping before apply." >&2
-       exit 1
-     fi
-     if ! git -C "$LAND" diff --cached --quiet --; then
-       echo "ERROR: landing index contains staged work or cannot be read — stopping before apply." >&2
-       exit 1
-     fi
-   fi
-   git -C "$LAND" status --porcelain --no-renames -uall | sed 's/^...//' | sort > /tmp/update-tools-pre.txt
+   [ "$(git -C "$PLAN" rev-parse HEAD)" = "$LAND_BASE" ] || exit 1
+   UPDATE_TREE=$(git -C "$PLAN" write-tree) || exit 1
+   PLAN_FILES=$(mktemp -d) || exit 1
+   git -C "$PLAN" diff --no-renames --name-only -z --output="$PLAN_FILES/paths" \
+     "$LAND_BASE" "$UPDATE_TREE" || exit 1
+   git -C "$PLAN" diff --binary --full-index --no-renames --no-ext-diff --no-textconv \
+     --src-prefix=a/ --dst-prefix=b/ --output="$PLAN_FILES/update.patch" \
+     "$LAND_BASE" "$UPDATE_TREE" || exit 1
+   UPDATE_PATHS=()
+   while IFS= read -r -d '' path; do UPDATE_PATHS+=("$path"); done < "$PLAN_FILES/paths"
    ```
 
-   After the updater runs, continue in step 5 with the saved pre-update
-   list. Recheck the ref and index before staging in case either changed
-   while the installer was running:
+   If neither source establishes the update, stop before applying. Keep the
+   plan and the commands below in the same Bash session.
+
+   After confirmation and immediately before apply, check the destination,
+   the index and all planned paths. An unrelated unstaged change may remain.
+   `--no-commit` also allows unrelated staged work and detached HEAD.
 
    ```bash
+   same_landing_checkout() {
+     [ "$(git -C "$LAND" rev-parse --verify HEAD)" = "$LAND_BASE" ] &&
+       [ "$(git -C "$LAND" symbolic-ref --quiet HEAD || :)" = "$LAND_REF" ]
+   }
+   literal_leaf_paths() {
+     local path parent
+     for path in "${UPDATE_PATHS[@]}"; do
+       case "/$path/" in *//*|*/./*|*/../*|*/.git/*) return 1 ;; esac
+       parent="$path"
+       while [[ "$parent" = */* ]]; do
+         parent=${parent%/*}
+         [ ! -L "$LAND/$parent" ] || return 1
+       done
+       [ ! -d "$LAND/$path" ] || [ -L "$LAND/$path" ] || return 1
+     done
+   }
+   check_landing_inputs() {
+     local flags overlap
+     same_landing_checkout || { echo "ERROR: landing branch changed before apply." >&2; return 1; }
+     if [ "$LAND_SHAPE" != "uncommitted" ] && ! git -C "$LAND" diff --cached --quiet --; then
+       echo "ERROR: landing index contains staged work or cannot be read." >&2
+       return 1
+     fi
+     if ! declare -p UPDATE_PATHS 2>/dev/null | grep -q '^declare -a '; then
+       echo "ERROR: missing verified updater file list." >&2
+       return 1
+     fi
+     literal_leaf_paths || { echo "ERROR: updater plan must name literal repo-relative files." >&2; return 1; }
+     if [ "${#UPDATE_PATHS[@]}" -gt 0 ]; then
+       flags=$(git --literal-pathspecs -C "$LAND" ls-files -v -- "${UPDATE_PATHS[@]}") || return 1
+       if grep -Eq '^[a-zS] ' <<< "$flags"; then
+         echo "ERROR: Git may hide local edits on an assume-unchanged or skip-worktree path." >&2
+         return 1
+       fi
+       overlap=$(git --literal-pathspecs -C "$LAND" status --porcelain=v1 --no-renames \
+         --untracked-files=all --ignored=matching -- "${UPDATE_PATHS[@]}") || return 1
+       if [ -n "$overlap" ]; then
+         printf 'ERROR: local changes overlap the updater plan:\n%s\n' "$overlap" >&2
+         return 1
+       fi
+     fi
+   }
+   # Capture just the installer's files as soon as it returns. Its own
+   # staging operations use a private index, including under --no-commit.
+   run_landing_updater() {
+     check_landing_inputs || return 1
+     local initial_tree index_dir rc=0
+     initial_tree=$(git -C "$LAND" write-tree) || return 1
+     index_dir=$(mktemp -d) || return 1
+     (
+       cd "$LAND" || exit 1
+       export GIT_INDEX_FILE="$index_dir/index"
+       git read-tree "$initial_tree" || exit 1
+       "$@" || exit 1
+       if [ "$LAND_SHAPE" != "uncommitted" ]; then
+         literal_leaf_paths || { echo "ERROR: updater plan now includes a directory." >&2; exit 1; }
+         git read-tree "$LAND_BASE" || exit 1
+         if [ "${#UPDATE_PATHS[@]}" -gt 0 ]; then
+           git --literal-pathspecs add -- "${UPDATE_PATHS[@]}" || exit 1
+         fi
+       fi
+     ) || rc=$?
+     if [ "$rc" = 0 ] && [ "$LAND_SHAPE" != "uncommitted" ]; then
+       UPDATE_TREE=$(GIT_INDEX_FILE="$index_dir/index" git -C "$LAND" write-tree) || rc=1
+     fi
+     rm -f -- "$index_dir/index" && rmdir "$index_dir" || return 1
+     return "$rc"
+   }
+   ```
+
+   For the isolated route, apply only the saved patch to the working tree.
+   This is the apply step for this tool. For the in-place route, run the
+   confirmed installer in `$LAND` as shown in the update guide. When the
+   operator chose *apply and re-patch*, pass a Bash function to
+   `run_landing_updater` that runs the installer and applies the approved
+   patch on success. Both operations finish before the wrapper saves the
+   update tree.
+
+   ```bash
+   check_landing_inputs || exit 1
+   [ -f "$PLAN_FILES/update.patch" ] || exit 1
+   if [ -s "$PLAN_FILES/update.patch" ]; then
+     git -C "$LAND" apply --binary --whitespace=nowarn "$PLAN_FILES/update.patch" || exit 1
+   fi
+   ```
+
+2. **Stage and review the updater's files.** After apply and any agreed
+   re-patch, recheck the branch and index. Both routes have already saved
+   the exact output in `UPDATE_TREE`. Stage the planned paths from that tree
+   and check the entire destination index against it before review.
+
+   ```bash
+   REVIEW_TREE=""
    if [ "$LAND_SHAPE" != "uncommitted" ]; then
-     if [ "$(git -C "$LAND" symbolic-ref --quiet HEAD)" != "refs/heads/$EXPECTED_BRANCH" ] ||
-        ! git -C "$LAND" diff --cached --quiet --; then
+     if ! same_landing_checkout || ! git -C "$LAND" diff --cached --quiet --; then
        echo "ERROR: landing branch or index changed during update — stopping before staging." >&2
        exit 1
      fi
-     git -C "$LAND" status --porcelain --no-renames -uall | sed 's/^...//' | sort > /tmp/update-tools-post.txt
-     # Paths the installer actually changed = post minus pre:
-     comm -13 /tmp/update-tools-pre.txt /tmp/update-tools-post.txt > /tmp/update-tools-changed.txt
-     # Stage ONLY those paths — never `git add -A`:
-     if [ -s /tmp/update-tools-changed.txt ]; then
-       git --literal-pathspecs -C "$LAND" add --pathspec-from-file=/tmp/update-tools-changed.txt || exit 1
-     else
-       echo "Already current — no update paths to stage."
+     if [ "${#UPDATE_PATHS[@]}" -gt 0 ]; then
+       git --literal-pathspecs -C "$LAND" restore --source="$UPDATE_TREE" --staged -- "${UPDATE_PATHS[@]}" || exit 1
      fi
+     REVIEW_TREE=$(git -C "$LAND" write-tree) || exit 1
+     if [ "$REVIEW_TREE" != "$UPDATE_TREE" ]; then
+       echo "ERROR: staged tree differs from the captured updater output." >&2
+       exit 1
+     fi
+     git -C "$LAND" diff "$LAND_BASE" "$REVIEW_TREE" || exit 1
+     git -C "$LAND" diff --stat "$LAND_BASE" "$REVIEW_TREE" || exit 1
+     git -C "$LAND" diff --numstat "$LAND_BASE" "$REVIEW_TREE" || exit 1
    fi
    ```
 
-   Stage **only** those paths — using the pathspec file — never
-   `git add -A`. An empty changed-path list skips the commit for that tool.
-
-   **Use the same recipe whether step 4 ran a resync or a full installer
-   re-run for a `layout_version` bump** — `post − pre` captures whatever the
-   installer actually touched either way, moved/new/rewired files included; a
-   real Repo Skills `layout_version` re-run staged 39 files this way with no
-   change to the recipe itself.
-
-2. **Cross-check the flagged set before committing.** Staging is the last point
-   at which a dropped repo-local patch is still cheap to recover, so show the
-   per-file diffstat and the net line delta of everything the installer
-   touched. The saved path list is the commit boundary. If additional
-   staged paths appear in the diff, leave them outside the update:
-
-   ```bash
-   cat /tmp/update-tools-changed.txt
-   git -C "$LAND" diff --stat --cached
-   # Net line delta per changed file (added - removed), most-negative first —
-   # a resync that dropped a local patch shows up as a large negative number:
-   git -C "$LAND" diff --numstat --cached \
-     | awk '{printf "%+d\t%s\n", $(1) - $(2), $(3)}' | sort -n
-   ```
+   Inspect the saved diff for each planned file, including deletions and mode
+   changes. Check any edit to a planned path against the expected installer output.
 
    **Any file from step 4's `LOCAL MODIFICATIONS` set whose net delta is
    negative must be called out by name in the landing summary** — e.g.
    `roles/guide.md: -81 lines — flagged local modification was overwritten;
-   re-apply before committing`. Never let it land silently. If the operator
-   chose *apply and re-patch*, re-apply the patch **now**, before the commit,
-   and re-run the two commands above until that file is no longer
-   net-negative; if the patch will not re-apply cleanly, stop and report
-   rather than committing the loss.
+   re-apply before committing`. For *apply and re-patch*, verify the agreed
+   correction is present in the captured tree. If review finds a missing or
+   incorrect patch, stop and capture the corrected output before landing.
 
    A net-negative file that was **not** in the flagged set is normally a
    genuine upstream trim — mention it in the summary, but it needs no action.
@@ -101,33 +205,13 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
 3. **Commit + land on the checkout step 4 selected — without ever committing
    straight to the default branch.**
 
-   A confirmed bump is safe to fast-forward-merge into *local* `$DEFAULT` on an
-   unprotected repo (the `default` shape, unchanged below). But when
-   `<this-repo>`'s default branch carries a PR-required ruleset or legacy
-   branch protection, that local merge is a dead end: the resulting commit
-   cannot be pushed straight to `$DEFAULT`, and the only way out by hand is to
-   cherry-pick it onto a fresh branch off `origin/$DEFAULT`, open a PR, and
-   reset local `$DEFAULT` afterwards (repo#530). That is why step 4 selected
-   the checkout *before* the update ran: on the `tooling` shape the updater,
-   the footprint snapshot and the commit all happen in the worktree, so
-   neither local `$DEFAULT` nor the feature branch the run started on is ever
-   written to. Each commit uses the verified path list, so unrelated files
-   staged after the footprint check cannot enter it. Exactly one of the three
-   blocks below fires, keyed on `$LAND_SHAPE`:
+   The three shapes use the same commit procedure. Create the commit in a
+   private worktree from the reviewed tree. Then fast-forward the selected
+   branch to that commit. This preserves later edits in the destination's
+   index and working tree. Git refuses a conflicting fast-forward.
 
    ```bash
-   if [ "$LAND_SHAPE" != "uncommitted" ] && [ -s /tmp/update-tools-changed.txt ] &&
-      [ "$(git -C "$LAND" symbolic-ref --quiet HEAD)" != "refs/heads/$EXPECTED_BRANCH" ]; then
-     echo "ERROR: landing branch changed before commit — stopping." >&2
-     exit 1
-   fi
    MSG="chore(tooling): update <tool> <old>→<new>"
-   # Commit-drift update (version identical on both sides): <old>→<new> would
-   # read "0.9.0→0.9.0" and say nothing. Use the installed commits instead:
-   #   chore(tooling): update <tool> 0.9.0 (abc1234→def5678)
-   #
-   # Loom is the exception — use its own recognized subject (see below):
-   #   MSG="chore(loom): resync installed Loom to v<new>"
    ```
 
    **Loom's commit subject is not negotiable.** Loom's
@@ -147,52 +231,39 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
    because the regex has no sha form. (Companion issue proposing a
    content-based guard: rjwalters/loom#12618.)
 
-   **Shape `default` — unprotected, and on the default branch — the original
-   flow, unchanged:**
-
    ```bash
-   if [ "$LAND_SHAPE" = "default" ] && [ -s /tmp/update-tools-changed.txt ]; then
-     # On the default branch, and it takes a plain push: commit on a
-     # short-lived branch, then fast-forward merge it in — lands on the
-     # default branch without a straight-to-main commit.
-     tmp="tooling/update-<tool>-<new>"
-     git -C "$LAND" checkout -b "$tmp" || exit 1
-     GIT_LITERAL_PATHSPECS=1 git -C "$LAND" commit -m "$MSG" --only --pathspec-from-file=/tmp/update-tools-changed.txt || exit 1
-     git -C "$LAND" checkout "$DEFAULT" || exit 1
-     git -C "$LAND" merge --ff-only "$tmp" || exit 1
-     git -C "$LAND" branch -d "$tmp"
+   if [ "$LAND_SHAPE" != "uncommitted" ]; then
+     base_tree=$(git -C "$LAND" rev-parse "$LAND_BASE^{tree}") || exit 1
+     if [ "$REVIEW_TREE" = "$base_tree" ]; then
+       echo "The verified update produced no version-controlled changes."
+     else
+       same_landing_checkout || { echo "ERROR: landing branch changed before commit." >&2; exit 1; }
+       review_dir=$(mktemp -d) || exit 1
+       review_wt="$review_dir/commit"
+       git -C "$LAND" worktree add --detach "$review_wt" "$LAND_BASE" || exit 1
+       # Materialize the exact reviewed bytes for normal commit hooks.
+       git -C "$review_wt" restore --source="$REVIEW_TREE" --staged --worktree -- . || exit 1
+       git -C "$review_wt" commit -m "$MSG" || exit 1
+       commit=$(git -C "$review_wt" rev-parse HEAD) || exit 1
+       [ "$(git -C "$review_wt" rev-parse 'HEAD^{tree}')" = "$REVIEW_TREE" ] &&
+         [ "$(git -C "$review_wt" rev-parse HEAD^)" = "$LAND_BASE" ] &&
+         same_landing_checkout ||
+         { echo "ERROR: commit or destination differs from review. Inspect $review_wt." >&2; exit 1; }
+       git -C "$LAND" merge --ff-only --no-autostash --no-overwrite-ignore "$commit" ||
+         { echo "Fast-forward refused. Reviewed commit $commit is in $review_wt." >&2; exit 1; }
+       git -C "$LAND" worktree remove "$review_wt" && rmdir "$review_dir" || exit 1
+       if [ "$LAND_SHAPE" = "tooling" ]; then
+         echo "Landed on '$BRANCH' in $LAND instead of '$CUR' ($PROTECTION_SOURCE)."
+       else
+         echo "Landed $commit on '$EXPECTED_BRANCH' in $LAND."
+       fi
+     fi
    fi
    ```
 
-   **Shape `feature` — on a feature branch, and no `--branch` was passed:**
-
-   ```bash
-   if [ "$LAND_SHAPE" = "feature" ] && [ -s /tmp/update-tools-changed.txt ]; then
-     # Commit here and report where it landed — do NOT switch branches
-     # mid-session and disturb the user's working state.
-     GIT_LITERAL_PATHSPECS=1 git -C "$LAND" commit -m "$MSG" --only --pathspec-from-file=/tmp/update-tools-changed.txt || exit 1
-     echo "Landed the update on '$CUR' (not '$DEFAULT') — you are on a feature branch."
-   fi
-   ```
-
-   An explicit `--branch` never reaches this block: step 4 routed it to the
-   `tooling` shape whatever the current branch is (repo#1404).
-
-   **Shape `tooling` — the default branch is protected, or `--branch` forced
-   it from either branch:**
-
-   ```bash
-   if [ "$LAND_SHAPE" = "tooling" ] && [ -s /tmp/update-tools-changed.txt ]; then
-     GIT_LITERAL_PATHSPECS=1 git -C "$LAND" commit -m "$MSG" --only --pathspec-from-file=/tmp/update-tools-changed.txt || exit 1
-     echo "Landed on '$BRANCH' in $LAND instead of '$CUR' ($PROTECTION_SOURCE)."
-   fi
-   ```
-
-   Fast-forward-merging into local `$DEFAULT` here would be worse than useless
-   — the commit would exist only where the operator cannot push it, and
-   recovering means exactly the manual cherry-pick-and-reset repo#530
-   describes. Skipping straight to a branch avoids ever creating that
-   unpushable commit.
+   After a successful isolated update, remove its session scratch files and
+   its private plan worktree after verifying the reviewed output is preserved.
+   Keep the worktree available for inspection if a check fails.
 
    **Pushing the `tooling/…` branch and opening the PR happens only on
    explicit operator confirmation — never automatically:**
