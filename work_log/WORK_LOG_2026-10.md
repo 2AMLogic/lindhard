@@ -2,6 +2,20 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-28
+
+- **Issue #156** (closed): Electron CLI: subshell binding-energy input key once inner-shell channels reach the transport loop
+- **PR #481**: feat: add inner_shells key for electron materials in lindhard run
+- **Issue #336** (closed): CI: pin the clippy gate and move latest-stable lint drift to a scheduled canary
+- **Issue #444** (closed): Verify the WASM range-calculator page in a real browser (follow-up to #432)
+- **Issue #93** (closed): [Epic #11] Elastic validation: total and transport cross sections vs published partial-wave values (C, Si, Cu, Au)
+- **Issue #301** (closed): Au and Cu secondary-electron yield excess of the Mermin model: the candidates #242 could not test
+- **Issue #432** (closed): [Epic #28] WASM build and static range-calculator page
+- **PR #439**: feat: add lindhard-wasm crate and static WASM range-calculator page
+- **Issue #431** (closed): [Epic #33] Stopping residual report: one command, published in the docs
+- **PR #443**: feat: generate the stopping-residual report page and check it in CI
+- **PR #475**: chore(deps): bump the github-actions group across 1 directory with 2 updates
+
 ### 2026-10-27
 
 - **Issue #474** (closed): Remove one-off #131 start-rule measurement harness from elastic tests
