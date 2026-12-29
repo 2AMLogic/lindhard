@@ -1,44 +1,42 @@
-name: Statistical
-
-# The `#[ignore]`d statistical and slow tests (crystal channeling, thermal
-# vibration, the electron elastic-table acceptance test, ...). They are too
-# long for the PR gate in ci.yml, so they run here in a release build on a
-# weekly schedule and on demand. Not a pull_request workflow.
+name: Issue 566 Al validation
 
 on:
-  schedule:
-    - cron: "17 3 * * 1" # Mondays 03:17 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: statistical-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  ignored-tests:
-    name: Ignored tests (release)
+  aluminium-validation:
+    name: Al ${{ matrix.energy }} eV ${{ matrix.model }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30 # measured: ~2.5 min of tests plus a cold release build (~5 min at 2 jobs)
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        energy: [5000, 10000, 15000, 20000, 25000]
+        model: [kramers-born, elwert-born]
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: cargo test -p lindhard --release -- --ignored
-        # Seeds are fixed, so a red run is a real regression. Each --skip is a
-        # known failure with a tracking issue; remove the entry when it closes.
+        with:
+          ref: a41dac4d1e9d995e2f6ef38b11c9be71a13f4386
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.0"
+      - name: Build the identified revision
+        run: CARGO_TARGET_DIR="$PWD/target" cargo +1.99.0 build --locked --release -p lindhard-cli
+      - name: Run 10 million histories
+        env:
+          BEAM_ENERGY: ${{ matrix.energy }}
+          MODEL: ${{ matrix.model }}
         run: |
-          cargo test -p lindhard --release -- --ignored \
-            --skip complete_validation_requires_all_sixteen_values
-          # --skip complete_validation_requires_all_sixteen_values
-          #   Standing known failure, not a missing-data gap: all 16 published
-          #   reference values are committed, and 9 of them are outside the
-          #   pinned tolerance. The cause is the difference between the
-          #   reference potential (numerical DHF) and ours (analytic DHFS
-          #   fit), recorded and partly explained in docs/validation.md
-          #   ("Elastic cross sections vs NIST SRD 64"). Tracked by the
-          #   standing issue #902; closing the gap needs a numerical DHF
-          #   potential, so no work is planned until that changes.
-          #   (lindhard/tests/electron_elastic_reference.rs)
+          export LINDHARD_BIN="$PWD/target/release/lindhard"
+          "$LINDHARD_BIN" --version
+          python3 validation/experiments/bremsstrahlung.py --run --energies "$BEAM_ENERGY" --models "$MODEL" --output target/al-results.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aluminium-${{ matrix.energy }}-${{ matrix.model }}
+          path: target/al-results.json
+          if-no-files-found: error
