@@ -61,6 +61,7 @@ use crate::geometry::{CsgGeometry, Geometry, MeshGeometry, VoxelGrid};
 use crate::input::resolved::check_expanded_bytes;
 use crate::input::schema::MAX_ELECTRON_REGION_METADATA_BYTES;
 use crate::material::{Material, MaterialError};
+use crate::photon::PhotonTable;
 use crate::tally::{
     fit_psf, ElectronReport, ElectronTallyConfig, ElectronTallyError, FullElectronTally,
     PsfFitOptions, PsfModel, PsfReport,
@@ -147,6 +148,13 @@ pub enum ElectronAssemblyError {
         /// Index of the layer in the stack, or of the material of any other
         /// target.
         layer: usize,
+        /// The engine's error.
+        #[source]
+        source: TransportError,
+    },
+    /// Attaching the bremsstrahlung channel failed.
+    #[error("electron.bremsstrahlung: {source}")]
+    Bremsstrahlung {
         /// The engine's error.
         #[source]
         source: TransportError,
@@ -555,12 +563,11 @@ where
 }
 
 /// The transport engine of `r` on `tables` (an [`Engine`] on the input's
-/// target), with the band
-/// parameters, the insulator channels and the inner-shell channels the input
-/// asks for.
+/// target), with the requested band parameters, insulator and inner-shell
+/// channels, and the optional bremsstrahlung channel for layer stacks.
 ///
-/// `tables` is indexed by material; the engine is built per region through
-/// [`ResolvedElectron::layer_material`].
+/// `tables` is indexed by material. For a stack, [`ResolvedElectron::layer_material`]
+/// selects the tables for each layer.
 pub fn transport(
     r: &ResolvedElectron,
     tables: &MaterialTables,
@@ -680,6 +687,11 @@ fn attach_channels<G: Geometry>(
                     source,
                 })?;
         }
+    }
+    if let Some(model) = &r.brems {
+        t = t
+            .with_bremsstrahlung(*model, &PhotonTable::standard())
+            .map_err(|source| ElectronAssemblyError::Bremsstrahlung { source })?;
     }
     Ok(t)
 }

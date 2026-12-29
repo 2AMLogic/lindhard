@@ -1,0 +1,193 @@
+{
+ "experiment": "thick-target bremsstrahlung yield at 90 degrees from a 45-degree electron beam (issue #566)",
+ "observable": "energy of bremsstrahlung photons leaving the front face per incident electron and per steradian in the 40 to 50 degree bin from the surface normal (all azimuths, which the polar spectrum does not resolve; solid angle divided out), over the photon-energy window of the dataset less its excluded intervals; the generation cutoff is the window's lower edge. Joint polar and exit-energy bins sum accepted photon energies. The approximate counting uncertainty assumes independent Poisson arrivals and equal photon energies",
+ "physics": "salvat-dhfs elastic, penn-single-pole inelastic from the Hagemann (1975) optical ELF, 50 eV cutoff, transparent faces, no secondaries; kramers-born bremsstrahlung with the dipole emission pattern, photons followed with photon::PhotonTransport",
+ "reproduction_tolerance": 0.25,
+ "runs": [
+  {
+   "id": "al_5kev",
+   "target": "Al",
+   "energy_ev": 5000.0,
+   "window_kev": [
+    2.0,
+    5.0
+   ],
+   "exclude_kev": null,
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321801,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 4,
+   "measured_energy_kev_per_sr_electron": 1.535930804440386e-05,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 7.072209536732384e-06,
+   "accepted_photons": 20,
+   "counting_unc_rel": 0.22360679774997896,
+   "ratio": 0.4604510513290429,
+   "photons_generated_per_primary": 3.56e-05,
+   "radiated_ev_per_primary": 0.09736607037444209,
+   "escaped_ev_per_primary": 0.04227818455332167,
+   "escaped_energy_ev_in_window": 54770.41026397861,
+   "escapes_front": 154,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.1.0-69-geeadf89c",
+   "binary_sha256": "02085f437c289a599f674f0e644a1a2548027101f88da647917de1891e34c0f3"
+  },
+  {
+   "id": "al_10kev",
+   "target": "Al",
+   "energy_ev": 10000.0,
+   "window_kev": [
+    2.0,
+    10.0
+   ],
+   "exclude_kev": null,
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321801,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 4,
+   "measured_energy_kev_per_sr_electron": 9.86328552871415e-05,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 6.008593393043008e-05,
+   "accepted_photons": 124,
+   "counting_unc_rel": 0.08980265101338746,
+   "ratio": 0.6091878183543098,
+   "photons_generated_per_primary": 0.0002023,
+   "radiated_ev_per_primary": 0.7161294042379711,
+   "escaped_ev_per_primary": 0.32292435866411406,
+   "escaped_energy_ev_in_window": 465332.8263778362,
+   "escapes_front": 884,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.1.0-69-geeadf89c",
+   "binary_sha256": "02085f437c289a599f674f0e644a1a2548027101f88da647917de1891e34c0f3"
+  },
+  {
+   "id": "al_15kev",
+   "target": "Al",
+   "energy_ev": 15000.0,
+   "window_kev": [
+    2.0,
+    15.0
+   ],
+   "exclude_kev": [
+    [
+     7.0,
+     9.0
+    ]
+   ],
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321801,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 4,
+   "measured_energy_kev_per_sr_electron": 0.00019978150917815147,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 0.0001145367072355366,
+   "accepted_photons": 217,
+   "counting_unc_rel": 0.06788442333021306,
+   "ratio": 0.5733098508801463,
+   "photons_generated_per_primary": 0.0004384,
+   "radiated_ev_per_primary": 1.8211390165520913,
+   "escaped_ev_per_primary": 0.7578985862876628,
+   "escaped_energy_ev_in_window": 887024.4034757491,
+   "escapes_front": 1697,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.1.0-69-geeadf89c",
+   "binary_sha256": "02085f437c289a599f674f0e644a1a2548027101f88da647917de1891e34c0f3"
+  },
+  {
+   "id": "al_20kev",
+   "target": "Al",
+   "energy_ev": 20000.0,
+   "window_kev": [
+    2.0,
+    20.0
+   ],
+   "exclude_kev": [
+    [
+     7.0,
+     9.0
+    ]
+   ],
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321801,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 4,
+   "measured_energy_kev_per_sr_electron": 0.0003665913947768239,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 0.0002195033988250804,
+   "accepted_photons": 341,
+   "counting_unc_rel": 0.05415303610738823,
+   "ratio": 0.5987685525425692,
+   "photons_generated_per_primary": 0.0007192,
+   "radiated_ev_per_primary": 3.4379674059832914,
+   "escaped_ev_per_primary": 1.438281561724241,
+   "escaped_energy_ev_in_window": 1699934.2490553674,
+   "escapes_front": 2666,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.1.0-69-geeadf89c",
+   "binary_sha256": "02085f437c289a599f674f0e644a1a2548027101f88da647917de1891e34c0f3"
+  },
+  {
+   "id": "al_25kev",
+   "target": "Al",
+   "energy_ev": 25000.0,
+   "window_kev": [
+    2.0,
+    25.0
+   ],
+   "exclude_kev": [
+    [
+     7.0,
+     9.0
+    ]
+   ],
+   "incidence_deg": 45.0,
+   "polar_window_deg": [
+    40.0,
+    50.0
+   ],
+   "polar_solid_angle_sr": 0.7744455248321801,
+   "histories": 10000000,
+   "seed": 1,
+   "threads": 4,
+   "measured_energy_kev_per_sr_electron": 0.0005804139150436229,
+   "measured_unc_rel": 0.09,
+   "simulated_energy_kev_per_sr_electron": 0.0003516527474270844,
+   "accepted_photons": 477,
+   "counting_unc_rel": 0.04578685464956301,
+   "ratio": 0.605865466544948,
+   "photons_generated_per_primary": 0.0010358,
+   "radiated_ev_per_primary": 5.512194814684183,
+   "escaped_ev_per_primary": 2.242786935353744,
+   "escaped_energy_ev_in_window": 2723358.965398465,
+   "escapes_front": 3580,
+   "cutoff_ev": 2000.0,
+   "brems_model": "kramers-born",
+   "version": "v0.1.0-69-geeadf89c",
+   "binary_sha256": "02085f437c289a599f674f0e644a1a2548027101f88da647917de1891e34c0f3"
+  }
+ ]
+}

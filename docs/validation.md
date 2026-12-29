@@ -1434,8 +1434,9 @@ Values are pooled over all histories, ± the batch-means standard error (10 batc
 - **Electrons (M1):** published backscatter coefficients η(E, Z) (C, Al, Si,
   Cu and Au at normal incidence, 1 to 30 keV, are in (#148, below); compared
   for C, Al, Cu and Au, with a reduced model; Si waits for its optical data),
-  SE yields δ(E), and resist-exposure PSF measurements (PMMA on Si: a
-  recorded gap, #151, below).
+  SE yields δ(E), resist-exposure PSF measurements (PMMA on Si: a recorded
+  gap, #151, below), and the thick-target bremsstrahlung yield of Al at 5 to
+  25 keV (An et al. 2018; compared, not reproduced, #566, below).
 
 Datasets live in `validation/data/` with the schema and rules in
 [`../validation/data/README.md`](../validation/data/README.md);
@@ -4302,6 +4303,123 @@ A channeled ion loses about 10 % less per unit path than in a random direction. 
 **Comparison with a published measurement or independent code: not performed.** No admissible source was read in this session, so no dataset is stored and no agreement is claimed. The check is a physical-consistency one: a 20 nm film on a substrate whose backscatter is stronger returns more energy to the film, so the slab energy must be larger over the strongly scattering substrate. The tables are synthetic (constant mean free paths, isotropic angles; heavy substrate elastic 2 nm, light 40 nm, inelastic 15 nm for both), so the size of the step is not a physical prediction and uses no backscatter-coefficient values.
 
 Measured (500 eV primaries, 8000 histories per point, seed 20261110; Linux x86-64): heavy side 89.12 +- 0.82 eV per electron, light side 57.45 +- 0.64 eV, ratio 1.55.
+
+### Thick-target bremsstrahlung yield of Al (#566): compared, not reproduced
+
+**What is measured.** The absolute thick-target bremsstrahlung spectra of
+Z. An, L. Tian, J. Zhu and M. Liu, Data in Brief 17, 744 (2018), the data of
+the measurement of L. Tian, J. Zhu, M. Liu and Z. An, Nucl. Instrum. Methods
+Phys. Res. B 267, 3495 (2009) (not read): Al, Ti, Zr, Mo and W under 5, 10,
+15, 20 and 25 keV electrons at 45 degrees incidence, photons counted at 90
+degrees from the beam (45 degrees from the surface normal, on the specular
+side), as photons per eV per sr per incident electron, in the authors'
+channels. Per point the dataset
+`validation/data/bremsstrahlung/ttb_yield_an2018.json` holds the photon and
+energy yield integrated over a window free of characteristic lines (the
+ingest script divides by the factor of each file header; nothing typed). For
+Al at 15, 20 and 25 keV the window leaves out 7 to 9 keV: the measured
+spectra carry a peak there, at the position of Cu K alpha, which is not a
+line of the target; it is absent from the 10 and 5 keV aluminium spectra
+(of these, only the 5 keV beam is below the Cu K edge at 9.0 keV) and not seen in the Ti, Zr and Mo spectra,
+and the data article does not say where it comes from. The stated uncertainty is 5 to 9 % (efficiency
+calibration 5 %, statistics 2 to 8 %); 9 % is stored. Provenance row
+`ttb_yield_an2018` in [`data-provenance.md`](data-provenance.md).
+
+**What is run.** `validation/experiments/bremsstrahlung.py --run`: the
+`[electron.bremsstrahlung]` channel, the Kramers spectrum (nonrelativistic
+Born approximation, unscreened nucleus) with the dipole emission pattern,
+photons generated above the lower edge of the window (the cutoff) and
+followed with `photon::PhotonTransport` (XCOM photoelectric, incoherent and
+coherent scattering, so target self-absorption is included); Salvat-DHFS
+Mott elastic and Penn single-pole inelastic from the Hagemann (1975) optical
+ELF of Al, 50 eV electron cutoff, transparent faces and no secondaries.
+Photon emission competes with collisions for the next event on each free
+flight. The five runs used a single Linux x86-64 release build (Rust 1.99.0),
+seed 1 and 10 million histories per beam energy.
+[Run records and detector spectra](https://github.com/2AMLogic/lindhard/actions/runs/52478592269)
+
+The detector accepts front-face photons in the 40 to 50 degree polar bin.
+The joint angle and energy histogram sums actual exit energies after
+scattering in 0.5 keV bins. The edges align with both ends of the detector
+window and every excluded interval. The comparison divides the accepted
+sum by the primary count and the solid angle (0.774 sr). The bin
+holds every azimuth about the normal, so the comparison assumes that the
+escaping energy per steradian at the detector's single azimuth equals the
+all-azimuth average. The tally cannot test that assumption because it
+integrates over azimuth.
+
+<!-- validation:level3-bremsstrahlung:begin -->
+| Target | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard | Ratio | Histories | Accepted photons | Approx. counting uncertainty |
+|---|---|---|---|---|---|---|---|---|
+| Al | 5 | 2–5 | 1.54e-05 ± 9% | 7.07e-06 | 0.46 | 10,000,000 | 20 | 22% |
+| Al | 10 | 2–10 | 9.86e-05 ± 9% | 6.01e-05 | 0.61 | 10,000,000 | 124 | 9% |
+| Al | 15 | 2–15 minus 7–9 | 0.0002 ± 9% | 0.000115 | 0.57 | 10,000,000 | 217 | 7% |
+| Al | 20 | 2–20 minus 7–9 | 0.000367 ± 9% | 0.00022 | 0.60 | 10,000,000 | 341 | 5% |
+| Al | 25 | 2–25 minus 7–9 | 0.00058 ± 9% | 0.000352 | 0.61 | 10,000,000 | 477 | 5% |
+
+Energy of the bremsstrahlung photons leaving the front face per incident electron and per steradian at 45 degrees from the surface normal (beam at 45 degrees), over the photon-energy window less its excluded intervals. The approximate counting uncertainty is 1/√N for N accepted photons, assuming independent Poisson arrivals of equal energy. It omits the spread in photon energies and correlations within a history. Per-run values: `validation/experiments/bremsstrahlung_results.json`; datasets: `validation/data/bremsstrahlung/`; provenance: [`data-provenance.md`](data-provenance.md).
+
+**Result.** With lindhard `v0.1.0-69-geeadf89c`, the simulated yields range from 0.46 to 0.61 of the measured yields.
+<!-- validation:level3-bremsstrahlung:end -->
+
+All five ratios fall below 0.75, the lower limit of the 25 % reproduction
+tolerance. At 5 keV the detector bin contains only 20 photons, so the
+approximate counting uncertainty is 22 %. At 10 to 25 keV it falls to
+5–9 %. The 15 to 25 keV points exclude 7 to 9 keV in both the simulation
+and the measurement.
+
+`bremsstrahlung.py --check` in `validation/run.sh` checks the common build
+version and executable SHA-256, the history counts, the measured yields,
+windows and exclusions, and the photon counts and counting uncertainties.
+It recomputes the simulated yields and ratios from the accepted exit energies.
+
+**Energy budget.**
+
+- *Generation.* The Kramers energy integral is the radiative stopping power
+  of NIST ESTAR within 0.80 to 1.03 for C to Cu and 0.84 to 1.51 for Zr to Pb
+  at 10 to 50 keV (`lindhard/tests/electron_bremsstrahlung.rs`,
+  `kramers_energy_integral_against_estar`; code output, so a consistency
+  check). ESTAR's radiation yield of Al is 2.1e-4 at 10 keV and 4.6e-4 at
+  25 keV: 2.1 and 11.5 eV radiated per electron in total, of which the
+  Kramers spectrum puts about 30 and 50 % above a 2 keV cutoff. The simulated
+  energies above the cutoff are 0.72 and 5.51 eV per electron at those two
+  energies.
+- *Escape.* Across the five runs, 41 to 45 % of the radiated energy leaves
+  the front face. The dipole pattern sends half of the photons into the
+  target. Self-absorption reduces escape, especially at low photon energies.
+  The attenuation length of Al from XCOM is
+  1.6 µm at 2 keV, 5 µm at 3 keV, 19 µm at 5 keV and 145 µm at 10 keV.
+
+**Angular assumption.** If the measured yield per sr held over the whole
+outward hemisphere, multiplying by 2π would give 0.10, 0.62, 1.26, 2.30 and
+3.65 eV per electron at 5 to 25 keV. These are 99, 87, 69, 67 and 66 % of
+the simulated energy radiated above the cutoff. An isotropic source in a
+half-space would send 50 % toward the surface before self-absorption.
+The comparison leaves open the contributions of the angular distribution,
+the absolute scale of the measurement and the generation model. The same
+group later improved its Faraday cup and changed the data processing
+(J. Tan, Z. An, J. Zhu, J. Zhao and M. Liu, Acta Phys. Sinica 65, 113401
+(2016), abstract read).
+
+**What was not done.** Nothing was fitted to the measurement. The Elwert
+factor, the Coulomb correction to the Born approximation (read in S. Nozawa,
+N. Itoh and Y. Kohyama, Astrophys. J. Suppl. Ser. 117, 677 (1998), eq. 34),
+would raise the Kramers energy integral by 34 % at 10 keV and 28 % at 25 keV
+for Al, and by 23 to 11 % for C (10 to 50 keV). It is not applied.
+The partial-wave tables that replace the Born approximation at these energies
+(Pratt et al., At. Data Nucl. Data Tables 20, 175 (1977); Seltzer and
+Berger, At. Data Nucl. Data Tables 35, 345 (1986)) are not read; ESTAR is
+their output and provides the stopping-power check above.
+
+**What is missing for the criterion (two elements).** The dataset's other
+targets, Ti, Zr, Mo and W, have no optical energy-loss function in the tree
+(it has Al, Au, Cu, Si, C and Al₂O₃), so only Al can be run. Au has optical
+data but no absolute measured yield in the tree: the thick-target
+measurements of Gonzales and Williams on Ag and Au (Phys. Rev. A 84, 052726
+(2011); AIP Conf. Proc. 1525, 114 (2013), arXiv:1304.1853; both read) are
+relative. Two things would close the criterion: optical data for one of
+Ti, Zr, Mo, W (admitted under the data rules, with a second read), and a
+spectral model or a measurement whose scale meets the other's.
 
 ## Reporting
 

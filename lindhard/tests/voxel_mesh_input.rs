@@ -494,6 +494,24 @@ fn invalid_targets_are_refused_naming_the_key() {
 }
 
 #[test]
+fn bremsstrahlung_input_names_the_unsupported_target_kind() {
+    let dir = scratch("bremsstrahlung");
+    for (target, name) in [
+        (VOXELS.to_string(), "[target.voxels]"),
+        (mesh("slab.stl"), "[[target.meshes]]"),
+    ] {
+        let text = electron_toml(&target) + "\n[electron.bremsstrahlung]\n";
+        match electron(&dir, &text) {
+            Err(InputError::Invalid { field, message }) => {
+                assert_eq!(field, "electron.bremsstrahlung");
+                assert!(message.contains(name), "{message}");
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn the_voxel_limit_accounts_for_the_depth_bins() {
     let dir = scratch("cost");
     let text = ion_toml(

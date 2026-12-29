@@ -50,8 +50,15 @@
 //!   of electrons that fell below the stopping threshold (an electron range
 //!   distribution), and the same moments for the primaries alone
 //!   ([`PrimaryStoppingPoints`]: the penetration depth of stopped primaries).
+//! - **Bremsstrahlung photons** (with the electron transport's bremsstrahlung
+//!   channel on, off by default). Every photon the `bremsstrahlung` hook
+//!   reports is counted where it ended: its energy spectrum by exit face (an
+//!   energy histogram per face, and optionally the energy per polar-angle bin
+//!   from the outward normal), and the photon-borne energy it left in each
+//!   layer, which is kept apart from the electron-borne deposits. See
+//!   [`PhotonEmission`].
 //! - **Energy balance.** The incident energy plus the Fermi-sea source equals
-//!   the deposited, escaped, trapped and barrier terms, see
+//!   the deposited, escaped, trapped, barrier and bremsstrahlung terms, see
 //!   [the energy balance](#the-energy-balance) and [`ElectronEnergyBudget`].
 //! - **Table coverage.** A numerical diagnostic, not a physical result: per
 //!   layer and channel, how many rate evaluations of the transport read the
@@ -135,6 +142,7 @@
 //!
 //! ```text
 //! incident + fermi_sea = deposited + escaped + trapped + barrier
+//!                      + bremsstrahlung (with the bremsstrahlung channel on)
 //! ```
 //!
 //! - `barrier` is the sum of `-ΔU` over every face transmission (the
@@ -165,13 +173,22 @@
 //!   and an electron trapped as a polaron deposits its whole remaining energy
 //!   where it is trapped (the `polaron` deposit). The balance is then
 //!   `incident + fermi_sea + phonon_absorbed = deposited + escaped + trapped +
-//!   barrier`, with `deposited` including `phonon_emitted` and `polaron`.
+//!   barrier`, with `deposited` including `phonon_emitted` and `polaron` (and
+//!   `+ bremsstrahlung` with the bremsstrahlung channel on).
 //!   Polaron traps are not counted in the stopping points, which are
 //!   electrons that fell below the stopping threshold.
 //!
-//! Without a secondary model and without the step barrier, `fermi_sea` and
-//! `barrier` are zero and the balance is `incident = deposited + escaped +
-//! trapped`.
+//! - With the bremsstrahlung channel on, `bremsstrahlung` is the energy the
+//!   electrons gave to photons (`ElectronEnergyBudget::bremsstrahlung_ev`). The
+//!   photons are then followed, and their energy splits exactly into
+//!   `escaped` by face and the photon-borne deposits of [`PhotonEmission`]:
+//!   `bremsstrahlung = escaped_photons + deposited_photons` (to rounding; a
+//!   photon that began outside the target is `missed`). The photon-borne
+//!   deposits are **not** in `deposited`, which stays electron-borne.
+//!
+//! Without a secondary model, the insulator channels and the bremsstrahlung
+//! channel, and without the step barrier, `fermi_sea` and `barrier` are zero
+//! and the balance is `incident = deposited + escaped + trapped`.
 //!
 //! ## Deposits and the energy imparted
 //!
@@ -182,12 +199,18 @@
 //! electron stops, its whole remaining energy above the band bottom is
 //! deposited. So deposits include Fermi-sea energy the beam never supplied,
 //! and `deposited` can exceed the energy the beam imparted to the target.
-//! Moving the sources of the balance above to the right side gives the net
-//! energy imparted:
+//! Moving the sources of the balance above to the right side gives the
+//! electron balance:
 //!
 //! ```text
-//! incident - escaped = deposited + trapped + barrier - fermi_sea - phonon_absorbed
+//! incident - escaped = deposited + trapped + barrier + bremsstrahlung - fermi_sea - phonon_absorbed
 //! ```
+//!
+//! `escaped` and `deposited` count electrons only. The radiated
+//! `bremsstrahlung` (zero with the channel off) is split by the photon record
+//! into the energy photons deposit in the target and the energy that escapes
+//! as photons; the net energy imparted to the target is `incident - escaped`
+//! minus the escaped photon energy.
 //!
 //! Without a secondary model and without the insulator channels the two
 //! source terms are zero.
@@ -236,8 +259,8 @@ use super::table_coverage::TableCoverageTally;
 use super::voxel::{VoxelRecord, VoxelReport, VoxelTallyGrid};
 use crate::electron::secondary::{SecondaryEvent, SecondaryModel};
 use crate::electron::transport::{
-    Boundary, ElectronState, ElectronTally, Face, Fate, GridCoverage, PhononEvent, TableChannel,
-    Transport,
+    Boundary, BremsPhoton, ElectronState, ElectronTally, Face, Fate, GridCoverage, PhononEvent,
+    TableChannel, Transport,
 };
 use crate::geometry::Geometry;
 
@@ -257,10 +280,13 @@ pub use charge::{
 pub use report::{
     CartesianDeposition, CylindricalDeposition, DepositionReport, ElectronEnergyBudget,
     ElectronReport, ElectronTallyMetadata, EmissionClass, EventCapCounts, FaceEmission, FateCounts,
-    GenerationVolume, PrimaryStoppingPoints, StoppingPoints, Yields,
+    GenerationVolume, PhotonEmission, PhotonFaceEmission, PhotonSpectrumBin, PrimaryStoppingPoints,
+    StoppingPoints, Yields,
 };
 
-use acc::{per, Budget, Channel, DepositKind, FaceAcc, GridAcc, VoxelAcc, WeightedMoments};
+use acc::{
+    per, Budget, Channel, DepositKind, FaceAcc, GridAcc, PhotonAcc, VoxelAcc, WeightedMoments,
+};
 use charge::ChargeAcc;
 
 /// Default SE/BSE energy split, eV: an escaping electron below this energy is
@@ -310,6 +336,9 @@ pub enum ElectronTallyError {
     /// The exposure settings are invalid.
     #[error(transparent)]
     Exposure(#[from] ExposureError),
+    /// A by-region tally was asked of a transport with bremsstrahlung.
+    #[error("bremsstrahlung photon deposits are tallied per material, not by region")]
+    BremsstrahlungByRegion,
 }
 
 /// A Cartesian deposition grid over `x` (depth), `y` and `z`, m.
@@ -385,6 +414,18 @@ impl CylindricalGrid {
     }
 }
 
+/// Spectra of the emitted bremsstrahlung photons of a run with the
+/// bremsstrahlung channel on ([`ElectronTallyConfig::photon`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PhotonSpectrumConfig {
+    /// Energy of the photons leaving a face, eV.
+    pub energy: Binning,
+    /// Polar angle of the photons leaving a face from the outward surface
+    /// normal, rad (`0` along the normal, `π/2` grazing): the energy carried
+    /// out per bin.
+    pub polar: Binning,
+}
+
 /// Settings of a [`FullElectronTally`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ElectronTallyConfig {
@@ -414,11 +455,16 @@ pub struct ElectronTallyConfig {
     /// ([`super::exposure`]).
     #[serde(default)]
     pub exposure: Option<ExposureConfig>,
+    /// Spectra of the emitted bremsstrahlung photons (energy per face, and
+    /// energy per polar-angle bin); without it only the photon counts and
+    /// energies are recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photon: Option<PhotonSpectrumConfig>,
 }
 
 impl ElectronTallyConfig {
     /// Spectra with the given binnings, no deposition grids, no PSF profile,
-    /// and the [`SE_BSE_SPLIT_EV`] split.
+    /// the [`SE_BSE_SPLIT_EV`] split and no photon spectra.
     pub fn new(escape_energy: Binning, escape_polar: Binning) -> Self {
         Self {
             cartesian: None,
@@ -429,6 +475,7 @@ impl ElectronTallyConfig {
             psf: None,
             dose: None,
             exposure: None,
+            photon: None,
         }
     }
 }
@@ -498,6 +545,9 @@ pub struct FullElectronTally {
     charge: ChargeAcc,
     /// Rate evaluations against each table's energy grid.
     table_coverage: TableCoverageTally,
+    /// The bremsstrahlung photons (`None` when the transport has no
+    /// bremsstrahlung channel).
+    photons: Option<PhotonAcc>,
     /// Per-history scratch, not part of the result and cleared at every
     /// history boundary: the last state seen of the current electron, for
     /// [`Fate::EventCap`] (`None` once it ended through a hook).
@@ -528,6 +578,9 @@ impl FullElectronTally {
         transport: &Transport<G>,
         config: ElectronTallyConfig,
     ) -> Result<Self, ElectronTallyError> {
+        if transport.bremsstrahlung().is_some() {
+            return Err(ElectronTallyError::BremsstrahlungByRegion);
+        }
         Self::with_grouping(transport, config, LayerGrouping::Region)
     }
 
@@ -599,6 +652,13 @@ impl FullElectronTally {
                 .clone()
                 .map(|m| &transport.layer_tables()[m]),
         );
+        let photons = transport.bremsstrahlung().is_some().then(|| {
+            PhotonAcc::new(
+                transport.n_materials(),
+                config.photon.map(|p| p.energy),
+                config.photon.map(|p| p.polar),
+            )
+        });
         let thresholds = material_indices
             .map(|m| transport.stopping_thresholds_ev()[m])
             .collect();
@@ -634,6 +694,7 @@ impl FullElectronTally {
             voxel: None,
             charge,
             table_coverage,
+            photons,
             last: None,
             primary_last: None,
             in_secondary: false,
@@ -847,6 +908,11 @@ impl FullElectronTally {
                 },
             },
             table_coverage: self.table_coverage.layers().to_vec(),
+            photons: self
+                .photons
+                .as_ref()
+                .filter(|p| p.generated > 0)
+                .map(|p| p.report(h, self.budget.bremsstrahlung)),
         }
     }
 }
@@ -876,6 +942,14 @@ impl ElectronTally for FullElectronTally {
     fn table_lookup(&mut self, at: &ElectronState, channel: TableChannel, coverage: GridCoverage) {
         self.table_coverage
             .record(self.grouping.index(at), channel, coverage);
+    }
+
+    fn bremsstrahlung(&mut self, after: &ElectronState, photon: &BremsPhoton) {
+        self.last = Some(*after);
+        self.budget.bremsstrahlung += photon.energy_ev;
+        if let Some(p) = &mut self.photons {
+            p.record(photon);
+        }
     }
 
     fn elastic(&mut self, after: &ElectronState, _theta: f64) {
@@ -1176,6 +1250,11 @@ impl ElectronTally for FullElectronTally {
         }
         self.charge.merge(&o.charge);
         self.table_coverage.merge_from(&o.table_coverage);
+        match (&mut self.photons, &o.photons) {
+            (Some(a), Some(b)) => a.merge(b),
+            (None, None) => {}
+            _ => panic!("merging electron tallies built for different runs"),
+        }
     }
 }
 

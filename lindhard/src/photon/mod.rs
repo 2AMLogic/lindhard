@@ -6,6 +6,13 @@
 //! ([`PhotonSource`]) and nothing in the electron or ion engines changes when
 //! none is, so every existing output stays bit-identical.
 //!
+//! [`brems`] is the photon *source* of the electron engine's opt-in
+//! bremsstrahlung channel: the spectral cross section per element above a
+//! photon-energy cutoff ([`KramersBrems`]) and its sampler ([`BremsSampler`]).
+//! The electron transport switches it on with
+//! [`Transport::with_bremsstrahlung`](crate::electron::transport::Transport::with_bremsstrahlung)
+//! and follows the photons here.
+//!
 //! # Physics
 //!
 //! * Cross sections per atom: photoelectric (total photoionization),
@@ -45,7 +52,8 @@
 //!   a fluorescence photon would carry away (the K-shell fluorescence of a
 //!   heavy element above its edge can be a large fraction of the absorbed
 //!   energy; that energy is counted as deposited here).
-//! * A photon whose energy falls below the table's lowest energy (1 keV) after
+//! * A photon whose energy falls below the lowest energy the table covers for
+//!   the target's elements (1 keV with the committed table) after
 //!   scattering is absorbed on the spot (tallied separately as `cutoff`).
 //!
 //! # Determinism
@@ -54,11 +62,17 @@
 //! merges in chunk order, so a run is bit-identical on any thread count
 //! (`lindhard/tests/photon_determinism.rs`).
 
+pub mod brems;
 pub mod data;
 mod sample;
 mod transport;
 
+pub use brems::{BremsError, BremsPhotonSample, BremsSampler, KramersBrems};
 pub use data::{
     AngularTable, AtomPhotonData, CrossSectionTable, Curve, PhotonDataError, PhotonTable,
 };
-pub use transport::{PhotonSource, PhotonTransport, PhotonTransportError};
+pub(crate) use transport::PhotonMaterials;
+pub use transport::{
+    PhotonChannel, PhotonDeposit, PhotonOutcome, PhotonSource, PhotonTransport,
+    PhotonTransportError,
+};

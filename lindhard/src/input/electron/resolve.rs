@@ -22,10 +22,11 @@ use crate::input::{
 };
 use crate::ion::crystal::Divergence;
 use crate::material::Material;
+use crate::photon::KramersBrems;
 use crate::tally::{
     Binning, CartesianGrid, CylindricalGrid, DepthDoseConfig, DoseConfig, ElectronTallyConfig,
-    ExposureConfig, ExposureVolume, InterfaceRefine, LogRadialBinning, PsfConfig, PsfModel,
-    PsfNormalization, VolumeShape, VoxelTallyGrid,
+    ExposureConfig, ExposureVolume, InterfaceRefine, LogRadialBinning, PhotonSpectrumConfig,
+    PsfConfig, PsfModel, PsfNormalization, VolumeShape, VoxelTallyGrid,
 };
 
 use super::resolved::*;
@@ -436,6 +437,24 @@ fn resolve_inelastic(
     Ok(inelastic)
 }
 
+/// Upper bound on the beam energy inside the target before collisions.
+fn in_material_beam_energy_ev(
+    energy_ev: f64,
+    boundary: BoundaryModel,
+    materials: &[ResolvedElectronMaterial],
+) -> f64 {
+    match boundary {
+        BoundaryModel::StepBarrier { .. } => {
+            let max_inner = materials
+                .iter()
+                .filter_map(|m| m.band.as_ref().map(BandStructure::inner_potential_ev))
+                .fold(0.0, f64::max);
+            energy_ev + max_inner
+        }
+        BoundaryModel::Transparent => energy_ev,
+    }
+}
+
 /// Validate `[electron.tables]` and build the shared energy grid (eV);
 /// fills in the echoed upper edge and pushes coverage warnings.
 fn resolve_table_grid(
@@ -443,18 +462,11 @@ fn resolve_table_grid(
     config: &TransportConfig,
     materials: &[ResolvedElectronMaterial],
     layer_material: &[usize],
+    top: f64,
     echo: &mut ElectronInput,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<f64>, InputError> {
     let g = &e.tables;
-    let max_inner = materials
-        .iter()
-        .filter_map(|m| m.band.as_ref().map(BandStructure::inner_potential_ev))
-        .fold(0.0, f64::max);
-    let top = match config.boundary {
-        BoundaryModel::StepBarrier { .. } => e.beam.energy_ev + max_inner,
-        BoundaryModel::Transparent => e.beam.energy_ev,
-    };
     let max_energy = g.max_energy_ev.unwrap_or(top);
     echo.electron.tables.max_energy_ev = Some(max_energy);
     if !(finite_pos(g.min_energy_ev) && max_energy.is_finite() && max_energy > g.min_energy_ev) {
@@ -595,14 +607,18 @@ impl ElectronInput {
 
         let inelastic = resolve_inelastic(e, &materials, &mut echo)?;
 
+        let beam_top = in_material_beam_energy_ev(primary.energy_ev, config.boundary, &materials);
         let table_energy_ev = resolve_table_grid(
             e,
             &config,
             &materials,
             &layer_material,
+            beam_top,
             &mut echo,
             &mut warnings,
         )?;
+
+        let brems = self.resolve_bremsstrahlung(beam_top, &mut echo, &mut warnings)?;
 
         let ResolvedTally {
             tally,
@@ -625,12 +641,54 @@ impl ElectronInput {
             inelastic,
             inelastic_fermi_ev: e.inelastic.fermi_energy_ev,
             table_energy_ev,
+            brems,
             tally,
             voxel_grid,
             psf_fits,
             psf_normalization,
             warnings,
         })
+    }
+
+    /// Validate `[electron.bremsstrahlung]` (off when the table is absent):
+    /// fills in the echoed cutoff and warns when the beam cannot emit before
+    /// gaining energy in a collision.
+    fn resolve_bremsstrahlung(
+        &self,
+        beam_top: f64,
+        echo: &mut ElectronInput,
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<KramersBrems>, InputError> {
+        let Some(spec) = &self.electron.bremsstrahlung else {
+            return Ok(None);
+        };
+        let f = "electron.bremsstrahlung.cutoff_ev";
+        let min = crate::photon::data::ENERGY_MIN_EV;
+        if !(spec.cutoff_ev.is_finite() && spec.cutoff_ev >= min) {
+            return Err(invalid(
+                f,
+                format!(
+                    "must be finite and at least {min} eV, the lowest energy of the photon \
+                     interaction table (a photon below it could not be followed), got {}",
+                    spec.cutoff_ev
+                ),
+            ));
+        }
+        echo.electron
+            .bremsstrahlung
+            .as_mut()
+            .expect("the table is present")
+            .cutoff_ev = spec.cutoff_ev;
+        if spec.cutoff_ev >= beam_top {
+            warnings.push(format!(
+                "{f}: {} eV is at or above the beam's in-material energy bound ({beam_top} eV); \
+                 an electron must gain energy before it can emit",
+                spec.cutoff_ev
+            ));
+        }
+        Ok(Some(
+            KramersBrems::new(spec.cutoff_ev).map_err(|e| invalid(f, e.to_string()))?,
+        ))
     }
 
     /// Validate `[run]`.
@@ -649,10 +707,10 @@ impl ElectronInput {
 
     /// Validate `[target]` and build its geometry by the ion input's rules. A
     /// target that is not a layer stack needs `boundary = "transparent"` (the
-    /// step barrier is applied to the face normal of a stack) and takes no
-    /// dose or exposure tally. Returns the target, the regions in order, the
-    /// input key of each region's material, for error messages, and the mesh
-    /// files read.
+    /// step barrier is applied to the face normal of a stack). Dose and
+    /// exposure tallies and bremsstrahlung input require a layer stack.
+    /// Returns the target, its regions in order, the input key of each region's
+    /// material for error messages, and the mesh files read.
     fn resolve_target(&self, read_bytes: &BytesReader<'_>) -> Result<ResolvedTarget, InputError> {
         let tg = &self.target;
         if let Some(name) = check_target_kind(tg)?.non_stack_name() {
@@ -671,6 +729,15 @@ impl ElectronInput {
                     format!(
                         "shifting deposits requires a laterally uniform target; use \
                          exposure --direct for {name}"
+                    ),
+                ));
+            }
+            if self.electron.bremsstrahlung.is_some() {
+                return Err(invalid(
+                    "electron.bremsstrahlung",
+                    format!(
+                        "needs a layer stack to tally photon deposits per layer; \
+                         {name} is unsupported"
                     ),
                 ));
             }
@@ -784,6 +851,43 @@ impl ElectronInput {
         .map_err(|err| invalid(format!("{f}.escape_polar_bins"), err.to_string()))?;
         let mut tally = ElectronTallyConfig::new(escape_energy, escape_polar);
         tally.se_bse_split_ev = ts.se_bse_split_ev;
+        let photon_on = e.bremsstrahlung.is_some();
+        if ts.photon.is_some() && !photon_on {
+            return Err(invalid(
+                format!("{f}.photon"),
+                "only applies with an [electron.bremsstrahlung] table",
+            ));
+        }
+        if photon_on {
+            let p = ts.photon.clone().unwrap_or_default();
+            let kmax = p.energy_max_ev.unwrap_or(b.energy_ev);
+            let polar_max = p.polar_max_deg;
+            echo.electron.tally.photon = Some(PhotonSpectrumSpec {
+                energy_max_ev: Some(kmax),
+                energy_bins: p.energy_bins,
+                polar_max_deg: p.polar_max_deg,
+                polar_bins: p.polar_bins,
+            });
+            if !(finite_pos(polar_max) && polar_max <= 180.0) {
+                return Err(invalid(
+                    format!("{f}.photon.polar_max_deg"),
+                    "must be in (0, 180] degrees",
+                ));
+            }
+            let energy = Binning::new(0.0, kmax, p.energy_bins).map_err(|err| {
+                invalid(
+                    format!("{f}.photon.energy_max_ev / energy_bins"),
+                    err.to_string(),
+                )
+            })?;
+            let polar = Binning::new(
+                0.0,
+                polar_max.to_radians().min(std::f64::consts::PI),
+                p.polar_bins,
+            )
+            .map_err(|err| invalid(format!("{f}.photon.polar_bins"), err.to_string()))?;
+            tally.photon = Some(PhotonSpectrumConfig { energy, polar });
+        }
         if let Some(c) = &ts.cartesian {
             tally.cartesian = Some(CartesianGrid {
                 x: binning_nm(&format!("{f}.cartesian.x"), &c.x)?,

@@ -400,3 +400,13 @@ fn a_same_material_face_preserves_the_flight_and_updates_its_region() {
         score.fates.absorbed
     );
 }
+
+#[test]
+fn solids_with_bremsstrahlung_are_refused_naming_the_key() {
+    let text = toml(&format!("{CUBOID}\n[electron.bremsstrahlung]\n"));
+    let e = resolve(&text).unwrap_err();
+    assert!(
+        matches!(&e, InputError::Invalid { field, .. } if field == "electron.bremsstrahlung"),
+        "{e:?}"
+    );
+}

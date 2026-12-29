@@ -1810,6 +1810,26 @@ fn refused(dir: &Path, input: &Path) -> String {
 const SI_K_L: &str =
     "\n[electron.materials.Si.inner_shells]\nsubshells = [\"K\", \"L1\", \"L2\", \"L3\"]\n";
 
+/// The exported citation states the cross section the module implements: the
+/// log is `ln[(1 + s)/(1 - s)]`, `s = sqrt(1 - k/T)`.
+#[test]
+fn bremsstrahlung_model_entry_states_the_implemented_cross_section() {
+    let (dir, input) = inner_shell_input("electron-brems-model", "\n[electron.bremsstrahlung]\n");
+    let out = dir.join("out");
+    run(&input, &out, &["--histories", "20", "--threads", "1"]);
+    let s = json(&out.join("electron_summary.json"));
+    let models = s["physics"]["models"].as_array().unwrap();
+    let entry = models
+        .iter()
+        .find(|x| x["name"] == "kramers-born")
+        .expect("the generation model");
+    let citation = entry["citation"].as_str().unwrap();
+    assert!(
+        citation.contains("(8/3) alpha Z^2 r_e^2 (mc^2/(T k)) ln[(1+sqrt(1-k/T))/(1-sqrt(1-k/T))]"),
+        "{citation}"
+    );
+}
+
 #[test]
 fn inner_shells_run_is_recorded_deterministic_and_leaves_other_runs_alone() {
     let (dir, input) = inner_shell_input("electron-shells", SI_K_L);
