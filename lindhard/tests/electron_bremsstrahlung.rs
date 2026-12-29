@@ -511,6 +511,35 @@ fn first_radiative_event_stops_each_primary_at_the_sampled_position() {
 }
 
 #[test]
+fn a_collision_flight_stops_sampling_photons_at_the_threshold() {
+    use lindhard::electron::transport::Fate;
+    // Very long collision paths make a multiple-photon Poisson draw likely.
+    // Even the softest photon leaves this electron below the threshold.
+    let t = Transport::new(
+        Stack::semi_infinite(aluminium(2700.0)),
+        vec![synthetic_scattering(1.0, 1.0, 0.1)],
+        TransportConfig::new(8500.0),
+    )
+    .unwrap();
+    let t = with_brems(t, CUTOFF, &PhotonTable::standard());
+    let mut emitted = 0;
+    for index in 0..128 {
+        let mut seen = Recorder::default();
+        let mut rng = lindhard::rng::stream(23, index);
+        let fate = t
+            .history(&mut seen, &mut rng, index, &Primary::normal(9000.0))
+            .unwrap();
+        if let Some(first) = seen.photons.first() {
+            assert_eq!(seen.photons.len(), 1, "history {index}");
+            assert!(first.after.energy_ev < 8500.0);
+            assert_eq!(fate, Fate::Stopped);
+            emitted += 1;
+        }
+    }
+    assert!(emitted > 0);
+}
+
+#[test]
 fn radiation_alone_still_ends_the_flight_and_the_summary_books_it() {
     use lindhard::electron::transport::SummaryTally;
     let t = radiation_only(TransportConfig::new(50.0));

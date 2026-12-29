@@ -270,7 +270,8 @@
 //! `Σ nᵢ σᵢ(T)`, `σᵢ` the spectrum of element `i` integrated from the cutoff
 //! to `T`. When radiation alone is active, the first emission ends the
 //! flight at its exponential free path. A face reached first interrupts that
-//! flight without emission. With collisions active, the number along a flight is drawn once the flight is known (a
+//! flight without emission. With collisions active, the number along a flight
+//! is drawn once the flight is known (a
 //! collision flight or a flight to a face: both are traversed), each photon
 //! gets a position uniform along the flight, an energy from the spectrum and
 //! the dipole direction about the electron's direction, and the electron loses

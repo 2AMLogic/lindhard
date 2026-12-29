@@ -443,7 +443,7 @@ fn results_json(
             }
         }
     }
-    // The emitted-photon spectra go to their CSV; keep the totals.
+    // The marginal spectra go to CSV. Keep totals and the sparse joint spectrum.
     if let Some(p) = v.get_mut("photons").and_then(|p| p.as_object_mut()) {
         for face in ["front", "back", "side"] {
             if let Some(f) = p.get_mut(face).and_then(|f| f.as_object_mut()) {

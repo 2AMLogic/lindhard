@@ -23,24 +23,19 @@ that leave the front face of a thick target per incident electron and per
 steradian, in the direction of the detector (45 degrees from the surface
 normal, 90 degrees from a 45-degree incident beam), over a photon-energy window
 free of characteristic lines (the dataset's `window_kev`, less its
-`exclude_kev`). The run puts the generation cutoff at the window's lower edge,
-so every generated photon is inside the window, and reads the energy in the
-40 to 50 degree bin of the polar spectrum, divided by the solid angle of that
-bin. What escapes is compared, not what is generated.
+`exclude_kev`). The generation cutoff is the window's lower edge. Scattering can
+reduce a photon's energy below that edge. The joint spectrum records the
+actual exit energy summed in each energy and polar bin. Sum the accepted
+bins at 40 to 50 degrees and divide by their solid angle.
 
 The bin holds all azimuths about the surface normal: the escaping photons of
 lindhard are uniform in azimuth (the polar spectrum is not resolved in it), so
 the bin's value per steradian is what a detector anywhere on that cone reads.
 
-An excluded interval is applied to the simulated spectrum through the photon
-energy histogram of the front face (0.5 keV bins, their edges on the
-interval's): the yield of the polar bin is multiplied by the fraction of the
-face's escaped photon *energy* that falls inside the kept intervals. That
-histogram holds photon counts, so each bin is weighted by its centre energy
-(`kept_energy_fraction`); this is exact only for a spectrum flat within a bin
-(the error is second order in the 0.5 keV bin width) and it assumes the energy
-spectrum of the escaping photons is the same at every polar angle, because
-the polar histogram is one-dimensional.
+The 0.5 keV energy bins align with the window and the excluded intervals.
+The counting estimate is the inverse square root of the accepted photon
+count. It assumes independent Poisson arrivals of equal energy and omits
+variation in photon energy and correlations within a history.
 
 Only targets with optical data in the tree can be run; today that is Al.
 
@@ -52,7 +47,6 @@ on a missing or inconsistent result.
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import math
 import os
@@ -122,6 +116,10 @@ def check_dataset(path: Path, d: dict, provenance: str) -> list[str]:
             lo, hi = p["window_kev"]
             if not (dataset_checks.is_number(lo) and dataset_checks.is_number(hi) and 0 < lo < hi):
                 errs.append(f"{tag}: `window_kev` must be [lo, hi] with 0 < lo < hi")
+            elif (p.get("target") in OPTICAL_ELF and p.get("line_free")
+                  and any(edge * 1000.0 != ENERGY_BIN_EV * round(edge * 1000.0 / ENERGY_BIN_EV)
+                          for edge in (lo, hi))):
+                errs.append(f"{tag}: `window_kev` must align with {ENERGY_BIN_EV:g} eV bins")
             elif hi * 1000.0 != p.get("energy_ev"):
                 errs.append(f"{tag}: the window's upper edge must be the electron energy")
             if not (dataset_checks.is_number(p.get("energy_kev_per_sr_electron"))
@@ -226,20 +224,33 @@ def run_id(point: dict) -> str:
     return f"{point['target'].lower()}_{int(point['energy_ev']) // 1000}kev"
 
 
-def kept_energy_fraction(bins: list, exclude: list) -> float:
-    """Fraction of the escaped photon energy that lies outside `exclude`.
+def detector_yield(front: dict, point: dict) -> tuple[float, int]:
+    """Sum exit energies and counts in the detector's angular and energy window."""
+    if "joint_spectrum" not in front:
+        raise ValueError("missing joint photon spectrum; rerun with an updated lindhard binary")
+    lo, hi = (edge * 1000.0 for edge in point["window_kev"])
+    exclude = point.get("exclude_kev") or []
+    energy = 0.0
+    count = 0
+    # Both grids include every detector edge by construction. Binning.edge()
+    # and the radians-to-degrees conversion may round an edge by a few ulps.
+    for cell in front["joint_spectrum"]:
+        left, right = cell["polar_deg"]
+        if left < POLAR_LO_DEG - 1e-6 or right > POLAR_HI_DEG + 1e-6:
+            continue
+        a, b = cell["energy_ev"]
+        if a < lo - 1e-6 or b > hi + 1e-6:
+            continue
+        if any(a < y * 1000.0 - 1e-6 and b > x * 1000.0 + 1e-6 for x, y in exclude):
+            continue
+        energy += cell["sum_ev"]
+        count += cell["count"]
+    return energy, count
 
-    `bins` is `(lo_ev, hi_ev, count)` of the photon energy histogram; each bin
-    carries `count` photons at its centre energy. `exclude` is `[lo_kev,
-    hi_kev]` intervals on bin edges. Returns `nan` without any energy.
-    """
-    total = kept = 0.0
-    for a, b, count in bins:
-        e = 0.5 * (a + b) * count
-        total += e
-        if all(b <= x * 1000.0 or a >= y * 1000.0 for x, y in exclude):
-            kept += e
-    return kept / total if total > 0.0 else float("nan")
+
+def counting_uncertainty(count: int) -> float | None:
+    """Relative Poisson counting estimate for the accepted photons."""
+    return 1.0 / math.sqrt(count) if count else None
 
 
 def simulate(binary: Path, point: dict, histories: int) -> dict:
@@ -257,62 +268,15 @@ def simulate(binary: Path, point: dict, histories: int) -> dict:
         print(f"error: lindhard failed on {run_id(point)}:\n{proc.stderr}", file=sys.stderr)
         sys.exit(2)
     summary = json.loads((out / "electron_summary.json").read_text())
-    spectra = out / "electron_photon_spectra.csv"
-    lo_kev, hi_kev = point["window_kev"]
-    exclude = point.get("exclude_kev") or []
-    # Every polar bin inside the window, so the window need not be one bin.
-    energy_in_bin = 0.0
-    omega = 0.0
-    # The front face's photon energy histogram inside the window (counts per
-    # bin; `kept_energy_fraction` turns it into an energy share).
-    window_bins = []
-    covered = 0.0
-    if spectra.exists():
-        with spectra.open() as f:
-            for row in csv.reader(f):
-                if len(row) != 6 or row[0] != "front":
-                    continue
-                if (row[1] == "polar_deg" and row[2] != "-inf" and row[3] != "inf"
-                        and float(row[2]) >= POLAR_LO_DEG - 1e-6
-                        and float(row[3]) <= POLAR_HI_DEG + 1e-6):
-                    energy_in_bin += float(row[4])
-                    omega += solid_angle_sr(float(row[2]), float(row[3]))
-                elif row[1] == "energy_ev" and row[2] != "-inf" and row[3] != "inf":
-                    a, b, count = float(row[2]), float(row[3]), float(row[4])
-                    covered += b - a
-                    if a >= lo_kev * 1000.0 - 1e-6 and b <= hi_kev * 1000.0 + 1e-6:
-                        window_bins.append((a, b, count))
-    if omega == 0.0:
-        print(f"error: no {POLAR_LO_DEG}-{POLAR_HI_DEG} degree bin in {spectra}", file=sys.stderr)
-        sys.exit(2)
-    # The histogram must cover the window up to its upper edge, and its bins
-    # must be as wide as the excluded intervals are aligned on.
-    width = covered / max(1, round(covered / ENERGY_BIN_EV))
-    if (covered < hi_kev * 1000.0 - ENERGY_BIN_EV
-            or abs(width - ENERGY_BIN_EV) > 1e-6 * ENERGY_BIN_EV):
-        print(f"error: the photon energy histogram of {run_id(point)} covers {covered:g} eV "
-              f"in bins of {width:g} eV, not the window up to {hi_kev * 1000.0:g} eV in "
-              f"bins of {ENERGY_BIN_EV:g} eV", file=sys.stderr)
-        sys.exit(2)
-    if exclude:
-        fraction = kept_energy_fraction(window_bins, exclude)
-        if math.isnan(fraction):
-            print(f"error: no photon energy in {run_id(point)} inside the window", file=sys.stderr)
-            sys.exit(2)
-        energy_in_bin *= fraction
     results = summary["results"]
     photons = results.get("photons")
     if photons is None:
         print(f"error: no photons in {run_id(point)}", file=sys.stderr)
         sys.exit(2)
     n = results["histories"]
-    front = photons.get("front") or {}
-    # Photons in the bin are not counted separately: this is the Poisson
-    # estimate from the front-face count and the bin's share of the hemisphere,
-    # which understates the error if the emission is peaked elsewhere.
-    in_bin = front.get("count", 0) * omega / (2.0 * math.pi)
-    stat_rel = 1.0 / math.sqrt(in_bin) if in_bin > 0 else float("inf")
-    # The histogram's energy is in eV; the dataset's yield in keV.
+    front = photons.get("front") or {"joint_spectrum": []}
+    energy_in_bin, in_bin = detector_yield(front, point)
+    omega = solid_angle_sr(POLAR_LO_DEG, POLAR_HI_DEG)
     simulated = energy_in_bin / n / omega / 1000.0
     measured = point["energy_kev_per_sr_electron"]
     return {
@@ -330,7 +294,8 @@ def simulate(binary: Path, point: dict, histories: int) -> dict:
         "measured_energy_kev_per_sr_electron": measured,
         "measured_unc_rel": point["unc_rel"],
         "simulated_energy_kev_per_sr_electron": simulated,
-        "stat_rel": stat_rel,
+        "accepted_photons": in_bin,
+        "counting_unc_rel": counting_uncertainty(in_bin),
         "ratio": simulated / measured,
         "photons_generated_per_primary": photons["generated_per_primary"],
         "radiated_ev_per_primary": photons["radiated_ev"] / n,
@@ -348,11 +313,14 @@ def load_results() -> dict:
 
 
 def check(datasets: list[dict]) -> int:
-    if not RESULTS.exists():
-        print(f"error: {RESULTS.relative_to(REPO)} is missing; run with --run", file=sys.stderr)
+    if not RESULTS.is_file():
+        print(f"error: {RESULTS} is missing; run with --run", file=sys.stderr)
         return 1
     results = load_results()
     have = {(r["target"], r["energy_ev"]): r for r in results["runs"]}
+    if len(have) != len(results["runs"]):
+        print("error: duplicate bremsstrahlung run", file=sys.stderr)
+        return 1
     failed = False
     for p in runnable_points(datasets):
         r = have.get((p["target"], p["energy_ev"]))
@@ -360,6 +328,13 @@ def check(datasets: list[dict]) -> int:
             print(f"error: no result for {p['target']} at {p['energy_ev']} eV", file=sys.stderr)
             failed = True
             continue
+        count = r.get("accepted_photons")
+        if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count <= r["escapes_front"]:
+            print(f"error: {r['id']}: invalid or missing accepted photon count", file=sys.stderr)
+            failed = True
+        elif r.get("counting_unc_rel") != counting_uncertainty(count):
+            print(f"error: {r['id']}: inconsistent counting uncertainty", file=sys.stderr)
+            failed = True
         if abs(r["measured_energy_kev_per_sr_electron"] - p["energy_kev_per_sr_electron"]) > 1e-12 * p["energy_kev_per_sr_electron"]:
             print(f"error: {r['id']}: the stored measured yield differs from the dataset", file=sys.stderr)
             failed = True
@@ -372,23 +347,47 @@ def check(datasets: list[dict]) -> int:
     if failed:
         print("error: bremsstrahlung results check failed", file=sys.stderr)
         return 1
-    print(f"ok: {RESULTS.relative_to(REPO)} matches the dataset")
+    print(f"ok: {RESULTS} matches the dataset")
     return 0
 
 
 def table(results: dict, datasets: list[dict]) -> str:
     lines = [
-        "| Target | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard | Ratio | lindhard stat. |",
-        "|---|---|---|---|---|---|---|",
+        "| Target | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard | Ratio | Histories | Accepted photons | Approx. counting uncertainty |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for r in results["runs"]:
+        uncertainty = r["counting_unc_rel"]
+        label = f"{uncertainty * 100:.0f}%" if uncertainty is not None else "—"
         lines.append(
             f"| {r['target']} | {r['energy_ev'] / 1000.0:g} | {energy_window_text(r)} "
             f"| {r['measured_energy_kev_per_sr_electron']:.3g} ± {r['measured_unc_rel'] * 100:.0f}% "
             f"| {r['simulated_energy_kev_per_sr_electron']:.3g} "
-            f"| {r['ratio']:.2f} | {r['stat_rel'] * 100:.0f}% |"
+            f"| {r['ratio']:.2f} | {r['histories']:,} | {r['accepted_photons']} | {label} |"
         )
     return "\n".join(lines)
+
+
+def write_results(runs: list[dict]) -> None:
+    RESULTS.write_text(json.dumps({
+        "experiment": "thick-target bremsstrahlung yield at 90 degrees from a 45-degree electron beam (issue #566)",
+        "observable": (
+            "energy of bremsstrahlung photons leaving the front face per incident electron and "
+            f"per steradian in the {POLAR_LO_DEG:g} to {POLAR_HI_DEG:g} degree bin from the surface "
+            "normal (all azimuths, which the polar spectrum does not resolve; solid angle divided "
+            "out), over the photon-energy window of the dataset less its excluded intervals; the "
+            "generation cutoff is the window's lower edge. Joint polar and exit-energy bins "
+            "sum accepted photon energies. The approximate counting uncertainty assumes "
+            "independent Poisson arrivals and equal photon energies"
+        ),
+        "physics": (
+            "salvat-dhfs elastic, penn-single-pole inelastic from the Hagemann (1975) optical ELF, "
+            "50 eV cutoff, transparent faces, no secondaries; kramers-born bremsstrahlung with the "
+            "dipole emission pattern, photons followed with photon::PhotonTransport"
+        ),
+        "reproduction_tolerance": REPRODUCTION_TOLERANCE,
+        "runs": runs,
+    }, indent=1) + "\n")
 
 
 def main() -> int:
@@ -427,24 +426,8 @@ def main() -> int:
         for p in wanted:
             print(f"running {p['target']} at {p['energy_ev']} eV ({a.histories} histories)...", flush=True)
             runs.append(simulate(binary, p, a.histories))
-        RESULTS.write_text(json.dumps({
-            "experiment": "thick-target bremsstrahlung yield at 90 degrees from a 45-degree electron beam (issue #566)",
-            "observable": (
-                "energy of bremsstrahlung photons leaving the front face per incident electron and "
-                f"per steradian in the {POLAR_LO_DEG:g} to {POLAR_HI_DEG:g} degree bin from the surface "
-                "normal (all azimuths, which the polar spectrum does not resolve; solid angle divided "
-                "out), over the photon-energy window of the dataset less its excluded intervals; the "
-                "generation cutoff is the window's lower edge"
-            ),
-            "physics": (
-                "salvat-dhfs elastic, penn-single-pole inelastic from the Hagemann (1975) optical ELF, "
-                "50 eV cutoff, transparent faces, no secondaries; kramers-born bremsstrahlung with the "
-                "dipole emission pattern, photons followed with photon::PhotonTransport"
-            ),
-            "reproduction_tolerance": REPRODUCTION_TOLERANCE,
-            "runs": runs,
-        }, indent=1) + "\n")
-        print(f"wrote {RESULTS.relative_to(REPO)}")
+        write_results(runs)
+        print(f"wrote {RESULTS}")
         print(table(load_results(), datasets))
     if a.markdown:
         print(table(load_results(), datasets))

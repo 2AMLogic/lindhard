@@ -4332,11 +4332,12 @@ photons generated above the lower edge of the window (the cutoff) and
 followed with `photon::PhotonTransport` (XCOM photoelectric, incoherent and
 coherent scattering, so target self-absorption is included); Salvat-DHFS
 Mott elastic and Penn single-pole inelastic from the Hagemann (1975) optical
-ELF of Al; 50 eV cutoff, transparent faces, no secondaries; 10⁷ histories,
-seed 1. The observable is the measured one: the energy of the photons that
-leave the front face in the 40 to 50 degree bin of the polar spectrum,
-divided by the solid angle of the bin (0.774 sr), inside the window less the
-excluded interval (through the face's 0.5 keV energy histogram). The bin
+ELF of Al; 50 eV cutoff, transparent faces, no secondaries; seed 1.
+The detector accepts front-face photons in the 40 to 50 degree polar bin.
+The joint angle and energy histogram sums actual exit energies after
+scattering in 0.5 keV bins. The edges align with both ends of the detector
+window and every excluded interval. The comparison divides the accepted
+sum by the primary count and the solid angle (0.774 sr). The bin
 holds every azimuth about the normal; that is fair to the detector's single
 direction because lindhard's escaping photons are uniform in azimuth (a
 one-off run at 25 keV, 3×10⁶ histories: 27, 30, 24, 28, 30 and 23 photons in
@@ -4344,33 +4345,26 @@ six 30-degree azimuth cells of the bin). What escapes is compared, not what
 is generated.
 
 <!-- validation:level3-bremsstrahlung:begin -->
-| Target | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard | Ratio | lindhard stat. |
-|---|---|---|---|---|---|---|
-| Al | 5 | 2–5 | 1.54e-05 ± 9% | 8.41e-06 | 0.55 | 22% |
-| Al | 10 | 2–10 | 9.86e-05 ± 9% | 5.57e-05 | 0.57 | 10% |
-| Al | 15 | 2–15 minus 7–9 | 0.0002 ± 9% | 0.000136 | 0.68 | 7% |
-| Al | 20 | 2–20 minus 7–9 | 0.000367 ± 9% | 0.00021 | 0.57 | 6% |
-| Al | 25 | 2–25 minus 7–9 | 0.00058 ± 9% | 0.000323 | 0.56 | 5% |
+| Target | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard | Ratio | Histories | Accepted photons | Approx. counting uncertainty |
+|---|---|---|---|---|---|---|---|---|
+| Al | 5 | 2–5 | 1.54e-05 ± 9% | 8.41e-06 | 0.55 | 10,000,000 | 24 | 20% |
+| Al | 10 | 2–10 | 9.86e-05 ± 9% | 5.95e-05 | 0.60 | 1,500,000 | 18 | 24% |
+| Al | 15 | 2–15 minus 7–9 | 0.0002 ± 9% | 0.000109 | 0.54 | 1,000,000 | 25 | 20% |
+| Al | 20 | 2–20 minus 7–9 | 0.000367 ± 9% | 0.000258 | 0.70 | 500,000 | 22 | 21% |
+| Al | 25 | 2–25 minus 7–9 | 0.00058 ± 9% | 0.000321 | 0.55 | 500,000 | 25 | 20% |
 
-Energy of the bremsstrahlung photons leaving the front face per incident electron and per steradian at 45 degrees from the surface normal (beam at 45 degrees), over the photon-energy window less its excluded intervals. The statistical error is that of the photons in the bin. Per-run values: `validation/experiments/bremsstrahlung_results.json`; datasets: `validation/data/bremsstrahlung/`; provenance: [`data-provenance.md`](data-provenance.md).
+Energy of the bremsstrahlung photons leaving the front face per incident electron and per steradian at 45 degrees from the surface normal (beam at 45 degrees), over the photon-energy window less its excluded intervals. The approximate counting uncertainty is 1/√N for N accepted photons, assuming independent Poisson arrivals of equal energy. It omits the spread in photon energies and correlations within a history. Per-run values: `validation/experiments/bremsstrahlung_results.json`; datasets: `validation/data/bremsstrahlung/`; provenance: [`data-provenance.md`](data-provenance.md).
 <!-- validation:level3-bremsstrahlung:end -->
 
-Per run (`bremsstrahlung_results.json`): photons generated per primary 3.4e-5
-to 1.0e-3; energy radiated per primary 0.094, 0.69, 1.81, 3.44 and 5.54 eV at
-5 to 25 keV; of which 50, 45, 43, 42 and 40 % leaves the front face, the rest
-being photoelectric absorption in the target (Compton recoil below 0.1 %).
-With the 45-degree beam 23 % of the electrons return out of the target,
-carrying 15 % of the incident energy (25 keV). `bremsstrahlung.py --check`
-(in `validation/run.sh`) fails if a stored result disagrees with the dataset;
-it does not gate the ratio. Linux x86-64, lindhard 0.0.1 (33e0f0af).
+**Provisional local comparison.** Only the 5 keV run has the planned 10 million
+histories. The rows at 10 to 25 keV have fewer histories, as shown in the
+table. The build was lindhard 0.1.0 (7cb4862c) on Linux x86-64.
+`bremsstrahlung.py --check` in `validation/run.sh` checks the stored measurements,
+windows, exclusions, counts and counting uncertainties. The ratio is reported.
 
-**Result.** lindhard gives 0.55 to 0.68 of the measured energy yield per
-steradian, at every energy, with a Monte Carlo standard error of 5 to 22 %.
-The measurement is not reproduced. Leaving out the 7 to 9 keV interval
-(2026-12-07) moved the 15 to 25 keV ratios from 0.52 to 0.60 to 0.56 to 0.68
-by taking 19 to 20 % from the measured yield and 9 % from lindhard's: the
-measured spectrum holds more energy in that interval than the simulated one
-does, beyond the peak itself.
+**Result.** The simulated yields range from 0.54 to 0.70 of the measured yields.
+The small detector counts limit the precision of this comparison. The 15 to
+25 keV points exclude 7 to 9 keV in both the simulation and the measurement.
 
 **Where the deficit is not.**
 
@@ -4380,11 +4374,9 @@ does, beyond the peak itself.
   `kramers_energy_integral_against_estar`; code output, so a consistency
   check). ESTAR's radiation yield of Al is 2.1e-4 at 10 keV and 4.6e-4 at
   25 keV: 2.1 and 11.5 eV radiated per electron in total, of which the
-  Kramers spectrum puts about 30 and 50 % above a 2 keV cutoff. lindhard
-  radiates 0.69 and 5.5 eV above the cutoff with 15 % of the energy returned
-  by backscattered electrons: the generation is that of ESTAR's physics, to
-  within the difference between a CSDA estimate and a transport.
-- *Escape.* 40 to 50 % of the generated energy leaves the front face. That is
+  Kramers spectrum puts about 30 and 50 % above a 2 keV cutoff. The simulated
+  energies above the cutoff are 0.71 and 5.72 eV at those two energies.
+- *Escape.* 37 to 50 % of the generated energy leaves the front face. That is
   what the geometry gives: half of the photons head into the target, and at
   the generation depth (a few µm) the attenuation length of Al from XCOM is
   1.6 µm at 2 keV, 5 µm at 3 keV, 19 µm at 5 keV and 145 µm at 10 keV.
@@ -4398,9 +4390,9 @@ does, beyond the peak itself.
 
 **What that leaves.** If the emission were isotropic over the hemisphere, the
 energy the measurement lets out of it (the yield per sr times 2π) would be
-0.10, 0.62, 1.26, 2.30 and 3.65 eV per electron at 5 to 25 keV: 2.0, 2.0,
-1.6, 1.6 and 1.6 times what lindhard lets out, and 103, 90, 69, 67 and 66 %
-of what lindhard generates above the cutoff, more than the 50 % an isotropic
+0.10, 0.62, 1.26, 2.30 and 3.65 eV per electron at 5 to 25 keV. That amounts to
+103, 88, 64, 64 and 64 % of what lindhard generates above the cutoff,
+more than the 50 % an isotropic
 source in a half-space can let out before self-absorption. So one of these
 holds, and lindhard cannot tell which: the bremsstrahlung of Al at 10 to
 25 keV is about twice what ESTAR's cross sections give; the absolute scale of

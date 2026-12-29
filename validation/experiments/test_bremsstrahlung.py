@@ -13,8 +13,10 @@ from __future__ import annotations
 import json
 import math
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -144,17 +146,49 @@ class CommittedDataset(unittest.TestCase):
             self.assertEqual(energies, sorted(energies), target)
 
 
-class ExcludedEnergy(unittest.TestCase):
-    def test_the_cut_weights_counts_by_photon_energy(self):
-        # One 2.25 keV and one 8.25 keV photon in 0.5 keV bins; the 7-9 keV
-        # interval removes the 8.25 keV one, which carries 78 % of the energy.
-        bins = [(2000.0, 2500.0, 1.0), (8000.0, 8500.0, 1.0)]
-        f = bs.kept_energy_fraction(bins, [[7.0, 9.0]])
-        self.assertAlmostEqual(f, 2250.0 / 10500.0, places=12)
-        # The count fraction (1/2) would have kept 5250 eV of 10500.
-        self.assertNotAlmostEqual(f, 0.5, places=3)
-        self.assertEqual(bs.kept_energy_fraction(bins, []), 1.0)
-        self.assertTrue(math.isnan(bs.kept_energy_fraction([], [[7.0, 9.0]])))
+class DetectorEnergy(unittest.TestCase):
+    @staticmethod
+    def cell(energy, angle=40):
+        low = math.floor(energy / bs.ENERGY_BIN_EV) * bs.ENERGY_BIN_EV
+        return {"energy_ev": [low, low + bs.ENERGY_BIN_EV],
+                "polar_deg": [angle, angle + 5], "count": 1, "sum_ev": energy}
+
+    def test_empty_detector_cone_has_zero_yield(self):
+        front = {"joint_spectrum": [self.cell(2500, 50)]}
+        self.assertEqual(bs.detector_yield(front, {"window_kev": [2, 5]}), (0, 0))
+
+    def test_only_accepted_exit_energies_in_the_cone_contribute(self):
+        cells = [self.cell(2123), self.cell(8250), self.cell(9999, 45),
+                 self.cell(5250, 50), self.cell(10500)]
+        point = {"window_kev": [2, 10], "exclude_kev": [[7, 9]]}
+        self.assertEqual(bs.detector_yield({"joint_spectrum": cells}, point), (12122, 2))
+
+    def test_simulate_uses_joint_exit_energy_after_scattering(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        front = {"count": 2, "joint_spectrum": [self.cell(1990), self.cell(2250)]}
+        summary = {
+            "results": {"histories": 100, "photons": {
+                "front": front, "generated_per_primary": 0.02, "radiated_ev": 4250,
+                "escaped_ev": 4240,
+            }},
+            "run": {"threads": 1},
+            "input": {"electron": {"bremsstrahlung": {"cutoff_ev": 2000}}},
+            "physics": {"transport": {"bremsstrahlung": {"model": "kramers-born"}}},
+            "software": {"git_describe": "fixture"},
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp)):
+            out = bs.RUNS / bs.run_id(point) / "out"
+            out.mkdir(parents=True)
+            (out / "electron_summary.json").write_text(json.dumps(summary))
+            with patch.object(bs.subprocess, "run", return_value=bs.subprocess.CompletedProcess([], 0)):
+                run = bs.simulate(Path("lindhard"), point, 100)
+        self.assertEqual(run["escaped_energy_ev_in_window"], 2250)
+        self.assertEqual(run["accepted_photons"], 1)
+        self.assertEqual(run["counting_unc_rel"], 1.0)
+
+    def test_old_marginal_histograms_cannot_supply_the_joint_yield(self):
+        with self.assertRaisesRegex(ValueError, "joint"):
+            bs.detector_yield({"count": 2}, {"window_kev": [2, 5]})
 
 
 class IngestIntervals(unittest.TestCase):
@@ -227,8 +261,7 @@ class Inputs(unittest.TestCase):
 
 class Results(unittest.TestCase):
     def test_committed_results_match_the_dataset(self):
-        if not bs.RESULTS.exists():
-            self.skipTest("no committed results")
+        self.assertTrue(bs.RESULTS.is_file(), "missing committed bremsstrahlung results")
         datasets = bs.load_datasets()
         self.assertEqual(bs.check(datasets), 0)
         runs = bs.load_results()["runs"]
@@ -245,20 +278,20 @@ class Results(unittest.TestCase):
             self.assertLess(r["escaped_ev_per_primary"], r["radiated_ev_per_primary"])
 
     def test_inconsistent_results_fail_the_check(self):
-        if not bs.RESULTS.exists():
-            self.skipTest("no committed results")
-        saved = bs.RESULTS.read_text()
-        try:
-            d = json.loads(saved)
-            d["runs"][0]["measured_energy_kev_per_sr_electron"] *= 1.1
-            bs.RESULTS.write_text(json.dumps(d))
-            self.assertEqual(bs.check(bs.load_datasets()), 1)
-            d = json.loads(saved)
-            d["runs"][2]["exclude_kev"] = []
-            bs.RESULTS.write_text(json.dumps(d))
-            self.assertEqual(bs.check(bs.load_datasets()), 1)
-        finally:
-            bs.RESULTS.write_text(saved)
+        original = bs.RESULTS
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RESULTS", Path(tmp) / "results.json"):
+            datasets = bs.load_datasets()
+            self.assertEqual(bs.check(datasets), 1)
+            for index, key, value in [
+                (0, "measured_energy_kev_per_sr_electron", 0),
+                (2, "exclude_kev", []),
+                (1, "accepted_photons", -1),
+                (0, "counting_unc_rel", -1.0),
+            ]:
+                data = json.loads(original.read_text())
+                data["runs"][index][key] = value
+                bs.RESULTS.write_text(json.dumps(data))
+                self.assertEqual(bs.check(datasets), 1)
 
 
 if __name__ == "__main__":
