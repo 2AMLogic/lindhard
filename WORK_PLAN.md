@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-29T06:21:38Z (snapshot; compare against live labels)_
+_Generated: 2026-12-29T21:30:37Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -189,16 +189,13 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
-- **#1110**: Expose stopping_table (electronic/nuclear dE/dx and CSDA range grids) in lindhard-py with CLI parity
-- **#1113**: Drive ElectronSimulation and DynamicSimulation in the lindhard-wasm Web Worker and browser simulator UI
-- **#1114**: Expose [target.voxels] 3-D VoxelGrid and [[target.meshes]] STL/OBJ target inputs across ion and electron TOML runs
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#1112**: Expose stopping_table (dE/dx and CSDA range grids) in lindhard-py with CLI parity
-- **#1115**: Drive the electron and dynamic sessions from the simulator page
+- **#1106**: Bump Repo Skills 0.29.29 -> 0.31.2 *(held)*
+- **#1128**: feat(photon): opt-in Elwert factor and Al ring-average bremsstrahlung comparison
 
 ## Approved (Awaiting Merge)
 
@@ -229,14 +226,14 @@ Issues carrying `loom:curated`.
 - **#634**: [Epic #630] Compound stopping: cores-and-bonds and phase corrections and a compound dictionary from the book *(curated)* *(held)*
 - **#638**: [Epic #630] Energy-loss straggling beyond Bohr (verify transport use, add Chu-type model) *(curated)* *(held)*
 - **#658**: Check the low-energy form of the SRIM-data-sourced stopping against the book before entering coefficients *(curated)* *(held)*
-- **#1110**: Expose stopping_table (electronic/nuclear dE/dx and CSDA range grids) in lindhard-py with CLI parity *(curated)*
-- **#1113**: Drive ElectronSimulation and DynamicSimulation in the lindhard-wasm Web Worker and browser simulator UI *(curated)*
-- **#1114**: Expose [target.voxels] 3-D VoxelGrid and [[target.meshes]] STL/OBJ target inputs across ion and electron TOML runs *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#1074**: Simplify: remove the caller-less output::export_csv wrapper in lindhard-cli *(hermit)* *(held)*
-- **#1103**: Reuse photon cross sections between flight and collision sampling *(hermit)* *(held)*
+- **#1103**: Reuse photon cross sections between flight and collision sampling *(hermit)*
+- **#1119**: Share ordered elastic-table row building between the plain and corrected solvers *(hermit)*
+- **#1124**: Share Python input file error handling across the three TOML loaders *(hermit)*
+- **#1127**: Reuse voxel palette indices for input diagnostics and ion tuning *(hermit)*
+- **#1129**: Use the calculator staging list to generate its offline cache *(hermit)*
 
 ## Epics
 
@@ -254,12 +251,12 @@ Issues carrying `loom:curated`.
 | Very important | 1 |
 | Important | 5 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 4 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 11 |
 | PRs awaiting review | 2 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 22 |
-| Architect / Hermit proposals | 2 |
+| Curated | 19 |
+| Architect / Hermit proposals | 5 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 

@@ -2,6 +2,29 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-29
+
+- **Issue #479** (closed): lindhard-wasm: Simulation session for the full engine (layered compound targets, chunked runs, IonReport and trajectories as JSON)
+- **PR #482**: feat: add stepwise Simulation session to lindhard-wasm
+- **Issue #470** (closed): Project landing page on the Pages site with validation status
+- **PR #480**: feat: landing page over the book root, with a relative-link check
+- **Issue #488** (closed): Supply primary papers to complete the first batch of measured stopping datasets
+- **PR #505**: feat(data): add per-paper digitized stopping datasets for H and He in Si and Cu
+- **Issue #502** (closed): Fix stale srim_org_h_he.csv name in stopping compilation README
+- **PR #504**: docs: point compilation README at renamed srim_org_stopping.csv
+- **PR #500**: Recover hidden srim.org points; add Li, ranges and compound figures (#486)
+- **Issue #485** (closed): [Epic #33] Preserve the srim.org experimental stopping bibliography (~2,300 papers) as CC0 data
+- **PR #494**: feat: add srim.org experimental-paper bibliography for pairs and compounds
+- **Issue #499** (closed): [Epic #33] Admit the digitized-compilation origin in the stopping loader and residual report
+- **PR #501**: feat(stopping): admit the digitized-compilation origin in loader and report
+- **PR #493**: Digitize the srim.org H and He stopping compilation (7,241 measured points)
+- **Issue #489** (closed): [Epic #33] Book chapter: history and literature of ion stopping, with a page on James F. Ziegler (1935–2024)
+- **PR #492**: docs: add history-and-literature chapter and Ziegler page to the book
+- **PR #484**: docs(clean-room): allow measured points from the srim.org compilation (operator ruling)
+- **Issue #179** (closed): [Epic #12] Crystal step 19b: hexagonal lattices (wurtzite GaN, 4H/6H-SiC)
+- **PR #491**: test: derive 4H-SiC density tolerance from measured spread
+- **PR #490**: docs: record first-batch measured-stopping search and unreadable papers
+
 ### 2026-10-28
 
 - **Issue #156** (closed): Electron CLI: subshell binding-energy input key once inner-shell channels reach the transport loop

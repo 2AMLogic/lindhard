@@ -49,7 +49,8 @@ lindhard aims to be **permissive, embeddable, fast, reproducible and
 validated**:
 
 - MIT license, with no copyleft dependency anywhere in the build.
-- A library first; the CLI and the Python bindings sit on top of it (WASM later).
+- A library first; the CLI, the Python bindings and the WebAssembly build sit on
+  top of it.
 - Every ion runs on its own seeded random stream, so results do not depend on
   the thread count.
 - Every model is checked against analytic limits, independent codes and
@@ -71,7 +72,7 @@ cover both halves of this project.
 | [`lindhard/`](lindhard/README.md) | The library: materials, potentials, stopping, transport, tallies |
 | [`lindhard-cli/`](lindhard-cli/README.md) | `lindhard` binary: TOML in, JSON/CSV out |
 | [`lindhard-py/`](lindhard-py/README.md) | `lindhard` Python package (pyo3 + maturin): NumPy arrays out, same TOML schema |
-| [`lindhard-wasm/`](lindhard-wasm/README.md) | WebAssembly build and the static range-calculator page (wasm-bindgen) |
+| [`lindhard-wasm/`](lindhard-wasm/README.md) | WebAssembly build and the static simulator page, with its quick range calculator (wasm-bindgen) |
 | [`examples/`](examples/README.md) | Example CLI inputs |
 | [`book/`](book/README.md) | Source of the lindhard book (physics manual and user guide), built with mdBook |
 | [`tools/`](tools/README.md) | Developer tools: profiling helpers |
