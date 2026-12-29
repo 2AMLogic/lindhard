@@ -203,11 +203,22 @@ pub fn damage_export_parts(
     ))
 }
 
-/// The versioned damage-export text of `report` for either engine: the
-/// header carries `producer`, `engine`, the `lindhard` version, the `seed` and
-/// the SHA-256 of `input` (the resolved-input echo, serialized compactly).
-/// Voxel masses come from `geometry` (a layer stack or a voxel target); for a
-/// geometry that cannot supply them (a mesh or CSG target) the `mass_kg` column is left empty.
+/// The versioned damage-export text of `report` for either engine.
+///
+/// Deprecated, to be removed in a later breaking release. Pass the same five
+/// arguments to [`prepare_export`] (which documents the header and mass
+/// rules), then call
+/// [`to_export_csv`](lindhard::tally::VoxelReport::to_export_csv) on the
+/// returned pair; the text is byte-identical:
+///
+/// ```ignore
+/// let (report, provenance) = prepare_export(report, geometry, engine, seed, input);
+/// let csv = report.to_export_csv(&provenance);
+/// ```
+#[deprecated(
+    note = "pass the same arguments to `lindhard_cli::output::prepare_export`, then call \
+            `report.to_export_csv(&provenance)` on the returned pair"
+)]
 pub fn export_csv<T: serde::Serialize>(
     report: lindhard::tally::VoxelReport,
     geometry: &dyn Geometry,
@@ -220,7 +231,16 @@ pub fn export_csv<T: serde::Serialize>(
 }
 
 /// Attach voxel masses from `geometry` to `report` and build the provenance
-/// (see [`export_csv`]); the shared step of the file and live export paths.
+/// of the versioned damage export, for either engine; the shared step of the
+/// file and live export paths. The text is then
+/// `report.to_export_csv(&provenance)`
+/// ([`to_export_csv`](lindhard::tally::VoxelReport::to_export_csv)).
+///
+/// The header carries `producer`, `engine`, the `lindhard` version, the
+/// `seed` and the SHA-256 of `input` (the resolved-input echo, serialized
+/// compactly). Voxel masses (`mass_kg`) come from `geometry` (a layer stack or
+/// a voxel target); for a geometry that cannot supply them (a mesh or CSG
+/// target) the `mass_kg` column is left empty.
 pub fn prepare_export<T: serde::Serialize>(
     mut report: lindhard::tally::VoxelReport,
     geometry: &dyn Geometry,
