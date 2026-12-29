@@ -321,6 +321,10 @@ impl<T: BcaTally> BcaTally for Recorded<T> {
         self.inner.begin_history(index);
         self.recorder.begin_history(index);
     }
+    fn primary_start(&mut self, pos: [f64; 3]) {
+        self.inner.primary_start(pos);
+        self.recorder.primary_start(pos);
+    }
     fn electronic(&mut self, p: &Particle, from: [f64; 3], c: ElectronicChannel, e: f64) {
         self.inner.electronic(p, from, c, e);
     }

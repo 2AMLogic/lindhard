@@ -227,7 +227,7 @@ impl EnergyHistogram {
 ///
 /// Histograms are `Histogram` objects: `depth` (stopped primaries by depth),
 /// `lateral_y`, `lateral_z` and `radial` (stopped primaries by lateral
-/// position and radial distance), `vacancies`, `interstitials` and
+/// offset and radial distance from the beam axis), `vacancies`, `interstitials` and
 /// `replacements` (cascade defects by depth), `damage_by_element` (the same
 /// defects per species, keyed by species index) and `primary_knock_ons`
 /// (target atoms displaced by a beam particle, by depth), `energy_profile`

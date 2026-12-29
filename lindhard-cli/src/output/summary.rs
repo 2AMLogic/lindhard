@@ -246,6 +246,11 @@ struct LayerRangeOut {
 #[derive(Serialize)]
 struct Range {
     stopped: u64,
+    /// `[y0, z0]` of the beam axis, nm: where the primaries started, and the
+    /// origin of `lateral_y`, `lateral_z` and `radial`. Added without a
+    /// `format.version` bump (docs/cli.md, "Compatibility and extension").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    beam_axis_nm: Option<[f64; 2]>,
     /// `mean_nm` is the projected range `Rp`, `std_dev_nm` the straggle
     /// `dRp`; `null` with fewer than two stopped primaries.
     depth: Option<MomentsNm>,
@@ -346,6 +351,7 @@ fn range_out(r: &IonReport) -> Range {
     let g = &r.range;
     Range {
         stopped: g.stopped,
+        beam_axis_nm: g.beam_axis.map(|a| a.map(|v| v / NM)),
         depth: g.depth.as_ref().map(moments_nm),
         pearson_iv: g.pearson_iv.as_ref().map(pearson_out),
         pearson_iv_error: g.pearson_iv_error.as_ref().map(ToString::to_string),

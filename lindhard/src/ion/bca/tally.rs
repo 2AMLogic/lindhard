@@ -114,6 +114,12 @@ pub trait BcaTally: Send {
     /// A primary history starts.
     fn begin_history(&mut self, _index: u64) {}
 
+    /// The primary of the history just begun starts at `pos`: the geometry's
+    /// entry point, or the one set by
+    /// [`Bca::with_entry_point`](super::Bca::with_entry_point). A tally that
+    /// wraps another one must forward this call.
+    fn primary_start(&mut self, _pos: [f64; 3]) {}
+
     /// Electronic loss of `energy_ev`. For [`ElectronicChannel::NonLocal`]
     /// it was spread along the straight segment from `from` to `p.pos`; for
     /// [`ElectronicChannel::Local`] it was deposited at `p.pos`.

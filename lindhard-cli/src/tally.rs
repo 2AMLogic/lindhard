@@ -122,6 +122,14 @@ impl BcaTally for CliTally {
         }
     }
 
+    fn primary_start(&mut self, pos: [f64; 3]) {
+        self.summary.primary_start(pos);
+        self.ion.primary_start(pos);
+        if let Some(v) = &mut self.voxel {
+            v.primary_start(pos);
+        }
+    }
+
     fn electronic(
         &mut self,
         p: &Particle,

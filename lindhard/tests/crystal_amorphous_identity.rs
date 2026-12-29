@@ -22,7 +22,10 @@
 //!   digests. Omitting only `EnergyProfileReport::split` from serialisation
 //!   reproduced both pre-#1048 digests. The per-element damage profiles
 //!   (#1047) changed both digests again. Omitting only `DamageReport::by_element`
-//!   from serialisation reproduced both pre-#1047 digests.
+//!   from serialisation reproduced both pre-#1047 digests. Recording the beam
+//!   axis (#1117) changed both digests again. Omitting only
+//!   `RangeReport::beam_axis` from serialisation reproduced both pre-#1117
+//!   digests.
 //!   They were recorded on x86_64 Linux; libm
 //!   `exp`/`ln`/`pow`/trigonometry differ in the last bit on other targets
 //!   (macOS, aarch64 Linux), so the serialised floats, and the digests, are
@@ -105,7 +108,7 @@ fn b_5kev_si_example_is_unchanged() {
     cfg.seed = 1;
     let d = digest(&stack, 5, 5.0e3, cfg, 3000);
     assert_eq!(
-        d, "03f088f1736c4c87d4dc907de9b1387a4acf5c0c4baeddde84dc306daf4cfe9b",
+        d, "5d7be8d5dda7065aa6ba7a671ff9356f8f3cf38294f3e0de0dcb9bdd1c33f465",
         "amorphous B 5 keV Si report changed"
     );
 }
@@ -120,7 +123,7 @@ fn all_optional_branches_are_unchanged() {
     cfg.weak_collisions = 2;
     let d = digest(&stack, 18, 2.0e3, cfg, 1500);
     assert_eq!(
-        d, "38096b4176f60d6eaccebe84a3e4d29c55753333d1f7bf8c7335ce22d619af22",
+        d, "4a81666a921e8c8f20e797466c04225e466e47bfea06e2372491391b08547885",
         "amorphous multi-branch report changed"
     );
 }
