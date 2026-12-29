@@ -256,7 +256,7 @@
 //! element ([`KramersBrems`], with its photon-energy cutoff) and the photon
 //! interaction table the emitted photons are followed with. Per material the
 //! transport holds one [`BremsSampler`], the spectrum summed over the
-//! elements, and the [`PhotonMaterials`] of the target. It refuses a cutoff
+//! elements, and the photon interaction data for the target. It refuses a cutoff
 //! below the lowest energy of the photon table (a photon below it could not
 //! be followed) and an element missing from the table, and
 //! [`Transport::run`] refuses a primary whose energy inside the first layer
@@ -279,14 +279,14 @@
 //! crossed with nothing emitted. A face reached exactly at the free path
 //! counts as reached, as for a collision, except when radiation is the only
 //! channel: the electron then emits in its current layer before the face is
-//! handled, and the photon starts in that layer.
+//! handled. The emission counts toward the event cap and its photon starts
+//! in the departing layer.
 //!
 //! Photons below the cutoff are not generated and their energy is not taken
 //! from the electron.
 //!
 //! [`KramersBrems`]: crate::photon::KramersBrems
 //! [`BremsSampler`]: crate::photon::BremsSampler
-//! [`PhotonMaterials`]: crate::photon::PhotonMaterials
 //!
 //! # Reproducibility
 //!
