@@ -270,18 +270,18 @@
 //! `Σ nᵢ σᵢ(T)`, `σᵢ` the spectrum of element `i` integrated from the cutoff
 //! to `T`. When radiation alone is active, the first emission ends the
 //! flight at its exponential free path. A face reached first interrupts that
-//! flight without emission. With collisions active, the number along a flight
-//! is drawn once the flight is known (a
-//! collision flight or a flight to a face: both are traversed), each photon
-//! gets a position uniform along the flight, an energy from the spectrum and
-//! the dipole direction about the electron's direction, and the electron loses
-//! that energy at once. The flight itself is not redrawn after an emission:
-//! at the energies of this engine the bremsstrahlung rate is far below the
-//! collision rate, so radiative events do not change the free path to the
-//! order kept here. The collision at the end of the flight is still the one
-//! drawn for the electron's energy before the emissions; its loss is clamped
-//! to what the electron has left. An electron brought below its stopping
-//! threshold by an emission stops where the flight ends.
+//! flight without emission. If the distances coincide, the electron emits in
+//! its current layer before the face is handled.
+//!
+//! With collisions active, the transport draws the photon count for the
+//! distance travelled to the collision or face. Each photon gets a position
+//! uniform along the segment, an energy from the spectrum and a dipole
+//! direction about the electron's direction. The electron loses that energy
+//! at once. At the energies of this engine the bremsstrahlung rate is far
+//! below the collision rate, so the transport keeps the free path drawn at
+//! the initial energy. At its endpoint the collision rates are evaluated at
+//! the remaining energy. An emission that brings the electron below its
+//! stopping threshold ends its history at the end of the segment.
 //!
 //! Photons below the cutoff are not generated and their energy is not taken
 //! from the electron.
@@ -1155,7 +1155,8 @@ impl<G: Geometry> Transport<G> {
             let mu = st.dir[0];
             // When radiation is the only channel, its free path already
             // determines the first emission, unless a face intervenes.
-            let rate = if total > 0.0 {
+            let collisions_active = total > 0.0;
+            let rate = if collisions_active {
                 total
             } else {
                 self.brems
@@ -1174,10 +1175,12 @@ impl<G: Geometry> Transport<G> {
             let flight = self
                 .geometry
                 .flight(st.region, st.pos, st.dir, free.min(f64::MAX));
-            let exit = match flight {
+            let from = st.pos;
+            let (exit, distance) = match flight {
                 Flight::Event(e) => {
                     st.region = e.from_region;
-                    Some(e)
+                    st.pos = e.at;
+                    (Some(e), e.distance.max(0.0))
                 }
                 Flight::Clear { .. } if free.is_infinite() => {
                     tally.stopped(st);
@@ -1185,21 +1188,25 @@ impl<G: Geometry> Transport<G> {
                 }
                 Flight::Clear { region: end } => {
                     st.region = end;
-                    None
+                    for k in 0..3 {
+                        st.pos[k] += free * st.dir[k];
+                    }
+                    (None, free)
                 }
             };
-            let from = st.pos;
-            let Some(exit) = exit else {
-                for k in 0..3 {
-                    st.pos[k] += free * st.dir[k];
-                }
-                tally.step(from, st, free);
-                events += 1;
-                let before = st.energy_ev;
-                if let Some(fate) = self.radiate(tally, rng, st, (total > 0.0).then_some(from)) {
+            tally.step(from, st, distance);
+            let before = st.energy_ev;
+            // On a collision flight, sample along the traversed segment. On a
+            // radiation-only flight, emit once at the sampled free path.
+            if collisions_active || distance == free {
+                if let Some(fate) = self.radiate(tally, rng, st, collisions_active.then_some(from))
+                {
                     return fate;
                 }
-                if total <= 0.0 {
+            }
+            let Some(exit) = exit else {
+                events += 1;
+                if !collisions_active {
                     // Only radiation was active: the flight is over.
                     continue;
                 }
@@ -1317,13 +1324,6 @@ impl<G: Geometry> Transport<G> {
                 }
                 continue;
             };
-            // Reach the face exactly; the path is redrawn afterwards.
-            let to_face = exit.distance.max(0.0);
-            st.pos = exit.at;
-            tally.step(from, st, to_face);
-            if let Some(fate) = self.radiate(tally, rng, st, (total > 0.0).then_some(from)) {
-                return fate;
-            }
             let (to, boundary) = match exit.outcome {
                 ExitOutcome::Enter { region: to, .. } => (
                     Some(to),

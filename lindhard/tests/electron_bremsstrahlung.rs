@@ -480,12 +480,47 @@ fn an_escaping_photon_carries_its_earlier_compton_deposits() {
     assert!(scattered_escapes > 0, "no scattering followed by escape");
 }
 
-/// A semi-infinite silicon substrate with no collision channel, only
-/// radiation.
-fn radiation_only(config: TransportConfig) -> Transport<Stack> {
-    let si = Material::from_atom_fractions(&[(14, 1.0)], Some(2329.0)).unwrap();
-    let t = Transport::new(Stack::semi_infinite(si), vec![empty_layer()], config).unwrap();
+fn silicon() -> Material {
+    Material::from_atom_fractions(&[(14, 1.0)], Some(2329.0)).unwrap()
+}
+
+fn radiation_only(stack: Stack, config: TransportConfig) -> Transport<Stack> {
+    let tables = stack.layers().iter().map(|_| empty_layer()).collect();
+    let t = Transport::new(stack, tables, config).unwrap();
     with_brems(t, CUTOFF, &PhotonTable::standard())
+}
+
+#[test]
+fn a_radiation_only_flight_emits_at_its_free_path_or_crosses_an_earlier_interface() {
+    use lindhard::electron::transport::Fate;
+    let first_emission = |stack| {
+        let t = radiation_only(stack, TransportConfig::new(8500.0));
+        let mut seen = Recorder::default();
+        let mut rng = lindhard::rng::stream(23, 0);
+        let fate = t
+            .history(&mut seen, &mut rng, 0, &Primary::normal(9000.0))
+            .unwrap();
+        assert_eq!(fate, Fate::Stopped);
+        assert_eq!(seen.photons.len(), 1);
+        seen.photons.pop().unwrap()
+    };
+    // Replay the same first flight, moving the interface relative to its
+    // sampled endpoint. Even the softest emission stops this electron.
+    let free = first_emission(Stack::semi_infinite(silicon()))
+        .photon
+        .position[0];
+    let layered = |depth| Stack::new(vec![(silicon(), depth)], Some(aluminium(2699.0))).unwrap();
+    let face = 0.5 * free;
+    let crossed = first_emission(layered(face));
+    assert_eq!(
+        crossed.after.layer, 1,
+        "the electron must first enter the substrate"
+    );
+    assert!(crossed.photon.position[0] > face);
+
+    let coincident = first_emission(layered(free));
+    assert_eq!(coincident.after.layer, 0);
+    assert_eq!(coincident.photon.position[0], free);
 }
 
 #[test]
@@ -494,7 +529,7 @@ fn first_radiative_event_stops_each_primary_at_the_sampled_position() {
     for max_events in [1, 100] {
         let mut config = TransportConfig::new(8500.0);
         config.max_events = max_events;
-        let t = radiation_only(config);
+        let t = radiation_only(Stack::semi_infinite(silicon()), config);
         for index in 0..1024 {
             let mut seen = Recorder::default();
             let mut rng = lindhard::rng::stream(23, index);
@@ -542,7 +577,7 @@ fn a_collision_flight_stops_sampling_photons_at_the_threshold() {
 #[test]
 fn radiation_alone_still_ends_the_flight_and_the_summary_books_it() {
     use lindhard::electron::transport::SummaryTally;
-    let t = radiation_only(TransportConfig::new(50.0));
+    let t = radiation_only(Stack::semi_infinite(silicon()), TransportConfig::new(50.0));
     let n = 32u64;
     let run = t
         .run(23, n, 16, &Primary::normal(9000.0), SummaryTally::default)

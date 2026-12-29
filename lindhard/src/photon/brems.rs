@@ -340,7 +340,9 @@ impl BremsSampler {
         let mu = 2.0 * ((4.0 * uniform(rng) - 2.0).asinh() / 3.0).sinh();
         let phi = std::f64::consts::TAU * uniform(rng);
         Some(BremsPhotonSample {
-            energy_ev: y * t_ev,
+            // Two zero draws can accept y = 1, and roundoff can move the
+            // product below the cutoff. Keep the sample in [cutoff, t_ev).
+            energy_ev: (y * t_ev).clamp(cutoff, t_ev.next_down()),
             direction: rotate(direction, mu.clamp(-1.0, 1.0), phi),
         })
     }
@@ -459,6 +461,35 @@ mod tests {
         assert!(mix
             .sample(&mut crate::rng::stream(1, 1), 1000.0, [1.0, 0.0, 0.0])
             .is_none());
+    }
+
+    #[test]
+    fn a_zero_draw_keeps_the_sample_below_the_electron_energy() {
+        // Both the proposal and its rejection draw can be exactly zero.
+        struct Zeros;
+        impl rand_core::TryRng for Zeros {
+            type Error = std::convert::Infallible;
+
+            fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+                Ok(0)
+            }
+
+            fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+                Ok(0)
+            }
+
+            fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+                dst.fill(0);
+                Ok(())
+            }
+        }
+
+        let model = KramersBrems::new(1000.0).unwrap();
+        let sampler = BremsSampler::new(model, &[(1.0e28, 13)]).unwrap();
+        for t in [model.cutoff_ev().next_up(), 25_000.0] {
+            let photon = sampler.sample(&mut Zeros, t, [1.0, 0.0, 0.0]).unwrap();
+            assert!((model.cutoff_ev()..t).contains(&photon.energy_ev));
+        }
     }
 
     #[test]
