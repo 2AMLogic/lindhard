@@ -302,3 +302,30 @@ fn documented_target_examples_resolve() {
         ok(&["check", p.to_str().unwrap()]);
     }
 }
+
+#[test]
+fn an_escaping_ion_is_recorded_in_the_voxel_on_the_exit_face() {
+    // One material throughout, so flights cross voxel faces without events.
+    let dir = scratch("exit_voxel");
+    let text = ion_toml(
+        "[target.voxels]\ndims = [10, 1, 1]\nspacing_nm = [0.2, 10.0, 10.0]\n\
+         boundary_y = \"periodic\"\nboundary_z = \"periodic\"\nmaterials = [\"Si\"]\n",
+        100,
+    )
+    .replace("ion = \"B\"", "ion = \"Ar\"")
+    .replace("tilt_deg = 30.0", "tilt_deg = 0.0")
+    .replace("[physics.energies.C]\ne_d_ev = 28.0\n", "")
+    .replace("seed = 3", "seed = 42");
+    let out = run(&dir, "exit", &text);
+    let csv = std::fs::read_to_string(out.join("ions.csv")).unwrap();
+    let voxel_of = |fate: &str| -> Vec<String> {
+        csv.lines()
+            .filter(|l| l.split(',').nth(1) == Some(fate))
+            .map(|l| l.rsplit(',').next().unwrap().to_string())
+            .collect()
+    };
+    let back = voxel_of("transmitted");
+    assert!(!back.is_empty());
+    assert!(back.iter().all(|v| v == "9"), "{back:?}");
+    assert!(voxel_of("backscattered").iter().all(|v| v == "0"));
+}

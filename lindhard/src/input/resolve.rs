@@ -432,9 +432,23 @@ impl Input {
         let mut parts = self.resolve_target_layers(read_bytes)?;
 
         self.apply_energy_overrides(&mut parts.layers, &parts.fields)?;
-        let tuning = self.apply_tuning(sets, &mut parts.layers, &mut warnings)?;
+        let mut tuning = self.apply_tuning(sets, &mut parts.layers, &mut warnings)?;
+        // Tuning acts on the palette of a voxel target, and the report is per
+        // region: keep the voxel-to-palette map that `build_target` consumes.
+        let cells = parts.voxels.as_ref().map(|v| v.cells.clone());
 
         let target = build_target(&mut parts, |a, b| a.material == b.material)?;
+        if let (Some(report), Some(cells)) = (tuning.as_mut(), cells) {
+            // One component per palette entry (single-element materials).
+            report.components = cells
+                .iter()
+                .enumerate()
+                .map(|(layer, &p)| TunedEnergy {
+                    layer,
+                    ..report.components[p as usize].clone()
+                })
+                .collect();
+        }
 
         let config = self.resolve_physics(&beam, &parts.layers, &mut warnings)?;
 

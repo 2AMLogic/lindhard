@@ -192,6 +192,14 @@ pub const MAX_TARGET_VOXELS: usize = 10_000;
 /// this bounds one tally's histograms to 32 MB.
 pub const MAX_TARGET_VOXEL_DEPTH_BINS: usize = 4_000_000;
 
+/// The largest total size of the material records a voxel target repeats per
+/// voxel (the sum over voxels of the record's `Debug` text), bytes.
+pub const MAX_TARGET_VOXEL_MATERIAL_BYTES: usize = 32 << 20;
+
+/// The same bound for the per-region table identities and provenance of an
+/// electron run, which are longer than a material record.
+pub const MAX_ELECTRON_REGION_METADATA_BYTES: usize = 128 << 20;
+
 /// `[target.voxels]`: a box `[0, nx hx] x [0, ny hy] x [0, nz hz]` of equal
 /// voxels, `x` the depth, with voxel `(i, j, k)` at flat index
 /// `i + nx (j + ny k)` (`x` fastest). The `x` faces are always vacuum.

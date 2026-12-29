@@ -58,6 +58,8 @@ use crate::electron::transport::{
     BeamSpread, ElectronTally, LayerTables, Primary, Transport, TransportError, TransportRun,
 };
 use crate::geometry::{CsgGeometry, Geometry, MeshGeometry, VoxelGrid};
+use crate::input::resolved::check_expanded_bytes;
+use crate::input::schema::MAX_ELECTRON_REGION_METADATA_BYTES;
 use crate::material::{Material, MaterialError};
 use crate::tally::{
     fit_psf, ElectronReport, ElectronTallyConfig, ElectronTallyError, FullElectronTally,
@@ -160,6 +162,14 @@ pub enum ElectronAssemblyError {
         /// The engine's error.
         #[source]
         source: TransportError,
+    },
+    /// The table identities and provenance repeated per region are too large.
+    #[error("the table identities and provenance repeated per target region take {bytes} bytes, more than the limit of {limit}; use fewer voxels or shorter provenance text")]
+    RegionMetadata {
+        /// The size reached, bytes.
+        bytes: usize,
+        /// The limit, bytes.
+        limit: usize,
     },
     /// The number of table pairs or inner-shell channel lists differs from the
     /// number of materials of the input.
@@ -619,7 +629,24 @@ fn by_material<G: Geometry>(
     }
     .map_err(|source| ElectronAssemblyError::Transport { source })?;
     let slots = (0..r.materials.len()).map(|m| (m, m));
-    attach_channels(t, r, tables, slots)
+    let t = attach_channels(t, r, tables, slots)?;
+    check_region_metadata(&t, r, MAX_ELECTRON_REGION_METADATA_BYTES)?;
+    Ok(t)
+}
+
+/// [`run_by_region`] and the summary copy a material's table identities and
+/// provenance into every region that holds it, so bound the total before
+/// transport.
+fn check_region_metadata<G: Geometry>(
+    t: &Transport<G>,
+    r: &ResolvedElectron,
+    limit: usize,
+) -> Result<(), ElectronAssemblyError> {
+    let rows = t.metadata(0, 0, 1, &r.primary).layers;
+    let geometry = t.geometry();
+    let regions = (0..geometry.n_regions()).map(|i| geometry.material_index(i));
+    check_expanded_bytes(regions, &rows, limit)
+        .map_err(|bytes| ElectronAssemblyError::RegionMetadata { bytes, limit })
 }
 
 /// Give the engine the insulator and inner-shell channels of every material

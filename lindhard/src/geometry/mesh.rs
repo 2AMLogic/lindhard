@@ -100,6 +100,9 @@
 //! 2-manifold), no triangle may be degenerate (zero area or a repeated
 //! vertex, or a sliver thinner than `1e-12` of its longest edge), and the
 //! signed volume must be positive, which means the normals point outward.
+//! Each shell of a mesh with several must also be oriented by its nesting:
+//! outward if an even number of other shells enclose it, inward (a cavity) if
+//! an odd number do.
 //! Violations return a [`GeometryError`] naming a bad edge by the positions of
 //! its two vertices.
 
@@ -166,11 +169,11 @@ impl TriMesh {
         }
 
         // Directed edges: each at most once, and each with its reverse.
-        let mut directed: BTreeMap<(u32, u32), ()> = BTreeMap::new();
-        for t in &triangles {
+        let mut directed: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+        for (ti, t) in triangles.iter().enumerate() {
             for k in 0..3 {
                 let e = (t[k], t[(k + 1) % 3]);
-                if directed.insert(e, ()).is_some() {
+                if directed.insert(e, ti).is_some() {
                     return Err(GeometryError::MeshInconsistentOrientation {
                         edge: [pos(e.0), pos(e.1)],
                     });
@@ -209,6 +212,7 @@ impl TriMesh {
         if volume_m3.is_nan() || volume_m3 <= 0.0 {
             return Err(GeometryError::MeshNotOutward { volume_m3 });
         }
+        check_shell_orientation(&vertices, &triangles, &directed, lo, hi)?;
         Ok(Self {
             vertices,
             triangles,
@@ -373,6 +377,97 @@ impl TriMesh {
             .map(|t| t.map(|i| self.vertices[i as usize]))
             .collect()
     }
+}
+
+/// Every shell (edge-connected set of triangles) must face away from the
+/// solid: outward (positive signed volume) when an even number of other shells
+/// enclose it, inward (a cavity) when an odd number do. The total volume alone
+/// does not show this: a small inverted shell is outweighed by a larger one.
+fn check_shell_orientation(
+    vertices: &[V3],
+    triangles: &[[u32; 3]],
+    directed: &BTreeMap<(u32, u32), usize>,
+    lo: V3,
+    hi: V3,
+) -> Result<(), GeometryError> {
+    // Flood fill across shared edges; shells are numbered in file order.
+    let mut seen = vec![false; triangles.len()];
+    let mut shells: Vec<Vec<[V3; 3]>> = Vec::new();
+    for start in 0..triangles.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut todo = vec![start];
+        let mut shell = Vec::new();
+        while let Some(ti) = todo.pop() {
+            let t = triangles[ti];
+            shell.push(t.map(|i| vertices[i as usize]));
+            for k in 0..3 {
+                let next = directed[&(t[(k + 1) % 3], t[k])];
+                if !seen[next] {
+                    seen[next] = true;
+                    todo.push(next);
+                }
+            }
+        }
+        shells.push(shell);
+    }
+    if shells.len() == 1 {
+        // The total volume, already checked, is this shell's.
+        return Ok(());
+    }
+    let tol = TOL_REL * norm(sub(hi, lo));
+    let bvhs: Vec<Bvh> = shells.iter().map(|s| Bvh::build(s, tol)).collect();
+    // The off-axis parity ray of `MeshGeometry::locate`.
+    let d = [1.0, 2.0, 3.0];
+    let l = norm(d);
+    let dir = [d[0] / l, d[1] / l, d[2] / l];
+    for (i, shell) in shells.iter().enumerate() {
+        let mut depth = 0usize;
+        for (j, bvh) in bvhs.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            let (lo, hi) = bvh.bounds().expect("non-empty shell");
+            // Probe with face centroids, passing over any that lie on the
+            // other shell (shells that touch).
+            for t in shell {
+                let p: V3 = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
+                if !(0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]) {
+                    break;
+                }
+                let (mut crossings, mut on_surface) = (0usize, false);
+                bvh.for_each_hit(&Ray::new(p, dir), -tol, f64::INFINITY, |s, _| {
+                    if s > tol {
+                        crossings += 1;
+                    } else {
+                        on_surface = true;
+                    }
+                });
+                if !on_surface {
+                    depth += crossings % 2;
+                    break;
+                }
+            }
+        }
+        let r = shell[0][0];
+        let volume_m3 = shell
+            .iter()
+            .map(|t| {
+                let [a, b, c] = [sub(t[0], r), sub(t[1], r), sub(t[2], r)];
+                dot(a, cross(b, c)) / 6.0
+            })
+            .sum::<f64>();
+        if (volume_m3 > 0.0) != depth.is_multiple_of(2) {
+            return Err(GeometryError::MeshShellOrientation {
+                shell: i,
+                volume_m3,
+                enclosing: depth,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn check_unit(unit_m: f64) -> Result<(), GeometryError> {

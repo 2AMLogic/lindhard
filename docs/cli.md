@@ -365,6 +365,11 @@ default 1000 depth bins, 4000 voxels). Both are checked from `dims` before any
 cell is allocated, and exceeding one is an input error naming
 `target.voxels.dims`.
 
+Each voxel's records also repeat its material's names and, for an electron run,
+its table identities and provenance text. Their total is bounded too (32 MiB of
+material records; 128 MiB of electron table metadata), so a grid close to the
+voxel limit with very long names or provenance is refused before transport.
+
 **Beam entry** is the centre of the front face, `(0, ny hy / 2, nz hz / 2)`.
 The grid starts at the origin, so lateral positions in the outputs
 (`ions.csv`, the lateral and radial tallies, `[tally.voxel]` coordinates) are
@@ -406,7 +411,9 @@ file = "block.obj"
 unit_nm = 1000.0
 ```
 
-Each mesh must be watertight and consistently oriented with outward normals;
+Each mesh must be watertight and consistently oriented with outward normals
+(a mesh of several shells: each outer surface facing outward, each enclosed
+cavity inward);
 a file that is missing, does not parse or fails this is an error naming
 `target.meshes[i].file` and the path. Listing order is priority order, as for
 solids (above), and one mesh is one region. The beam enters at the centre of the front

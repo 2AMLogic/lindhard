@@ -259,6 +259,10 @@ fn one_slab_described_four_ways_agrees_for_electrons() {
         );
         let (a, b) = (r.budget.deposited_ev, stack.budget.deposited_ev);
         assert!((a - b).abs() <= 0.02 * b, "{name}: deposited {a} vs {b}");
+        // Where the energy went in depth: independent runs of 3000 histories,
+        // so 3 % is a statistical margin, far below a shift of one bin.
+        let (a, b) = (mean_depth(&r), mean_depth(&stack));
+        assert!((a - b).abs() <= 0.03 * b, "{name}: mean depth {a} vs {b}");
         assert!(r.budget.relative_imbalance < 1e-12, "{name}");
     }
 }
@@ -499,4 +503,101 @@ fn the_voxel_limit_accounts_for_the_depth_bins() {
     ion(&dir, &text).unwrap();
     let e = ion(&dir, &text.replace("depth_bins = 30", "depth_bins = 1000")).unwrap_err();
     assert!(e.to_string().contains("tally.depth_bins"), "{e}");
+}
+
+fn mean_depth(r: &ElectronReport) -> f64 {
+    r.generation_volume.as_ref().expect("deposits").mean_m[0]
+}
+
+/// Reverse the winding of triangles.
+fn inverted(tris: &[[[f64; 3]; 3]]) -> Vec<[[f64; 3]; 3]> {
+    tris.iter().map(|t| [t[0], t[2], t[1]]).collect()
+}
+
+#[test]
+fn every_shell_of_a_mesh_must_face_away_from_the_solid() {
+    let dir = scratch("shells");
+    let outer = box_triangles([0.0, -50.0, -50.0], [30.0, 50.0, 50.0]);
+    let apart = box_triangles([0.0, 60.0, 60.0], [1.0, 70.0, 70.0]);
+    let cavity = box_triangles([10.0, -5.0, -5.0], [20.0, 5.0, 5.0]);
+    for (name, second, good) in [
+        ("apart", apart.clone(), true),
+        ("apart-inverted", inverted(&apart), false),
+        ("cavity", inverted(&cavity), true),
+        ("cavity-outward", cavity.clone(), false),
+    ] {
+        let file = format!("{name}.obj");
+        let tris = [outer.clone(), second].concat();
+        std::fs::write(dir.join(&file), obj(&tris)).unwrap();
+        let got = ion(&dir, &ion_toml(&mesh(&file)));
+        if good {
+            got.unwrap_or_else(|e| panic!("{name}: {e}"));
+        } else {
+            let e = got.expect_err(name).to_string();
+            assert!(
+                e.contains("target.meshes[0].file") && e.contains(&file) && e.contains("shell 1"),
+                "{name}: {e}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tuning_is_reported_per_voxel() {
+    let dir = scratch("tuning");
+    let text = ion_toml(
+        "[target.voxels]\ndims = [3, 1, 1]\nspacing_nm = [10.0, 10.0, 10.0]\n\
+         materials = [\"Si\", \"Cu\"]\ncells = [1, 1, 0]\n",
+    )
+    .replace("ion = \"B\"", "ion = \"Ar\"")
+    .replace("tilt_deg = 7.0", "tilt_deg = 0.0")
+    .replace(
+        "e_d_ev = 15.0",
+        "e_d_ev = 15.0\n[physics.energies.Cu]\ne_d_ev = 30.0",
+    )
+    .replace("[physics]\n", "[physics]\ntuning = \"es-sputter-ar-v1\"\n");
+    let r = ion(&dir, &text).unwrap();
+    let c = &r.tuning.as_ref().unwrap().components;
+    let got: Vec<(usize, &str)> = c.iter().map(|c| (c.layer, c.element.as_str())).collect();
+    assert_eq!(got, [(0, "Cu"), (1, "Cu"), (2, "Si")]);
+    for (c, l) in c.iter().zip(&r.layers) {
+        let z = l.material.components()[0].z();
+        assert_eq!(
+            l.material.surface_binding_energy_ev(z),
+            Ok(c.e_s_effective_ev)
+        );
+    }
+}
+
+#[test]
+fn material_records_repeated_per_voxel_are_bounded() {
+    let dir = scratch("bytes");
+    let voxels = "[target.voxels]\ndims = [10000, 1, 1]\nspacing_nm = [1.0, 1.0, 1.0]\n\
+                  materials = [\"Si\"]\n";
+    // Ion: a long material name, copied into every voxel.
+    let name = "m".repeat(4000);
+    let text = ion_toml(&voxels.replace("\"Si\"", &format!("\"{name}\"")))
+        + &format!(
+            "[materials.{name}]\ndensity_g_cm3 = 2.329\n\
+             elements = [{{ symbol = \"Si\", atom_fraction = 1.0 }}]\n"
+        );
+    let e = ion(&dir, &text).unwrap_err().to_string();
+    assert!(e.contains("target.voxels") && e.contains("bytes"), "{e}");
+    // Electron: long table provenance, copied into every voxel's row.
+    let elf = dir.join("synthetic_plasmon_elf.toml");
+    let long = std::fs::read_to_string(&elf).unwrap().replacen(
+        "provenance = \"",
+        &format!("provenance = \"{}", "p".repeat(20_000)),
+        1,
+    );
+    std::fs::write(&elf, long).unwrap();
+    let r = electron(&dir, &electron_toml(voxels)).unwrap();
+    let tables = assemble::material_tables(&r).unwrap();
+    let Err(e) = assemble::transport(&r, &tables) else {
+        panic!("over budget")
+    };
+    assert!(
+        matches!(e, assemble::ElectronAssemblyError::RegionMetadata { .. }),
+        "{e}"
+    );
 }

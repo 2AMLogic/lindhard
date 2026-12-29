@@ -977,6 +977,9 @@ impl<'a> Bca<'a> {
             let d_b = ex.distance;
             let from = p.pos;
             p.pos = ex.at;
+            // The region touching the event face: as in the `Clear` arm, the
+            // flight may have crossed same-material faces before it.
+            p.layer = ex.from_region;
             self.electronic_nonlocal(&mut p, from, d_b, rng, budget, tally, &mut seg)?;
             tau = (tau - d_b / lambda).max(0.0);
             if p.energy_ev < cutoff {

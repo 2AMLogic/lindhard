@@ -351,7 +351,7 @@ pub(crate) struct VoxelParts {
     spacing_m: [f64; 3],
     boundaries: [Boundary; 3],
     /// Palette index of every voxel, in flat order.
-    cells: Vec<u32>,
+    pub(crate) cells: Vec<u32>,
 }
 
 /// Validate `[target.voxels]` and fill its cells. The voxel count is checked
@@ -669,6 +669,23 @@ impl TargetParts {
     }
 }
 
+/// Sum the size of `records[i]` over `indices` (one per region), measured as
+/// the length of its `Debug` text, which grows with every string and list it
+/// holds. `Err` carries the total once it passes `limit`.
+pub(crate) fn check_expanded_bytes<T: std::fmt::Debug>(
+    indices: impl Iterator<Item = usize>,
+    records: &[T],
+    limit: usize,
+) -> Result<(), usize> {
+    let sizes: Vec<usize> = records.iter().map(|r| format!("{r:?}").len()).collect();
+    let total = indices.fold(0usize, |sum, i| sum.saturating_add(sizes[i]));
+    if total > limit {
+        Err(total)
+    } else {
+        Ok(())
+    }
+}
+
 /// The index of `l`'s transport material in `distinct`, appending it if new.
 fn distinct_index<'a>(
     distinct: &mut Vec<&'a ResolvedLayer>,
@@ -714,6 +731,23 @@ pub(crate) fn build_target(
     same_material: impl Fn(&ResolvedLayer, &ResolvedLayer) -> bool,
 ) -> Result<Target, InputError> {
     if let Some(v) = parts.voxels.take() {
+        // Each voxel gets a copy of its material record, here and in the
+        // summary, so bound the total before the first copy.
+        check_expanded_bytes(
+            v.cells.iter().map(|&p| p as usize),
+            &parts.layers,
+            MAX_TARGET_VOXEL_MATERIAL_BYTES,
+        )
+        .map_err(|bytes| {
+            invalid(
+                "target.voxels",
+                format!(
+                    "the material records repeated per voxel take {bytes} bytes, more than \
+                     the limit of {MAX_TARGET_VOXEL_MATERIAL_BYTES}; use fewer voxels or \
+                     shorter material names"
+                ),
+            )
+        })?;
         let mut distinct: Vec<&ResolvedLayer> = Vec::new();
         let mut of_palette: Vec<Option<u32>> = vec![None; parts.layers.len()];
         let cells: Vec<u32> = v
