@@ -153,22 +153,29 @@ pub(super) struct PhotonFaceAcc {
     /// Photon energy against the polar angle from the outward normal, rad
     /// (with a spectrum configuration).
     pub(super) polar_energy: Option<WeightedHistogram>,
-    // Sparse so the two independent grid sizes never multiply the allocation.
-    joint: BTreeMap<(usize, usize), (u64, f64)>,
+    azimuth: Option<Binning>,
+    // Sparse so the independent grid sizes never multiply the allocation.
+    // Keyed by (polar, azimuth, energy) bin; azimuth is 0 without a grid.
+    joint: BTreeMap<(usize, usize, usize), (u64, f64)>,
 }
 
 impl PhotonFaceAcc {
-    pub(super) fn new(energy: Option<Binning>, polar: Option<Binning>) -> Self {
+    pub(super) fn new(
+        energy: Option<Binning>,
+        polar: Option<Binning>,
+        azimuth: Option<Binning>,
+    ) -> Self {
         Self {
             count: 0,
             energy_ev: 0.0,
             energy_hist: energy.map(Histogram::new),
             polar_energy: polar.map(WeightedHistogram::new),
+            azimuth,
             joint: BTreeMap::new(),
         }
     }
 
-    pub(super) fn record(&mut self, energy_ev: f64, polar: f64) {
+    pub(super) fn record(&mut self, energy_ev: f64, polar: f64, azimuth: f64) {
         self.count += 1;
         self.energy_ev += energy_ev;
         if let Some(h) = &mut self.energy_hist {
@@ -179,9 +186,16 @@ impl PhotonFaceAcc {
             if let Some(energy) = &self.energy_hist {
                 if let (Ok(i), Ok(j)) = (h.binning.locate(polar), energy.binning.locate(energy_ev))
                 {
-                    let bin = self.joint.entry((i, j)).or_default();
-                    bin.0 += 1;
-                    bin.1 += energy_ev;
+                    // An azimuth outside a partial grid is in no joint bin.
+                    let k = match &self.azimuth {
+                        Some(b) => b.locate(azimuth).ok(),
+                        None => Some(0),
+                    };
+                    if let Some(k) = k {
+                        let bin = self.joint.entry((i, k, j)).or_default();
+                        bin.0 += 1;
+                        bin.1 += energy_ev;
+                    }
                 }
             }
         }
@@ -213,11 +227,14 @@ impl PhotonFaceAcc {
             joint_spectrum: self
                 .joint
                 .iter()
-                .map(|(&(i, j), &(count, sum_ev))| {
+                .map(|(&(i, k, j), &(count, sum_ev))| {
                     let polar = &self.polar_energy.as_ref().unwrap().binning;
                     let energy = &self.energy_hist.as_ref().unwrap().binning;
                     PhotonSpectrumBin {
                         polar_deg: [polar.edge(i).to_degrees(), polar.edge(i + 1).to_degrees()],
+                        azimuth_deg: self
+                            .azimuth
+                            .map(|b| [b.edge(k).to_degrees(), b.edge(k + 1).to_degrees()]),
                         energy_ev: [energy.edge(j), energy.edge(j + 1)],
                         count,
                         sum_ev,
@@ -247,10 +264,15 @@ pub(super) struct PhotonAcc {
 }
 
 impl PhotonAcc {
-    pub(super) fn new(layers: usize, energy: Option<Binning>, polar: Option<Binning>) -> Self {
+    pub(super) fn new(
+        layers: usize,
+        energy: Option<Binning>,
+        polar: Option<Binning>,
+        azimuth: Option<Binning>,
+    ) -> Self {
         Self {
             generated: 0,
-            faces: std::array::from_fn(|_| PhotonFaceAcc::new(energy, polar)),
+            faces: std::array::from_fn(|_| PhotonFaceAcc::new(energy, polar, azimuth)),
             photoelectric_ev: vec![0.0; layers],
             compton_ev: vec![0.0; layers],
             cutoff_ev: vec![0.0; layers],
@@ -282,9 +304,9 @@ impl PhotonAcc {
             PhotonOutcome::Escaped {
                 face,
                 energy_ev,
+                direction,
                 cos_exit,
                 deposits,
-                ..
             } => {
                 let acc = match face {
                     Face::Front => &mut self.faces[0],
@@ -292,7 +314,11 @@ impl PhotonAcc {
                     Face::Side => &mut self.faces[2],
                 };
                 // The angle to the normal of the face it left through.
-                acc.record(*energy_ev, cos_exit.clamp(0.0, 1.0).acos());
+                let mut azimuth = direction[2].atan2(direction[1]);
+                if azimuth >= std::f64::consts::PI {
+                    azimuth = -std::f64::consts::PI;
+                }
+                acc.record(*energy_ev, cos_exit.clamp(0.0, 1.0).acos(), azimuth);
                 self.book_deposits(deposits);
             }
             PhotonOutcome::Absorbed { deposits } => self.book_deposits(deposits),

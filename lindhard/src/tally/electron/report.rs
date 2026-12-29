@@ -118,6 +118,11 @@ pub struct PhotonEmission {
 pub struct PhotonSpectrumBin {
     /// Lower (inclusive) and upper (exclusive) polar edges, degrees.
     pub polar_deg: [f64; 2],
+    /// Lower (inclusive) and upper (exclusive) azimuth edges, degrees
+    /// ([`crate::tally::PhotonSpectrumConfig::azimuth`]); `None` without an
+    /// azimuth grid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azimuth_deg: Option<[f64; 2]>,
     /// Lower (inclusive) and upper (exclusive) exit energy edges, eV.
     pub energy_ev: [f64; 2],
     /// Number of photons in the bin.
@@ -144,7 +149,8 @@ pub struct PhotonFaceEmission {
     /// a spectrum configuration that has polar bins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub polar_energy_histogram: Option<WeightedHistogram>,
-    /// Joint spectrum for detector windows, ordered by polar then energy bin.
+    /// Joint spectrum for detector windows, ordered by polar, azimuth,
+    /// then energy bin.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joint_spectrum: Vec<PhotonSpectrumBin>,
 }

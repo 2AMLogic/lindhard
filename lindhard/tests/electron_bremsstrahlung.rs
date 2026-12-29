@@ -69,6 +69,7 @@ fn config() -> ElectronTallyConfig {
     c.photon = Some(PhotonSpectrumConfig {
         energy: Binning::new(0.0, E0, 50).unwrap(),
         polar: Binning::new(0.0, std::f64::consts::FRAC_PI_2, 9).unwrap(),
+        azimuth: None,
     });
     c
 }
@@ -1053,4 +1054,67 @@ fn elwert_energy_integral_against_estar() {
             assert!(ratio > 0.9 && ratio < 2.5, "{ratio}");
         }
     }
+}
+
+/// An azimuth grid only splits the joint spectrum: summed over azimuth it is
+/// the spectrum without the grid, everything else is unchanged, and the split
+/// report does not depend on the thread count.
+#[test]
+fn an_azimuth_grid_splits_the_joint_spectrum_and_changes_nothing_else() {
+    let t = with_brems(transport(slab(2699.0e3)), CUTOFF, &PhotonTable::standard());
+    let pi = std::f64::consts::PI;
+    let split_run = |threads: usize| {
+        let mut c = config();
+        c.photon.as_mut().unwrap().azimuth = Some(Binning::new(-pi, pi, 8).unwrap());
+        let proto = FullElectronTally::new(&t, c).unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            t.run(11, HISTORIES, 16, &Primary::normal(E0), || proto.clone())
+                .unwrap()
+                .tally
+                .report()
+        })
+    };
+    let split = split_run(1);
+    let json = serde_json::to_string(&split).unwrap();
+    for threads in [2, 8] {
+        assert_eq!(
+            serde_json::to_string(&split_run(threads)).unwrap(),
+            json,
+            "{threads} threads"
+        );
+    }
+
+    let plain = run(&t, E0, 2);
+    let front = |r: &ElectronReport| r.photons.as_ref().unwrap().front.clone().unwrap();
+    let (a, b) = (front(&split), front(&plain));
+    assert!(b.joint_spectrum.iter().all(|c| c.azimuth_deg.is_none()));
+    assert!(a.joint_spectrum.len() > b.joint_spectrum.len());
+    for cell in &b.joint_spectrum {
+        let parts = a
+            .joint_spectrum
+            .iter()
+            .filter(|c| c.polar_deg == cell.polar_deg && c.energy_ev == cell.energy_ev);
+        let (count, sum) = parts.fold((0, 0.0), |(n, s), c| (n + c.count, s + c.sum_ev));
+        assert_eq!(count, cell.count);
+        assert!((sum - cell.sum_ev).abs() <= 1e-9 * cell.sum_ev);
+    }
+    let mut merged = split.clone();
+    let (m, q) = (
+        merged.photons.as_mut().unwrap(),
+        plain.photons.as_ref().unwrap(),
+    );
+    for (face, other) in [
+        (&mut m.front, &q.front),
+        (&mut m.back, &q.back),
+        (&mut m.side, &q.side),
+    ] {
+        if let (Some(face), Some(other)) = (face, other) {
+            face.joint_spectrum = other.joint_spectrum.clone();
+        }
+    }
+    assert_eq!(merged, plain);
 }
