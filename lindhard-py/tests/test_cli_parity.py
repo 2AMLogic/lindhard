@@ -4,6 +4,7 @@ thread count."""
 import csv
 import json
 import subprocess
+import warnings
 
 import lindhard as lh
 import numpy as np
@@ -339,3 +340,54 @@ def test_write_failed_summary_invalidation_changes_no_csv(tmp_path):
         small_run(True).write(tmp_path)
     for n in names:
         assert (tmp_path / n).read_text() == "old", n
+
+
+def test_stopping_table_cli_parity(cli, stopping_input, tmp_path):
+    cli_out, py_out = tmp_path / "cli", tmp_path / "py"
+    proc = subprocess.run(
+        [cli, "stopping-table", stopping_input, "--out", cli_out],
+        check=True, capture_output=True, text=True,
+    )
+    config = lh.StoppingTable.from_toml_file(stopping_input)
+    # Feed the serialized config back to the engine, including relative data paths.
+    config = lh.StoppingTable.from_toml(config.to_toml(), base_dir=config.base_dir)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = config.run()
+    expected_warnings = [line[len("warning: "):] for line in proc.stderr.splitlines()
+                         if line.startswith("warning: ")]
+    assert [str(w.message) for w in caught] == expected_warnings
+    assert all(w.category is UserWarning for w in caught)
+
+    result.write(py_out)
+    assert sorted(p.name for p in py_out.iterdir()) == ["stopping_table.csv", "stopping_table.json"]
+    for name in ("stopping_table.csv", "stopping_table.json"):
+        assert (py_out / name).read_bytes() == (cli_out / name).read_bytes()
+
+    summary = json.loads((cli_out / "stopping_table.json").read_bytes())
+    assert result.summary() == summary
+    assert result.stopping_unit == summary["units"]["stopping"]
+    assert result.range_unit == summary["units"]["range"]
+    headers, csv_rows = read_csv(cli_out / "stopping_table.csv")
+    csv_iter = iter(csv_rows)
+    assert len(result.tables) == len(summary["tables"])
+    for pair, table in zip(result.tables, summary["tables"]):
+        assert (pair.ion, pair.target) == (table["ion"]["symbol"], table["target"]["name"])
+        rows = table["rows"]
+        batch = [next(csv_iter) for _ in rows]
+        assert all(row[:2] == [pair.ion, pair.target] for row in batch)
+        for i, header in enumerate(headers[2:], start=2):
+            name = header.split(" [")[0]
+            arr = getattr(pair, name)
+            if name == "csda_range" and not summary["range"]["enabled"]:
+                assert arr is pair.csda_range_m is None
+                assert all(r[name] is None for r in rows) and all(r[i] == "" for r in batch)
+                continue
+            assert arr.dtype == np.float64 and arr.ndim == 1 and arr.flags.c_contiguous
+            assert not arr.flags.writeable and arr is getattr(pair, name)
+            np.testing.assert_array_equal(arr, [r[name] for r in rows])
+            np.testing.assert_array_equal(arr, [float(r[i]) for r in batch])
+        if pair.csda_range_m is not None:
+            factor = {"nm": 1e9, "um": 1e6, "mg/cm^2": 1e2 * table["target"]["mass_density_kg_m3"]}
+            np.testing.assert_array_equal(pair.csda_range_m * factor[result.range_unit], pair.csda_range)
+    assert next(csv_iter, None) is None

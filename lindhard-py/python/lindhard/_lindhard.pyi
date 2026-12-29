@@ -27,6 +27,9 @@ __all__ = [
     "Run",
     "RunError",
     "RunResult",
+    "StoppingTable",
+    "StoppingTableResult",
+    "StoppingTableSeries",
     "Tally",
     "Target",
     "__version__",
@@ -399,6 +402,54 @@ class Run:
         seed: int | None = None,
         threads: int | None = None,
     ) -> DynamicRunResult: ...
+
+@final
+class StoppingTable:
+    """A stopping-table input in the CLI's TOML schema."""
+
+    base_dir: str | os.PathLike[str] | None
+    @staticmethod
+    def from_toml(
+        text: str, base_dir: str | os.PathLike[str] | None = None
+    ) -> StoppingTable: ...
+    @staticmethod
+    def from_toml_file(path: str | os.PathLike[str]) -> StoppingTable: ...
+    def to_toml(self) -> str: ...
+    def run(self) -> StoppingTableResult: ...
+
+@final
+class StoppingTableResult:
+    """One stopping series per input pair, in CLI order."""
+
+    @property
+    def tables(self) -> tuple[StoppingTableSeries, ...]: ...
+    @property
+    def stopping_unit(self) -> str: ...
+    @property
+    def range_unit(self) -> str: ...
+    def summary(self) -> dict[str, Any]: ...
+    def write(self, out_dir: str | os.PathLike[str]) -> None: ...
+
+@final
+class StoppingTableSeries:
+    """The numeric columns for one pair. Disabled ranges are None."""
+
+    @property
+    def ion(self) -> str: ...
+    @property
+    def target(self) -> str: ...
+    @property
+    def energy_ev(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def electronic_stopping(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def nuclear_stopping(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def total_stopping(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def csda_range(self) -> npt.NDArray[np.float64] | None: ...
+    @property
+    def csda_range_m(self) -> npt.NDArray[np.float64] | None: ...
 
 @final
 class ElectronRun:
