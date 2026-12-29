@@ -2,8 +2,8 @@
 // The Worker (worker.js) owns the WASM session; this file only draws.
 // Electron and dynamic runs of an input file are in file_run.js.
 
-import init, { elements_json } from "./pkg/lindhard_wasm.js";
-import { POTENTIALS, STOPPINGS, CRYSTAL_PRESETS, MAX_IONS, ModelError, PRESETS, el, defaultSetup, fromToml, toToml, validate } from "./toml_model.js";
+import init, { elements_json, parse_input_json } from "./pkg/lindhard_wasm.js";
+import { POTENTIALS, STOPPINGS, CRYSTAL_PRESETS, MAX_IONS, PRESETS, el, defaultSetup, fromToml, toToml, validate } from "./toml_model.js";
 import { buildPlots, caveatLines, dashForSeries, niceTicks, plotExtent, reportJson, toCsv } from "./plots.js";
 import {
   INTERACTIVE_MAX_IONS, RECORDED_HISTORIES, MAX_POINTS_PER_TRACK, anyTruncated, dashFor, deriveCounters,
@@ -13,6 +13,11 @@ import { fileRuns } from "./file_run.js";
 import { detectEngine } from "./file_view.js";
 
 const $ = (id) => document.getElementById(id);
+const wasmReady = init();
+async function parseInput(text) {
+  await wasmReady;
+  return JSON.parse(parse_input_json(text));
+}
 const UNIT_EV = { eV: 1, keV: 1e3, MeV: 1e6 };
 const UNIT_NM = { "Å": 0.1, nm: 1, "µm": 1000 };
 
@@ -487,16 +492,17 @@ $("download").addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
 });
 
-$("load").addEventListener("change", async (e) => {
+$("load").addEventListener("change", (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  try {
+  e.target.value = "";
+  files.readInput(async () => {
     const text = await file.text();
-    const engine = detectEngine(text);
-    if (engine && !QUICK) { // the form holds static ion setups only
+    return { text, engine: !QUICK && detectEngine(await parseInput(text)) };
+  }, ({ text, engine }) => {
+    if (engine) { // the form holds static ion setups only
       files.load(text);
       status(`${file.name} is ${engine === "electron" ? "an electron" : "a dynamic"} run: it is under "Electron and dynamic runs". Add any data files there, then press Run input file.`);
-      e.target.value = "";
       return;
     }
     setup = fromToml(text);
@@ -506,11 +512,7 @@ $("load").addEventListener("change", async (e) => {
     refresh();
     clearExample();
     status(`Loaded ${file.name}.`);
-  } catch (err) {
-    if (!(err instanceof ModelError)) throw err;
-    status(`${file.name} was not loaded: ${err.message}`, true);
-  }
-  e.target.value = "";
+  }, file.name);
 });
 
 // ---- run -------------------------------------------------------------------
@@ -1281,6 +1283,7 @@ function startFileRun(job) {
     switch (m.type) {
       case "ready":
         fileReady = true;
+        if (m.stepUpdate) files.take(m);
         $("warnings").textContent = m.warnings.join(" ");
         $("btn-pause").disabled = false;
         mine.postMessage({ type: "run" });
@@ -1315,7 +1318,7 @@ function startFileRun(job) {
 }
 
 const files = fileRuns({
-  h, status, fitCanvas, drawSpecs, run: startFileRun,
+  h, status, parseInput, fitCanvas, drawSpecs, run: startFileRun,
   observe: (canvas) => resizeObserver?.observe(canvas),
   colours: () => { readPalette(); return SPECIES_COLOURS; },
 });
@@ -1372,7 +1375,7 @@ tab("setup");
 // ---- start -----------------------------------------------------------------
 
 try {
-  await init();
+  await wasmReady;
   elements = JSON.parse(elements_json());
   table = new Map(elements.map((e) => [e.symbol, e]));
   $("symbols").replaceChildren(...elements.map((e) => h("option", { value: e.symbol })));

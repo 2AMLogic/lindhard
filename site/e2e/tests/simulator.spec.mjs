@@ -4,7 +4,8 @@
 // The cases follow the live-verification list of issue #469. Ion counts are
 // small so the suite stays quick; the physics is tested natively and under
 // Node (lindhard-wasm/tests), and here the question is whether the page works.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, expect, canvasColours, cellNumber } from "./fixtures.mjs";
 
 const DONE = "Done (± is one standard error).";
@@ -897,9 +898,10 @@ test("a reader's electron file runs with its data file, and a missing one is nam
 test("a dynamic file given to Load goes to the input-file panel and runs", async ({ page }) => {
   await open(page);
   await page.locator("#input-file summary").click();
-  await page.locator("#load").setInputFiles(upload("mine.toml", repoFile("examples/dynamic/as_1keV_si_film.toml")));
+  const quoted = repoFile("examples/dynamic/as_1keV_si_film.toml").toString().replaceAll("[dynamic", "['dynamic'");
+  await page.locator("#load").setInputFiles(upload("mine.toml", Buffer.from(quoted)));
   await expect(page.locator("#status")).toContainText("dynamic run");
-  await expect(page.locator("#file-text")).toHaveValue(/\[dynamic\]/);
+  await expect(page.locator("#file-text")).toHaveValue(quoted);
   await runFile(page, "Done: 4000 of 4000 ions.");
 });
 
@@ -913,4 +915,118 @@ test("the presets run offline after the first load", async ({ page, context, bro
   await page.locator("#file-runs summary").click();
   await page.locator('[data-file-preset="d-as-si"]').click();
   await runFile(page, "Done: 4000 of 4000 ions.");
+});
+
+// Hold the first matching read after it has its bytes. Releasing it after
+// the replacement has loaded makes the completion order deterministic.
+async function holdRead(page, type, method, suffix) {
+  await page.evaluate(({ type, method, suffix }) => {
+    const proto = window[type].prototype;
+    const original = proto[method];
+    window.releaseRead = null;
+    proto[method] = async function (...args) {
+      if (!(this.url ?? this.name).endsWith(suffix)) return original.apply(this, args);
+      proto[method] = original;
+      const result = await original.apply(this, args);
+      await new Promise((resolve) => { window.releaseRead = resolve; });
+      return result;
+    };
+  }, { type, method, suffix });
+}
+
+async function expectReadPending(page) {
+  await page.waitForFunction(() => typeof window.releaseRead === "function");
+  await expect(page.locator("#file-run")).toBeDisabled();
+}
+
+async function releaseRead(page) {
+  await page.evaluate(async () => {
+    window.releaseRead();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+test("a late electron preset cannot replace a newer dynamic preset", async ({ page }) => {
+  await openFilePanel(page);
+  await page.locator("#file-text").fill(repoFile("lindhard-wasm/tests/as_dynamic.toml").toString());
+  await expect(page.locator("#file-run")).toBeEnabled();
+  await holdRead(page, "Response", "text", "e_10keV_si.toml");
+  await page.locator('[data-file-preset="e-si"]').click();
+  await expectReadPending(page);
+  await page.locator('[data-file-preset="d-as-si"]').click();
+  await expect(page.locator("#status")).toContainText("as_1keV_si_film.toml loaded");
+  await releaseRead(page);
+  await runFile(page, "Done: 4000 of 4000 ions.");
+  await expect(page.locator("#file-data-list")).toHaveText("No data files.");
+});
+
+test("a late input or data-file read cannot replace a newer upload", async ({ page }) => {
+  await openFilePanel(page);
+  await holdRead(page, "File", "text", "older.toml");
+  await page.locator("#file-toml").setInputFiles(upload("older.toml", repoFile("lindhard-wasm/tests/as_dynamic.toml")));
+  await expectReadPending(page);
+  const toml = repoFile("lindhard-wasm/tests/electron.toml").toString()
+    .replace("synthetic_plasmon_elf.toml", String.raw`spectra\\elf.toml`);
+  await page.locator("#file-toml").setInputFiles(upload("newer.toml", Buffer.from(toml)));
+  await expect(page.locator("#file-text")).toHaveValue(toml);
+  await releaseRead(page);
+  await expect(page.locator("#file-text")).toHaveValue(toml);
+
+  await holdRead(page, "File", "arrayBuffer", "elf.toml");
+  await page.locator("#file-data").setInputFiles(upload("elf.toml", Buffer.from("invalid optical data")));
+  await expectReadPending(page);
+  await page.locator("#file-data").setInputFiles(upload("elf.toml", repoFile("examples/electron/synthetic_plasmon_elf.toml")));
+  await expect(page.locator("#file-run")).toBeEnabled();
+  await releaseRead(page);
+  await runFile(page, "Done: 257 of 257 histories.");
+});
+
+test("a folder distinguishes two materials with the same optical filename", async ({ page }, info) => {
+  await openFilePanel(page);
+  const toml = repoFile("examples/electron/e_10keV_resist_on_si.toml").toString()
+    .replace('"synthetic_plasmon_elf.toml"', '"resist/elf.toml"')
+    .replace('"synthetic_plasmon_elf.toml"', '"si/elf.toml"')
+    .replace("energy_ev = 10000.0", "energy_ev = 100.0")
+    .replace("histories = 1000", "histories = 1");
+  await page.locator("#file-text").fill(toml);
+  const elf = repoFile("examples/electron/synthetic_plasmon_elf.toml");
+  await page.locator("#file-data").setInputFiles(upload("elf.toml", elf));
+  await page.locator("#file-run").click();
+  for (const path of ["resist/elf.toml", "si/elf.toml"]) await expect(page.locator("#status")).toContainText(path);
+  await expect(page.locator("#file-results")).toBeHidden();
+
+  const folder = (name, siData) => {
+    const root = info.outputPath(name);
+    for (const material of ["resist", "si"]) {
+      mkdirSync(join(root, material), { recursive: true });
+      writeFileSync(join(root, material, "elf.toml"), material === "si" ? siData : elf);
+    }
+    return root;
+  };
+  await page.locator("#file-folder").setInputFiles(folder("broken", "invalid optical data"));
+  await page.locator("#file-run").click();
+  await expect(page.locator("#status")).toContainText("electron.materials.Si.optical_elf");
+  await expect(page.locator("#status")).toContainText("si/elf.toml");
+
+  await page.locator("#file-folder").setInputFiles(folder("corrected", elf));
+  await runFile(page, "Done: 1 of 1 histories.");
+});
+
+test("a large dose tally finishes, displays the charge tail and downloads", async ({ page }) => {
+  await openFilePanel(page);
+  const toml = repoFile("lindhard-wasm/tests/electron.toml").toString()
+    .replace("histories = 257", "histories = 1").replace("seed = 11", "seed = 2")
+    .replace("hi_nm = 32.0, bins = 8", "hi_nm = 64.0, bins = 256")
+    .replace("depth_bins_per_layer = 4", "depth_bins_per_layer = 65536");
+  await page.locator("#file-text").fill(toml);
+  await page.locator("#file-data").setInputFiles(upload("synthetic_plasmon_elf.toml",
+    repoFile("examples/electron/synthetic_plasmon_elf.toml")));
+  await runFile(page, "Done: 1 of 1 histories.");
+  const note = await page.locator('[data-plot="e-charge"] .note').innerText();
+  const axisEnd = note.match(/trimmed to ([\d.]+)/);
+  // The grid extends to 64 nm. Seed 2 has net negative charge at 12.75–13 nm.
+  expect(axisEnd ? Number(axisEnd[1]) : 64).toBeGreaterThanOrEqual(13);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#dl-json").click()]);
+  const report = JSON.parse(readFileSync(await download.path(), "utf8"));
+  expect(report.dose.depth.ev_per_nm).toHaveLength(131072);
 });

@@ -228,13 +228,14 @@ export function plotExtent(spec) {
   }
   let x0 = Infinity, x1 = -Infinity, y1 = 0, dataEnd = -Infinity, overflow = false;
   for (const s of spec.series) {
+    if (!s.y.length) continue;
     x0 = Math.min(x0, s.bins.lo[0]);
     x1 = Math.max(x1, s.bins.hi[s.bins.hi.length - 1]);
     for (const v of s.y) y1 = Math.max(y1, v);
     if (s.overlay) continue;
     if (s.bins.overflow > 0) overflow = true;
     for (let i = s.y.length - 1; i >= 0; i--) {
-      if (s.counts?.[i] > 0 || s.y[i] > 0) { dataEnd = Math.max(dataEnd, s.bins.hi[i]); break; }
+      if (s.y[i] !== 0) { dataEnd = Math.max(dataEnd, s.bins.hi[i]); break; }
     }
   }
   if (!(x1 > x0)) return { x0: 0, x1: 1, y1: 1, trimmed: false, full: 1 };

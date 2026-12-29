@@ -3,7 +3,7 @@
 // setups, so these runs take the TOML as text. `simulator.js` owns the Worker;
 // this module says what to run (`run(job)`) and draws what comes back.
 
-import { dynamicPlots, detectEngine, electronPlots, energyBudgetRows, isSynthetic, layerRows, matchDataFiles, records, reportSpans } from "./file_view.js";
+import { appendDynamicStep, dataPaths, dynamicPlots, detectEngine, electronPlots, energyBudgetRows, isSynthetic, layerRows, matchDataFiles, records, reportSpans } from "./file_view.js";
 import { niceTicks, reportJson } from "./plots.js";
 import { anyTruncated, segmentBounds, trajectorySegments } from "./run_view.js";
 
@@ -29,82 +29,133 @@ const PRESETS = {
 const SYNTHETIC_NOTE = "SYNTHETIC data: this input uses made-up optical and band data. " +
   "It shows what a run reports, not how any real resist or silicon behaves.";
 
-async function fetchBytes(url) {
+async function fetchFile(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  return new Uint8Array(await res.arrayBuffer());
+  return res;
 }
 
 /**
- * `page`: {h, status, run(job), drawSpecs(specs), fitCanvas, observe(canvas),
+ * `page`: {h, status, parseInput(text), run(job), drawSpecs(specs), fitCanvas, observe(canvas),
  * colours() -> series colours}.
  */
 export function fileRuns(page) {
   const { h } = page;
-  let presetFiles = {}; // data files that came with a preset
-  let userFiles = {}; // data files the reader chose
+  let chosen = []; // selected Files or readable preset assets, preserving duplicate names
+  let presetData = false;
+  let textRevision = 0, selectionRevision = 0;
+  let loadingText = false, prepared = null, inputError = "";
+  const byteReads = new WeakMap();
   let job = null; // the run on screen
   let histories = [];
   let report = null, snapshot = null;
 
-  const files = () => ({ ...presetFiles, ...userFiles });
+  function bytesOf(file) {
+    if (!byteReads.has(file)) byteReads.set(file, file.arrayBuffer().then((b) => new Uint8Array(b)));
+    return byteReads.get(file);
+  }
 
-  function describe() {
-    const names = Object.keys(files());
-    $("file-data-list").textContent = names.length ? `Data files: ${names.join(", ")}.` : "No data files.";
-    const text = $("file-text").value;
-    $("file-synthetic").hidden = !(detectEngine(text) === "electron" && isSynthetic(text, files()));
-    $("file-synthetic").textContent = SYNTHETIC_NOTE;
-    $("file-run").disabled = text.trim() === "";
+  $("file-synthetic").textContent = SYNTHETIC_NOTE;
+
+  // Invalidate the runnable job immediately whenever any input changes.
+  // Read only bound files (a selected directory can hold unrelated files).
+  async function prepare() {
+    const revision = ++selectionRevision;
+    prepared = null;
+    inputError = "";
+    $("file-run").disabled = true;
+    const toml = $("file-text").value;
+    const directory = chosen[0]?.webkitRelativePath?.split("/")[0];
+    $("file-data-list").textContent = directory ? `Data folder: ${directory}.`
+      : chosen.length ? `Data files: ${chosen.map((f) => f.name).join(", ")}.` : "No data files.";
+    $("file-synthetic").hidden = true;
+    if (loadingText || !toml.trim()) return;
+
+    try {
+      const input = await page.parseInput(toml);
+      if (revision !== selectionRevision) return;
+      const engine = detectEngine(input);
+      if (!engine) throw new Error("This input has no [electron] or [dynamic] section. Load a static ion file into the form under Input file.");
+      $("file-synthetic").hidden = !(engine === "electron" && isSynthetic(toml));
+      const bindings = engine === "electron" ? matchDataFiles(dataPaths(input), chosen) : [];
+      const files = Object.fromEntries(await Promise.all(Array.from(bindings,
+        async ([path, file]) => [path, await bytesOf(file)])));
+      if (revision !== selectionRevision) return;
+      const synthetic = engine === "electron" && isSynthetic(toml, files);
+      $("file-synthetic").hidden = !synthetic;
+      prepared = {
+        engine, synthetic,
+        init: { type: "init", engine, toml, files, recordHistories: RECORDED_ELECTRONS, maxPoints: MAX_ELECTRON_POINTS },
+      };
+    } catch (e) {
+      if (revision !== selectionRevision) return;
+      inputError = e.message;
+    }
+    $("file-run").disabled = false;
+  }
+
+  // A preset and either TOML picker all replace the document. A manual edit
+  // also invalidates an outstanding read. Data selections are independent.
+  async function readInput(read, apply, label) {
+    const revision = ++textRevision;
+    loadingText = true;
+    prepare();
+    try {
+      const value = await read();
+      if (revision === textRevision) apply(value);
+    } catch (e) {
+      if (revision === textRevision) page.status(`${label} was not loaded: ${e.message}`, true);
+    } finally {
+      if (revision === textRevision) {
+        loadingText = false;
+        prepare();
+      }
+    }
   }
 
   function setText(text) {
-    presetFiles = {};
+    if (presetData) chosen = [];
+    presetData = false;
     $("file-text").value = text;
-    describe();
   }
 
-  async function loadPreset(key) {
+  function loadPreset(key) {
     const p = PRESETS[key];
-    try {
-      const [toml, ...data] = await Promise.all([p.file, ...p.data].map(fetchBytes));
-      userFiles = {};
-      $("file-data").value = "";
-      $("file-toml").value = "";
-      setText(new TextDecoder().decode(toml) + p.append);
-      presetFiles = Object.fromEntries(p.data.map((name, i) => [name, data[i]]));
-      describe();
+    chosen = p.data.map((name) => ({ name, arrayBuffer: async () => (await fetchFile(name)).arrayBuffer() }));
+    presetData = true;
+    for (const id of ["file-data", "file-folder", "file-toml", "file-text"]) $(id).value = "";
+    return readInput(async () => (await fetchFile(p.file)).text(), (toml) => {
+      $("file-text").value = toml + p.append;
       page.status(`${p.file} loaded; press Run input file.`);
-    } catch (e) {
-      page.status(`The preset could not be loaded: ${e.message}`, true);
-    }
+    }, p.file);
   }
 
   for (const b of document.querySelectorAll("[data-file-preset]")) b.addEventListener("click", () => loadPreset(b.dataset.filePreset));
-  $("file-toml").addEventListener("change", async (e) => {
-    const f = e.target.files[0];
-    if (f) setText(await f.text());
-  });
-  $("file-data").addEventListener("change", async (e) => {
-    const chosen = [...e.target.files];
-    userFiles = Object.fromEntries(await Promise.all(chosen.map(async (f) => [f.name, new Uint8Array(await f.arrayBuffer())])));
-    describe();
-  });
-  $("file-text").addEventListener("input", describe);
-  $("file-run").addEventListener("click", () => {
-    const toml = $("file-text").value;
-    const engine = detectEngine(toml);
-    if (!engine) {
-      page.status("This input has no [electron] or [dynamic] section. Load a static ion file into the form under Input file.", true);
-      return;
+  $("file-toml").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setText("");
+      readInput(() => file.text(), setText, file.name);
     }
-    const data = engine === "electron" ? matchDataFiles(toml, files()) : {};
-    page.run({
-      engine, synthetic: engine === "electron" && isSynthetic(toml, files()),
-      init: { type: "init", engine, toml, files: data, recordHistories: RECORDED_ELECTRONS, maxPoints: MAX_ELECTRON_POINTS },
-    });
   });
-  describe();
+  for (const [id, other] of [["file-data", "file-folder"], ["file-folder", "file-data"]]) {
+    $(id).addEventListener("change", (e) => {
+      chosen = [...e.target.files];
+      presetData = false;
+      $(other).value = "";
+      prepare();
+    });
+  }
+  $("file-text").addEventListener("input", () => {
+    ++textRevision;
+    loadingText = false;
+    prepare();
+  });
+  $("file-run").addEventListener("click", () => {
+    if (prepared) page.run(prepared);
+    else if (inputError) page.status(inputError, true);
+  });
+  prepare();
 
   // ---- results ---------------------------------------------------------------
 
@@ -223,6 +274,7 @@ export function fileRuns(page) {
   };
 
   return {
+    readInput,
     /** Put a `[electron]` or `[dynamic]` file loaded elsewhere into the panel. */
     load(text) {
       $("file-runs").open = true;
@@ -245,9 +297,10 @@ export function fileRuns(page) {
       $("e-layers").replaceChildren();
       drawElectronTrajectories();
     },
-    /** Take a `progress` or `finished` message of the worker. */
+    /** Take a result or step update from the worker. */
     take(m) {
       if (m.report) report = m.report;
+      if (m.stepUpdate) snapshot = appendDynamicStep(snapshot, m.stepUpdate);
       if (m.snapshot) snapshot = m.snapshot;
       if (m.trajectories) histories.push(...m.trajectories);
       if (m.type === "finished") draw();

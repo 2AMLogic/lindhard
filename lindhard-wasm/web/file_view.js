@@ -7,32 +7,67 @@
 
 const NM = 1e9;
 
-// Which engine an input file is for, by its section headers: "electron",
-// "dynamic", or null (a static ion run, which the form handles).
-export function detectEngine(toml) {
-  if (/^[ \t]*\[\[?[ \t]*electron[ \t]*[.\]]/m.test(toml)) return "electron";
-  if (/^[ \t]*\[[ \t]*dynamic[ \t]*[.\]]/m.test(toml)) return "dynamic";
+// The page reads metadata from the engine's TOML parser. The worker still
+// receives the original text, including the exact run seed.
+export function detectEngine(input) {
+  if (Object.hasOwn(input, "electron")) return "electron";
+  if (Object.hasOwn(input, "dynamic")) return "dynamic";
   return null;
 }
 
-// The files to register with the engine: {path: bytes}. A browser gives a
-// chosen file's name only, while the input may name it by a path, so a file is
-// registered under its name and under every quoted string of the input that
-// ends in "/<name>" (or "\<name>").
-export function matchDataFiles(toml, files) {
-  const quoted = [...toml.matchAll(/"([^"\r\n]*)"|'([^'\r\n]*)'/g)].map((m) => m[1] ?? m[2]);
-  const out = {};
-  for (const [name, bytes] of Object.entries(files)) {
-    out[name] = bytes;
-    for (const q of quoted) if (q.split(/[/\\]/).pop() === name) out[q] = bytes;
+// The electron resolver reads data only for materials used by the target.
+export function dataPaths({ electron, target }) {
+  const names = [target?.substrate];
+  for (const regions of [target?.layers, target?.solids]) {
+    if (!Array.isArray(regions)) continue;
+    for (const region of regions) names.push(region?.material);
   }
-  return out;
+  const paths = new Set();
+  for (const name of names) {
+    const material = electron.materials?.[name];
+    if (typeof material?.optical_elf === "string") paths.add(material.optical_elf);
+    if (typeof material?.inner_shells?.binding === "string") paths.add(material.inner_shells.binding);
+  }
+  return [...paths];
+}
+
+const basename = (path) => path.split(/[/\\]/).at(-1);
+function relativePath(path) {
+  const parts = [];
+  for (const part of path.split(/[/\\]/)) {
+    if (part === ".." && parts.length && parts.at(-1) !== "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return /^[/\\]/.test(path) ? null : parts.join("/");
+}
+
+// A folder selection identifies each file relative to the chosen root.
+// Individual files have only a basename: both sides must be unique.
+export function matchDataFiles(paths, files) {
+  const matches = new Map();
+  const unresolved = [];
+  for (const path of paths) {
+    const name = basename(path);
+    const relative = relativePath(path);
+    const candidates = files.filter((f) => f.webkitRelativePath
+      ? f.webkitRelativePath.split("/").slice(1).join("/") === relative
+      : f.name === name);
+    if (candidates.length === 1 && (candidates[0].webkitRelativePath ||
+        !paths.some((other) => other !== path && basename(other) === name))) {
+      matches.set(path, candidates[0]);
+    } else {
+      unresolved.push(path);
+    }
+  }
+  if (unresolved.length) {
+    throw new Error(`Choose a matching data file for ${unresolved.join(", ")}. If filenames repeat, choose the folder containing the input's relative paths.`);
+  }
+  return matches;
 }
 
 // True if the input or one of its data files says it is synthetic.
 export function isSynthetic(toml, files = {}) {
-  const text = [toml, ...Object.values(files).map((b) => new TextDecoder().decode(b))];
-  return text.some((t) => /synthetic/i.test(t));
+  return /synthetic/i.test(toml) || Object.values(files).some((b) => /synthetic/i.test(new TextDecoder().decode(b)));
 }
 
 // ---- plots -----------------------------------------------------------------
@@ -41,19 +76,26 @@ const tidy = (x) => Number(x.toPrecision(12));
 
 // A step-function series over bins [edges[i], edges[i + 1]).
 function stepSeries(label, lo, hi, y, style, extra = {}) {
-  const counts = y.map((v) => Math.abs(v));
-  return { label, kind: "hist", style, y, bins: { lo, hi, counts, underflow: 0, overflow: 0, total: lo.length }, ...extra };
+  return { label, kind: "hist", style, y, bins: { lo, hi, underflow: 0, overflow: 0, total: lo.length }, ...extra };
 }
 
 // A line through the points (x[i], y[i]).
 const lineSeries = (label, x, y, style, extra = {}) => stepSeries(label, x, x, y, style, { line: true, ...extra });
 
 function plot(id, title, xLabel, yLabel, series, note, extra = {}) {
-  const min = Math.min(0, ...series.flatMap((s) => s.y));
-  const rows = series.flatMap((s) => s.y.map((y, i) => [s.label, s.bins.lo[i], s.bins.hi[i], y]));
+  let min = 0;
+  let empty = true;
+  const rows = [];
+  for (const s of series) {
+    for (const [i, y] of s.y.entries()) {
+      min = Math.min(min, y);
+      if (y !== 0) empty = false;
+      rows.push([s.label, s.bins.lo[i], s.bins.hi[i], y]);
+    }
+  }
   return {
     id, title, xLabel, yLabel, kind: "hist", series, note, markers: [], y0: min, integer: false,
-    empty: series.every((s) => s.y.every((v) => !v)),
+    empty,
     table: { columns: ["series", "x_lo", "x_hi", "value"], rows },
     ...extra,
   };
@@ -168,6 +210,15 @@ export const records = ({ columns, rows }) => rows.map((r) => Object.fromEntries
 // Species symbols of a composition table, from its columns.
 export const tableSpecies = (composition) =>
   composition.columns.filter((c) => c.startsWith("fraction_")).map((c) => c.slice("fraction_".length));
+
+// Accumulate one accepted step for the plots and for a partial-run download.
+export function appendDynamicStep(snapshot, update) {
+  if (!snapshot) return update;
+  snapshot.rejected_attempts = update.rejected_attempts;
+  for (const row of update.steps.rows) snapshot.steps.rows.push(row);
+  for (const row of update.composition.rows) snapshot.composition.rows.push(row);
+  return snapshot;
+}
 
 export function dynamicPlots(snapshot) {
   if (!snapshot) return [];

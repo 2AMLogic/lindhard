@@ -100,6 +100,7 @@ class FakeDynamic {
   total() { return 1000; }
   done() { return this.steps >= 10; }
   warnings() { return []; }
+  latest_step_json() { return JSON.stringify({ step: this.steps }); }
   snapshot_json() { return JSON.stringify({ steps: this.steps }); }
   free() {}
 }
@@ -157,7 +158,7 @@ test("a dynamic run reports primaries, not steps, and pauses, resumes and stops 
   assert.deepEqual(out.map((m) => m.type), ["ready", "progress"]);
   assert.equal(out[1].done, 100);
   assert.equal(out[1].total, 1000);
-  assert.equal(out[1].snapshot.steps, 1);
+  assert.equal(out[1].stepUpdate.step, 1);
   c.handle({ type: "resume" });
   await c.idle;
   assert.equal(out.at(-1).type, "finished");
@@ -179,6 +180,6 @@ test("a failed dynamic step posts an error after the steps before it", async () 
   await c.idle;
   FakeDynamic.failAt = null;
   assert.deepEqual(out.at(-1), { type: "error", message: "step failed" });
-  const last = out.filter((m) => m.snapshot).at(-1);
-  assert.equal(last.snapshot.steps, 3);
+  const last = out.filter((m) => m.stepUpdate).at(-1);
+  assert.equal(last.stepUpdate.step, 3);
 });

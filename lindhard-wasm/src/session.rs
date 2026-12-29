@@ -409,10 +409,20 @@ impl DynamicSimulation {
     /// and `dynamic_composition.csv` (`docs/cli.md`); an empty CSV field is
     /// `null`.
     pub fn snapshot_json(&self) -> Result<String, String> {
+        self.table_json(&self.series.steps)
+    }
+
+    /// Only the latest accepted step (the initial target before the first
+    /// step), for sending incremental composition updates to the page.
+    pub fn latest_step_json(&self) -> Result<String, String> {
+        self.table_json(self.series.steps.last_chunk::<1>().expect("step 0 exists"))
+    }
+
+    fn table_json(&self, steps: &[StepRow]) -> Result<String, String> {
         let snapshot = json!({
             "rejected_attempts": self.series.rejected_attempts,
-            "steps": dynamic_steps_table(&self.species, self.retention, &self.series.steps),
-            "composition": dynamic_composition_table(&self.species, &self.series.steps),
+            "steps": dynamic_steps_table(&self.species, self.retention, steps),
+            "composition": dynamic_composition_table(&self.species, steps),
         });
         serde_json::to_string(&snapshot).map_err(|e| e.to_string())
     }

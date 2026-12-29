@@ -8,24 +8,22 @@
 //       it names them by.
 //   { type: "run" } | { type: "pause" } | { type: "resume" } | { type: "stop" }
 // Messages from the worker
-//   { type: "ready", warnings, total }
+//   { type: "ready", warnings, total, stepUpdate? }
 //   { type: "progress", done, total, report, trajectories }   ion, electron: after every step
-//   { type: "progress", done, total, steps, snapshot }        dynamic: after every step
+//   { type: "progress", done, total, steps, stepUpdate }      dynamic: after every step
 //   { type: "finished", done, total, report | snapshot }
 //   { type: "stopped", done, total }
 //   { type: "error", message }
 //
 // `done` and `total` count histories (ion, electron) or primaries (dynamic,
 // whose step count is not known in advance under adaptive stepping). A dynamic
-// `snapshot` covers the whole run so far, so it grows with it; it is left out
-// (undefined) of a progress message when serializing it would take more than a
-// fifth of the run time, and is always sent before a pause or stop is answered.
+// `stepUpdate` contains the fluence row and slab profile of one accepted step.
+// The ready message supplies step 0, and finished supplies the full snapshot.
 //
 // `createController` holds the protocol and takes the WASM module and a
 // `post` function, so the Node tests drive it without a browser.
 
 const TARGET_STEP_MS = 50;
-const SNAPSHOT_COST_FACTOR = 4;
 
 export function createController(wasm, post) {
   let sim = null;
@@ -35,47 +33,25 @@ export function createController(wasm, post) {
   let chunk = 64; // histories per step, adapted to the measured rate
   let doneSoFar = 0; // as of the last step
   let totalRun = 0;
-  let steps = 0; // dynamic: accepted fluence steps
-  let unsent = false; // dynamic: steps run since the last snapshot posted
-  let snapshotDue = 0; // dynamic: earliest time for the next one
 
   const free = () => {
     sim?.free?.();
     sim = null;
-    unsent = false;
   };
   const fail = (e) => {
     state = "idle";
-    try {
-      flush(); // the steps before a failed one stay available
-    } catch {
-      // the session is unusable; report the original error
-    }
     free();
     post({ type: "error", message: String(e?.message ?? e) });
   };
 
-  const takeSnapshot = () => {
-    const t0 = performance.now();
-    const snapshot = JSON.parse(sim.snapshot_json());
-    const t1 = performance.now();
-    snapshotDue = t1 + SNAPSHOT_COST_FACTOR * (t1 - t0);
-    unsent = false;
-    return snapshot;
-  };
   const progress = (extra) => post({ type: "progress", done: doneSoFar, total: totalRun, ...extra });
-  const flush = () => {
-    if (sim && unsent) progress({ steps, snapshot: takeSnapshot() });
-  };
 
   // One step of the session, and its progress message.
   function advance() {
     if (engine === "dynamic") {
-      steps = sim.step();
+      const steps = sim.step();
       doneSoFar = sim.ions_done();
-      unsent = true;
-      const due = sim.done() || performance.now() >= snapshotDue;
-      progress({ steps, snapshot: due ? takeSnapshot() : undefined });
+      progress({ steps, stepUpdate: JSON.parse(sim.latest_step_json()) });
       return;
     }
     const t0 = performance.now();
@@ -139,9 +115,10 @@ export function createController(wasm, post) {
             totalRun = engine === "ion" ? msg.ions : sim.total();
             chunk = engine === "electron" ? 16 : 64;
             doneSoFar = 0;
-            steps = 0;
-            snapshotDue = 0;
-            post({ type: "ready", warnings: Array.from(sim.warnings()), total: totalRun });
+            post({
+              type: "ready", warnings: Array.from(sim.warnings()), total: totalRun,
+              ...(engine === "dynamic" && { stepUpdate: JSON.parse(sim.latest_step_json()) }),
+            });
             break;
           case "run":
           case "resume":
@@ -151,15 +128,11 @@ export function createController(wasm, post) {
             }
             break;
           case "pause":
-            if (state === "running") {
-              state = "paused";
-              flush();
-            }
+            if (state === "running") state = "paused";
             break;
           case "stop": {
             const done = sim ? doneSoFar : 0;
             state = "idle";
-            flush();
             free();
             post({ type: "stopped", done, total: totalRun });
             break;

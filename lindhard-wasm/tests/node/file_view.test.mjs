@@ -6,23 +6,34 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  depthDosePlot, detectEngine, dynamicPlots, energyBudgetRows, fatePlot, isSynthetic, matchDataFiles,
+  chargePlot, dataPaths, depthDosePlot, dynamicPlots, energyBudgetRows, fatePlot, isSynthetic, matchDataFiles,
 } from "../../web/file_view.js";
+import { plotExtent } from "../../web/plots.js";
 
 const example = (path) => readFileSync(new URL(`../../../examples/${path}`, import.meta.url), "utf8");
 
-test("the engine follows the section headers of the input", () => {
-  assert.equal(detectEngine(example("electron/e_10keV_si.toml")), "electron");
-  assert.equal(detectEngine(example("electron/e_10keV_resist_on_si.toml")), "electron");
-  assert.equal(detectEngine(example("dynamic/as_1keV_si_film.toml")), "dynamic");
-  assert.equal(detectEngine(example("as_50keV_si_sio2.toml")), null);
-  assert.equal(detectEngine("# [dynamic] is off\n[beam]\n"), null);
-});
-
-test("a data file is registered under its name and under the paths that end in it", () => {
-  const bytes = new Uint8Array([1]);
-  const toml = 'optical_elf = "data/elf.toml"\nother = \'..\\x\\elf.toml\'\nmore = "myelf.toml"';
-  assert.deepEqual(Object.keys(matchDataFiles(toml, { "elf.toml": bytes })).sort(), ["..\\x\\elf.toml", "data/elf.toml", "elf.toml"]);
+test("file binding uses only paths read by target materials and lists every unresolved path", () => {
+  const paths = dataPaths({
+    target: { layers: [{ material: "Resist" }], substrate: "Si" },
+    electron: { materials: {
+      Resist: { optical_elf: "resist/elf.toml", inner_shells: { binding: "binding.toml" } },
+      Si: { optical_elf: "si/elf.toml", band: { provenance: "other/file.toml" } },
+      Unused: { optical_elf: "unused.toml" },
+    } },
+  });
+  const loose = { name: "elf.toml" };
+  assert.deepEqual(new Set(paths), new Set(["resist/elf.toml", "si/elf.toml", "binding.toml"]));
+  for (const files of [[loose], [loose, { name: "elf.toml" }]]) {
+    assert.throws(() => matchDataFiles(paths, files), (err) => paths.every((p) => err.message.includes(p)));
+  }
+  assert.throws(() => matchDataFiles(["elf.toml"], [loose, { name: "elf.toml" }]), /elf\.toml/);
+  assert.equal(matchDataFiles(["spectra\\elf.toml"], [loose]).get("spectra\\elf.toml"), loose);
+  const directory = paths.map((path) => ({ name: path.split("/").at(-1), webkitRelativePath: `inputs/${path}` }));
+  const bound = matchDataFiles(paths, directory);
+  paths.forEach((path, i) => assert.equal(bound.get(path), directory[i]));
+  const alias = "./resist/../si/elf.toml";
+  assert.equal(matchDataFiles([alias], directory).get(alias).webkitRelativePath, "inputs/si/elf.toml");
+  assert.throws(() => matchDataFiles(["/si/elf.toml"], directory), /\/si\/elf\.toml/);
 });
 
 test("synthetic data is recognised in the input or a data file", () => {
@@ -57,6 +68,32 @@ test("the depth-dose tally is used where the input has one", () => {
   const dose = { depth: { edges_m: [0, 1e-9, 3e-9], ev_per_nm: [{ mean: 5 }, { mean: 2 }], outside_ev: { mean: 0 } } };
   const s = depthDosePlot({ ...electronReport, dose }).series[0];
   assert.deepEqual([s.bins.lo, s.bins.hi, s.y], [[0, 1], [1, 3], [5, 2]]);
+});
+
+test("a negative net charge beyond the last positive bin stays inside both axes", () => {
+  const bins = 256;
+  const counts = Array.from({ length: bins }, (_, i) => ({
+    stopped_primary: Number(i === 12), stopped_secondary: 0,
+    created_by_primary: Number(i === 51), created_by_secondary: 0,
+  }));
+  const spec = chargePlot({ histories: 1, charge: { cylindrical: {
+    grid: { depth: { lo: 0, hi: 64e-9, bins } }, cells: { counts },
+  } } });
+  assert.equal(spec.series[1].y[51], -4);
+  assert.equal(spec.y0, -4);
+  assert.ok(plotExtent(spec).x1 >= spec.series[1].bins.hi[51]);
+});
+
+test("a dose tally with 131072 bins produces a complete plot and export table", () => {
+  const n = 131072;
+  const depth = {
+    edges_m: Array.from({ length: n + 1 }, (_, i) => i * 1e-9),
+    ev_per_nm: Array(n).fill({ mean: 1 }), outside_ev: { mean: 0 },
+  };
+  const spec = depthDosePlot({ dose: { depth } });
+  assert.equal(spec.series[0].y.length, n);
+  assert.deepEqual(spec.table.rows.at(-1), ["deposited energy", n - 1, n, 1]);
+  assert.equal(plotExtent(spec).x1, n);
 });
 
 test("dynamic plots show the composition now and at the start, and quantities against fluence", () => {

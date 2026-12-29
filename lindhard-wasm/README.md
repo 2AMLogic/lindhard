@@ -84,6 +84,10 @@ sim.warnings();                               // the resolver's warnings
   those of `dynamic_steps.csv` and `dynamic_composition.csv`; an empty CSV
   field is `null`. Natively they equal the command line's bit for bit
   (`tests/dynamic.rs`).
+- `latest_step_json()` has the same columns and cumulative rejection count.
+  It returns the fluence row and slab profile for the latest accepted step,
+  or the initial target before the first step. The worker sends this update
+  for every step so the page can combine updates between animation frames.
 
 `ions_done()` and `total()` give the primaries used and asked for. Use them for
 progress: under adaptive stepping (`dynamic.max_change`) the number of fluence
@@ -172,6 +176,10 @@ and dynamic runs take an input file as text (`web/file_run.js` draws them,
 `web/file_view.js` shapes the data), with presets copied from `examples/` by
 `scripts/deploy-site.sh`. A new file the page fetches must be added to that
 script and to `PRECACHE` in `web/sw.js`.
+
+The page uses `parse_input_json()` to read the engine and the decoded paths
+of electron data files. It sends the original TOML to the worker so integer
+seeds retain their full precision.
 
 ## Build
 

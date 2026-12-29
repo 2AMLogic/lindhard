@@ -91,8 +91,11 @@ fluence-dependent (`[dynamic]`) runs take a [TOML input](input.md) as it is,
 under **Electron and dynamic runs** on the full simulator page (not on Quick
 range). Choose a preset, or choose your own input file and, for an electron
 run, the data files it names (the optical energy-loss function and any
-binding-energy table), then press **Run input file**. A file is matched to the
-path in the input by its file name. A missing one is named in the error.
+binding-energy table), then press **Run input file**. You can select individual
+files when each path has a unique filename. If two paths end in the same name,
+choose the folder they are relative to. For example, if the input names
+`resist/elf.toml` and `si/elf.toml`, choose the folder containing `resist`
+and `si`. The page lists any unresolved paths before starting the run.
 Loading such a file with the form's Load button puts it here too. Nothing is
 uploaded.
 

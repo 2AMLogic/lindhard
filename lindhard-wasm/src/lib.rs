@@ -28,6 +28,15 @@ pub fn version() -> String {
     lindhard::VERSION.to_owned()
 }
 
+/// Parse a run description for the page's engine selection and file pickers.
+/// Only the original TOML is passed to the simulation constructor.
+#[wasm_bindgen]
+pub fn parse_input_json(text: &str) -> Result<String, JsError> {
+    let input: serde_json::Value =
+        toml::from_str(text).map_err(|e| JsError::new(&e.to_string()))?;
+    serde_json::to_string(&input).map_err(|e| JsError::new(&e.to_string()))
+}
+
 /// A steppable simulation session for the in-browser simulator: the full
 /// engine behind a handle that a Web Worker drives in small chunks. The
 /// methods marshal to [`Simulation`], where the behaviour is documented.
@@ -205,6 +214,11 @@ impl WasmDynamicSimulation {
     /// The per-step and per-slab tables of everything run so far, as JSON.
     pub fn snapshot_json(&self) -> Result<String, JsError> {
         self.0.snapshot_json().map_err(|e| JsError::new(&e))
+    }
+
+    /// The current fluence step and its slab profile, in snapshot format.
+    pub fn latest_step_json(&self) -> Result<String, JsError> {
+        self.0.latest_step_json().map_err(|e| JsError::new(&e))
     }
 }
 

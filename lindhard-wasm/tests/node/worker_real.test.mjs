@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import test from "node:test";
+import { appendDynamicStep, dataPaths, detectEngine, matchDataFiles } from "../../web/file_view.js";
 import { createController } from "../../web/worker.js";
 
 const pkg = process.env.LINDHARD_WASM_PKG;
@@ -58,6 +59,26 @@ const elfName = "synthetic_plasmon_elf.toml";
 const elf = readFileSync(new URL(`../../../examples/electron/${elfName}`, import.meta.url));
 const electron = { type: "init", engine: "electron", toml: read("../electron.toml"), recordHistories: 4, maxPoints: 200 };
 const dynamic = { type: "init", engine: "dynamic", toml: read("../as_dynamic.toml") };
+
+test("page metadata uses decoded TOML keys and paths, including literal and multiline strings", () => {
+  const parse = (text) => JSON.parse(wasm.parse_input_json(text));
+  const quoted = dynamic.toml.replaceAll("[dynamic", "['dynamic'");
+  assert.equal(detectEngine(parse(quoted)), "dynamic");
+  assert.equal(detectEngine(parse("# [electron]\nseed = 18446744073709551615")), null);
+  const toml = electron.toml.replace("[electron.beam]", '["electron".beam]')
+    .replace(`"${elfName}"`, String.raw`"spectra\\elf.toml"`)
+    .replace(/provenance = ".*"/, 'provenance = """a citation\n[electron.fake]\n"another/file" """');
+  const input = parse(toml);
+  assert.equal(detectEngine(input), "electron");
+  const paths = dataPaths(input);
+  assert.deepEqual(paths, [String.raw`spectra\elf.toml`]);
+  const file = { name: "elf.toml" };
+  const [[path, selected]] = matchDataFiles(paths, [file]);
+  assert.equal(selected, file);
+  const { c, out } = rig();
+  c.handle({ ...electron, toml, files: { [path]: elf } });
+  assert.equal(out[0].type, "ready", JSON.stringify(out[0]));
+});
 
 // With nothing registered, a constructor cannot find the data file.
 const assertNoRegisteredBytes = () =>
@@ -116,6 +137,30 @@ test("a dynamic session runs to the end, and stops part-way", async () => {
   c.handle({ type: "stop" });
   assert.equal(out.at(-1).type, "stopped");
   assert.ok(out.at(-1).done > 0 && out.at(-1).done < total);
+});
+
+test("every accepted fluence step carries exactly its own profile and reconstructs the full snapshot", async () => {
+  const toml = dynamic.toml.replace("ions = 2000", "ions = 120")
+    .replace("ions_per_step = 250", "ions_per_step = 1").replace("1.0e16", "6.0e14");
+  const { c, out } = rig();
+  c.handle({ ...dynamic, toml });
+  c.handle({ type: "run" });
+  await c.idle;
+  const last = out.pop();
+  assert.equal(last.type, "finished", JSON.stringify(last));
+  assert.equal(out.length, 121); // initial composition plus 120 steps
+  let accumulated = null;
+  for (const [i, m] of out.entries()) {
+    assert.equal(m.type, i ? "progress" : "ready");
+    const { steps, composition } = m.stepUpdate;
+    assert.equal(steps.rows.length, 1);
+    assert.equal(steps.rows[0][steps.columns.indexOf("step")], i);
+    assert.equal(steps.rows[0][steps.columns.indexOf("ions_done")], m.done ?? 0);
+    assert.equal(composition.rows.length, steps.rows[0][steps.columns.indexOf("n_slabs")]);
+    assert.ok(composition.rows.every((row) => row[composition.columns.indexOf("step")] === i));
+    accumulated = appendDynamicStep(accumulated, m.stepUpdate);
+  }
+  assert.deepEqual(accumulated, last.snapshot);
 });
 
 test("a dynamic input error posts error", () => {
