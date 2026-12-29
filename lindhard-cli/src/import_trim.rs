@@ -263,6 +263,8 @@ fn convert(text: &str) -> Result<(String, Vec<String>)> {
             layers,
             substrate: None,
             solids: Vec::new(),
+            voxels: None,
+            meshes: Vec::new(),
         },
         physics: Physics {
             follow_recoils: mode != 1,

@@ -216,6 +216,16 @@ pub enum GeometryError {
         /// The signed volume, m^3.
         volume_m3: f64,
     },
+    /// One shell of a mesh with several faces the wrong way for its nesting.
+    #[error("mesh shell {shell} (enclosed by {enclosing} other shell(s)) has signed volume {volume_m3} m^3: normals must point out of the solid, so an outer surface is positive and a cavity negative")]
+    MeshShellOrientation {
+        /// Shell index, in order of first triangle.
+        shell: usize,
+        /// The shell's signed volume, m^3.
+        volume_m3: f64,
+        /// How many other shells enclose it.
+        enclosing: usize,
+    },
     /// A CSG solid has an invalid primitive (non-finite or non-positive
     /// size, zero axis or normal), an empty union or intersection, or an
     /// empty bounding box.

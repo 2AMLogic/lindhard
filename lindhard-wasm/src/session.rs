@@ -140,6 +140,11 @@ impl Simulation {
     /// trajectories of at most `max_points` points each. Every error of the
     /// input (bad TOML, unknown element, energy out of range, an unsupported
     /// section) is returned as text.
+    ///
+    /// Data files the input names (`[[target.meshes]]` files, stopping tables)
+    /// are not read from disk: register their bytes first with
+    /// [`ElectronSimulation::set_data_file`](crate::ElectronSimulation::set_data_file)
+    /// (`setDataFile` in JavaScript), under the exact name the input uses.
     pub fn new(input_toml: &str, record_histories: u32, max_points: u32) -> Result<Self, String> {
         Self::build(input_toml, None, record_histories, max_points)
     }
@@ -178,7 +183,11 @@ impl Simulation {
                     .into(),
             );
         }
-        let resolved = input.resolve().map_err(|e| e.to_string())?;
+        // There is no file system here: mesh files (and any other data file
+        // the input names) are the bytes registered with `set_data_file`.
+        let resolved = crate::electron::FILES
+            .with_borrow(|files| input.resolve_with_files(files))
+            .map_err(|e| e.to_string())?;
         let total = capped_ions(&resolved)?;
 
         let table = cached_scattering_table(&resolved);

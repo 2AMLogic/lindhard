@@ -10,7 +10,7 @@
 use std::fmt::Write as _;
 
 use lindhard::elements::symbol;
-use lindhard::geometry::{CsgGeometry, Geometry, Stack};
+use lindhard::geometry::{Geometry, Stack};
 use lindhard::input::Target;
 use lindhard::input::TuningReport;
 use lindhard::input::{ModelInfo, Resolved, ResolvedLayer};
@@ -111,19 +111,43 @@ pub(crate) fn target_layers(stack: &Stack, layers: &[ResolvedLayer]) -> Vec<Laye
         .collect()
 }
 
-/// The `target[]` array for a `[[target.solids]]` run: one record per region
-/// (top-level solid), with the solid's `x` extent in place of the layer's
-/// front/back faces and the material its region is filled with.
-pub(crate) fn target_solids(g: &CsgGeometry, layers: &[ResolvedLayer]) -> Vec<LayerOut> {
+/// The `target[]` array of a summary for any target kind: one record per
+/// region. For a layer stack, [`target_layers`]; otherwise the region's `x`
+/// extent in place of the layer's front/back faces (of a solid or mesh, its
+/// bounding box; of a voxel, its slice) and the material it is filled with.
+pub(crate) fn target_records(target: &Target, layers: &[ResolvedLayer]) -> Vec<LayerOut> {
+    match target {
+        Target::Stack(stack) => target_layers(stack, layers),
+        Target::Csg(g) => region_records(g, layers, |i| {
+            let (lo, hi) = g.solid(i).bounds();
+            [lo[0], hi[0]]
+        }),
+        Target::Voxels(g) => region_records(g, layers, |i| {
+            let [ix, ..] = g.voxel_of(i);
+            let h = g.spacing_m()[0];
+            [ix as f64 * h, (ix + 1) as f64 * h]
+        }),
+        Target::Mesh(g) => region_records(g, layers, |i| {
+            let (lo, hi) = g.mesh(i).bounds();
+            [lo[0], hi[0]]
+        }),
+    }
+}
+
+fn region_records(
+    g: &dyn Geometry,
+    layers: &[ResolvedLayer],
+    x_extent_m: impl Fn(usize) -> [f64; 2],
+) -> Vec<LayerOut> {
     (0..g.n_regions())
         .map(|i| {
             let m = g.material(g.material_index(i));
-            let (lo, hi) = g.solid(i).bounds();
+            let [front, back] = x_extent_m(i);
             LayerOut {
                 index: i,
                 source: layers[i].source.clone(),
-                front_nm: lo[0] / NM,
-                back_nm: Some(hi[0] / NM),
+                front_nm: front / NM,
+                back_nm: Some(back / NM),
                 atom_density_per_cm3: m.atom_number_density() * 1e-6,
                 material: MaterialSpec::from(m.clone()),
             }
@@ -182,8 +206,8 @@ pub fn damage_export_parts(
 /// The versioned damage-export text of `report` for either engine: the
 /// header carries `producer`, `engine`, the `lindhard` version, the `seed` and
 /// the SHA-256 of `input` (the resolved-input echo, serialized compactly).
-/// Voxel masses come from `geometry`; for a geometry that cannot supply them
-/// (a mesh or CSG target) the `mass_kg` column is left empty.
+/// Voxel masses come from `geometry` (a layer stack or a voxel target); for a
+/// geometry that cannot supply them (a mesh or CSG target) the `mass_kg` column is left empty.
 pub fn export_csv<T: serde::Serialize>(
     report: lindhard::tally::VoxelReport,
     geometry: &dyn Geometry,
