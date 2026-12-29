@@ -128,7 +128,8 @@ impl Export {
 
         let lateral = ions
             .as_deref()
-            .map(|rows| LateralProfile::from_ions(rows, &depth));
+            .zip(summary.beam_axis_nm())
+            .map(|(rows, axis)| LateralProfile::from_ions(rows, &depth, axis));
         let moments = range_moments(&summary, lateral.as_ref().map(|profile| &profile.all));
         let range = range_txt(&summary, &depth, &moments)?;
         let mut texts = vec![(RANGE_FILE, range)];
@@ -261,6 +262,10 @@ impl DepthGrid {
 struct SummaryTarget {
     #[serde(default)]
     solids: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    layers: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    substrate: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -358,6 +363,10 @@ struct SummaryRecoils {
 #[derive(Deserialize)]
 struct SummaryRange {
     stopped: u64,
+    /// Absent from a run made before the lateral and radial moments were
+    /// measured from the beam entry point.
+    #[serde(default)]
+    beam_axis_nm: Option<[f64; 2]>,
     #[serde(default)]
     depth: Option<SummaryMoments>,
     #[serde(default)]
@@ -395,6 +404,20 @@ struct SummaryFiles {
     /// Absent from a run made before the cascade defects were tallied per
     /// element and the primary knock-ons by depth.
     damage_by_element: Option<String>,
+}
+
+impl Summary {
+    /// `[y0, z0]` of the beam axis, nm. A run that does not record it has
+    /// radial moments measured from `y = z = 0`, which is the axis of a layer
+    /// stack; for any other target the axis is unknown (`None`).
+    fn beam_axis_nm(&self) -> Option<[f64; 2]> {
+        let target = &self.input.target;
+        let stack = !target.layers.is_empty() || target.substrate.is_some();
+        self.results
+            .range
+            .beam_axis_nm
+            .or(stack.then_some([0.0; 2]))
+    }
 }
 
 fn read_summary(dir: &Path) -> Result<Summary> {
@@ -1242,7 +1265,9 @@ struct LateralProfile {
 }
 
 impl LateralProfile {
-    fn from_ions(ions: &[Ion], depth: &[DepthBin]) -> Self {
+    /// The spread of the stopped ions about the beam axis `axis_nm`
+    /// (`[y0, z0]`); `ions.csv` holds positions in geometry coordinates.
+    fn from_ions(ions: &[Ion], depth: &[DepthBin], axis_nm: [f64; 2]) -> Self {
         let mut profile = Self {
             all: Spread::default(),
             by_depth: vec![Spread::default(); depth.len()],
@@ -1254,6 +1279,7 @@ impl LateralProfile {
             let index = depth
                 .partition_point(|bin| bin.lo_nm <= x)
                 .saturating_sub(1);
+            let (y, z) = (y - axis_nm[0], z - axis_nm[1]);
             profile.by_depth[index].add(y, z);
             profile.all.add(y, z);
         }
@@ -1264,7 +1290,13 @@ impl LateralProfile {
 /// The same three overall range lines appear in Tables 9-3 and 9-7.
 fn range_moments(summary: &Summary, spread: Option<&Spread>) -> String {
     let d = summary.results.range.depth.as_ref();
-    let r = summary.results.range.radial.as_ref();
+    // Moments about an unknown axis may be offset: leave them out.
+    let r = summary
+        .results
+        .range
+        .radial
+        .as_ref()
+        .filter(|_| summary.beam_axis_nm().is_some());
     let [lateral, lateral_sd, radial, radial_sd] = spread
         .and_then(Spread::values)
         .map_or([None; 4], |values| values.map(Some));
@@ -1738,7 +1770,9 @@ fn note(
     if !summary.input.target.solids.is_empty() {
         note.push(format!("{RANGE_FILE}: layer stack details are omitted for a solid target; region bounds are in summary.json"));
     }
-    if ions.is_none() {
+    if summary.beam_axis_nm().is_none() {
+        note.push(format!("{LATERAL_FILE}: not written; {RANGE_FILE}: the lateral and radial ranges and their straggling are blank because the run does not record its beam axis (`results.range.beam_axis_nm`) and its target is not a layer stack, so they could be offset; run it again"));
+    } else if ions.is_none() {
         if r.range.radial.is_none() {
             note.push(format!("{RANGE_FILE}: radial range and straggling are blank because the run has neither radial moments nor per-ion coordinates"));
         }
@@ -1809,7 +1843,7 @@ mod tests {
   "format": {"name": "lindhard-summary", "version": 1},
   "software": {"name": "lindhard", "version": "0.0.1", "git_describe": "v0.0.1-134-g11fd0d45"},
   "input": {"beam": {"ion": "B", "energy_ev": 5000.0, "tilt_deg": 7.0, "azimuth_deg": 0.0},
-            "target": {"layers": []}, "tally": {"depth_bin_nm": 10.0, "depth_bins": 3}},
+            "target": {"layers": [{"material": "SiO2", "thickness_nm": 10.0}], "substrate": "Si"}, "tally": {"depth_bin_nm": 10.0, "depth_bins": 3}},
   "physics": {"models": [], "target": [
     {"index": 0, "source": "SiO2", "front_nm": 0.0, "back_nm": 10.0,
      "atom_density_per_cm3": 6.615203804071035e22,
@@ -2157,7 +2191,7 @@ mod tests {
                 &depth(),
                 &range_moments(
                     &summary(),
-                    Some(&LateralProfile::from_ions(&ions(), &depth()).all)
+                    Some(&LateralProfile::from_ions(&ions(), &depth(), [0.0; 2]).all)
                 )
             )
             .unwrap(),
@@ -2181,7 +2215,7 @@ mod tests {
             "depth_lo_nm,depth_hi_nm,stopped_primaries,fraction_per_nm\n0,10,2,0.04\n10,20,1,0.02\n20,30,0,0\n30,inf,1,\n",
             "depth", &DepthGrid { depth_bins: 4, depth_bin_nm: 10.0 },
         ).unwrap();
-        let profile = LateralProfile::from_ions(&parse_ions(csv, "ions").unwrap(), &d);
+        let profile = LateralProfile::from_ions(&parse_ions(csv, "ions").unwrap(), &d, [0.0; 2]);
         let mut s = summary();
         s.results.range.radial = None; // recover the radial moments from the coordinates
         let moments = range_moments(&s, Some(&profile.all));

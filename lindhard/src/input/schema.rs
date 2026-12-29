@@ -974,9 +974,9 @@ pub struct TallySpec {
 }
 
 /// `[tally.voxel]`: the regular grid of the voxel tally
-/// ([`crate::tally::VoxelTallyGrid`]). `x` is the depth; the beam is along
-/// `+x` from `y = z = 0`. Voxel `i` owns `[origin + i * spacing, origin + (i +
-/// 1) * spacing)` on each axis.
+/// ([`crate::tally::VoxelTallyGrid`]). `x` is the depth. The grid is in
+/// geometry coordinates, not offsets from the beam axis. Voxel `i` owns
+/// `[origin + i * spacing, origin + (i + 1) * spacing)` on each axis.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelTallySpec {
