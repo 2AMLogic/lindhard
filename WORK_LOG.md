@@ -8,6 +8,26 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-29
+
+- **PR #1016**: feat(electron): opt-in bremsstrahlung channel, Al yield against data
+- **PR #1126**: fix(web): make the simulator reload offline on a clean-URL host (#1125)
+- **PR #1123**: fix(cli): include side escapes in the ion summary energy budget (#1121)
+- **PR #1122**: Deprecate lindhard_cli::output::export_csv
+- **PR #1120**: Measure ion lateral and radial results from the beam entry point
+- **PR #1115**: Drive the electron and dynamic sessions from the simulator page
+- **PR #1118**: Expose [target.voxels] and [[target.meshes]] target inputs for ion and electron runs
+- **PR #1112**: Expose stopping_table (dE/dx and CSDA range grids) in lindhard-py with CLI parity
+- **PR #1111**: Add a steppable WebAssembly session for electron transport
+- **Issue #1125** (closed): Make the simulator work offline on the published site, where its browser test fails
+- **Issue #1121** (closed): summary.json leaves lateral escapes out of the ion energy budget
+- **Issue #1074** (closed): Simplify: remove the caller-less output::export_csv wrapper in lindhard-cli
+- **Issue #1117** (closed): Ion lateral and radial moments are measured from y = z = 0, not from the beam entry point
+- **Issue #1113** (closed): Drive ElectronSimulation and DynamicSimulation in the lindhard-wasm Web Worker and browser simulator UI
+- **Issue #1114** (closed): Expose [target.voxels] 3-D VoxelGrid and [[target.meshes]] STL/OBJ target inputs across ion and electron TOML runs
+- **Issue #1110** (closed): Expose stopping_table (electronic/nuclear dE/dx and CSDA range grids) in lindhard-py with CLI parity
+- **Issue #1109** (closed): Add a steppable ElectronSimulation WebAssembly session to lindhard-wasm with chunk-invariant Node parity tests
+
 ### 2026-12-28
 
 - **PR #1107**: chore(deps): bump serde from 1.0.229 to 1.0.230 in the cargo-minor-patch group across 1 directory
@@ -636,29 +656,6 @@ Chronological record of notable decisions and merges.
 - **PR #509**: data(stopping): per-plot count check for the Li per-pair plots
 - **Issue #495** (closed): [Epic #33] Digitize measured projected-range plots (B, P, As in Si; He in air)
 - **PR #507**: data(ranges): count-check report and hand check for the srim.org range figures
-
-### 2026-10-29
-
-- **Issue #479** (closed): lindhard-wasm: Simulation session for the full engine (layered compound targets, chunked runs, IonReport and trajectories as JSON)
-- **PR #482**: feat: add stepwise Simulation session to lindhard-wasm
-- **Issue #470** (closed): Project landing page on the Pages site with validation status
-- **PR #480**: feat: landing page over the book root, with a relative-link check
-- **Issue #488** (closed): Supply primary papers to complete the first batch of measured stopping datasets
-- **PR #505**: feat(data): add per-paper digitized stopping datasets for H and He in Si and Cu
-- **Issue #502** (closed): Fix stale srim_org_h_he.csv name in stopping compilation README
-- **PR #504**: docs: point compilation README at renamed srim_org_stopping.csv
-- **PR #500**: Recover hidden srim.org points; add Li, ranges and compound figures (#486)
-- **Issue #485** (closed): [Epic #33] Preserve the srim.org experimental stopping bibliography (~2,300 papers) as CC0 data
-- **PR #494**: feat: add srim.org experimental-paper bibliography for pairs and compounds
-- **Issue #499** (closed): [Epic #33] Admit the digitized-compilation origin in the stopping loader and residual report
-- **PR #501**: feat(stopping): admit the digitized-compilation origin in loader and report
-- **PR #493**: Digitize the srim.org H and He stopping compilation (7,241 measured points)
-- **Issue #489** (closed): [Epic #33] Book chapter: history and literature of ion stopping, with a page on James F. Ziegler (1935–2024)
-- **PR #492**: docs: add history-and-literature chapter and Ziegler page to the book
-- **PR #484**: docs(clean-room): allow measured points from the srim.org compilation (operator ruling)
-- **Issue #179** (closed): [Epic #12] Crystal step 19b: hexagonal lattices (wurtzite GaN, 4H/6H-SiC)
-- **PR #491**: test: derive 4H-SiC density tolerance from measured spread
-- **PR #490**: docs: record first-batch measured-stopping search and unreadable papers
 
 ## 2026-10-07
 
