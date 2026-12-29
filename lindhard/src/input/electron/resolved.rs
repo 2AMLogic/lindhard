@@ -332,8 +332,9 @@ impl ResolvedElectron {
                 name: "kramers-born",
                 citation: Cow::Borrowed(
                     "nonrelativistic Born (Kramers) spectrum of an unscreened nucleus, \
-                     (16/3) alpha Z^2 r_e^2 (mc^2/(T k)) ln[(1+sqrt(1-k/T))/sqrt(1-k/T)], \
-                     photons generated above the cutoff as a Poisson process along each free \
+                     (8/3) alpha Z^2 r_e^2 (mc^2/(T k)) \
+                     ln[(1+sqrt(1-k/T))/(1-sqrt(1-k/T))], \
+                     photons generated above the cutoff as a competing event of the free \
                      flight, dipole emission pattern (photon::brems, module docs; sources \
                      read and unread in docs/data-provenance.md)",
                 ),

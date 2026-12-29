@@ -599,3 +599,127 @@ fn a_by_region_tally_is_refused_with_the_channel_on() {
     let err = FullElectronTally::by_region(&on, config()).unwrap_err();
     assert!(err.to_string().contains("not by region"), "{err}");
 }
+
+/// Forward elastic scattering at a mean free path of `lambda` m: it changes
+/// neither the direction nor the energy of an electron.
+fn forward_elastic(lambda: f64) -> lindhard::electron::transport::LayerTables {
+    let mut t = empty_layer();
+    t.elastic = common::synthetic_table(
+        lindhard::electron::data::SamplingAxis::ElasticPolarAngle,
+        1.0 / lambda,
+        |_, _| 0.0,
+    );
+    t
+}
+
+/// Added events that change nothing must not move where photons are emitted or
+/// where the electron stops (PR #1016 review).
+#[test]
+fn events_that_change_nothing_leave_the_emission_depth_alone() {
+    let n = 4096u64;
+    let depths = |tables| {
+        let t = Transport::new(
+            Stack::semi_infinite(silicon()),
+            vec![tables],
+            TransportConfig::new(8500.0),
+        )
+        .unwrap();
+        let t = with_brems(t, CUTOFF, &PhotonTable::standard());
+        let seen = t
+            .run(23, n, 64, &Primary::normal(9000.0), Recorder::default)
+            .unwrap()
+            .tally;
+        // Every first emission stops its primary, where it is emitted.
+        assert_eq!(seen.photons.len() as u64, n);
+        for s in &seen.photons {
+            assert_eq!(s.photon.position, s.end);
+        }
+        seen.photons
+            .iter()
+            .map(|s| s.photon.position[0])
+            .sum::<f64>()
+            / n as f64
+    };
+    let alone = depths(empty_layer());
+    let padded = depths(forward_elastic(0.5));
+    // Exponential depths: the standard error of each mean is 1.6 % of it.
+    assert!(common::rel(padded, alone) < 0.1, "{padded} against {alone}");
+}
+
+/// A photon emitted on an exterior face starts in the emitting layer: it
+/// leaves through that face if it points outward and stays in the target's
+/// transport if it points inward.
+#[test]
+fn a_photon_emitted_on_the_back_face_is_not_missed() {
+    use lindhard::geometry::Face;
+    let first = |stack, index| {
+        let t = radiation_only(stack, TransportConfig::new(8500.0));
+        let mut seen = Recorder::default();
+        let mut rng = lindhard::rng::stream(23, index);
+        t.history(&mut seen, &mut rng, index, &Primary::normal(9000.0))
+            .unwrap();
+        seen.photons.pop().expect("one photon")
+    };
+    let (mut outward, mut inward) = (0, 0);
+    for index in 0..32 {
+        let free = first(Stack::semi_infinite(silicon()), index)
+            .photon
+            .position[0];
+        let slab = Stack::new(vec![(silicon(), free)], None).unwrap();
+        let seen = first(slab, index);
+        assert_eq!(seen.photon.position[0], free);
+        if seen.photon.direction[0] > 0.0 {
+            match seen.photon.outcome {
+                PhotonOutcome::Escaped {
+                    face, energy_ev, ..
+                } => {
+                    assert_eq!(face, Face::Back);
+                    assert_eq!(energy_ev, seen.photon.energy_ev);
+                }
+                ref other => panic!("outward photon {index}: {other:?}"),
+            }
+            outward += 1;
+        } else {
+            assert_ne!(seen.photon.outcome, PhotonOutcome::Missed, "{index}");
+            inward += 1;
+        }
+    }
+    assert!(outward > 0 && inward > 0);
+}
+
+/// Every collision is chosen from rates the coverage hook saw at the energy
+/// the electron has, including after an emission lowered it.
+#[test]
+fn the_coverage_hook_sees_the_energy_each_collision_is_chosen_at() {
+    use lindhard::electron::transport::{GridCoverage, TableChannel};
+    #[derive(Default)]
+    struct Lookups {
+        energy_ev: f64,
+        collisions_after_emission: u64,
+        emitted: bool,
+    }
+    impl ElectronTally for Lookups {
+        fn table_lookup(&mut self, st: &ElectronState, _: TableChannel, _: GridCoverage) {
+            self.energy_ev = st.energy_ev;
+        }
+        fn bremsstrahlung(&mut self, _: &ElectronState, _: &BremsPhoton) {
+            self.emitted = true;
+        }
+        fn elastic(&mut self, after: &ElectronState, _: f64) {
+            assert_eq!(after.energy_ev, self.energy_ev);
+            self.collisions_after_emission += u64::from(self.emitted);
+        }
+        fn end_history(&mut self, _: u64, _: lindhard::electron::transport::Fate) {
+            self.emitted = false;
+        }
+        fn merge(&mut self, other: Self) {
+            self.collisions_after_emission += other.collisions_after_emission;
+        }
+    }
+    let on = with_brems(transport(slab(2699.0e3)), CUTOFF, &PhotonTable::standard());
+    let seen = on
+        .run(11, HISTORIES, 16, &Primary::normal(E0), Lookups::default)
+        .unwrap()
+        .tally;
+    assert!(seen.collisions_after_emission > 0);
+}

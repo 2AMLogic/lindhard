@@ -53,12 +53,11 @@ pub trait ElectronTally: Send {
 
     /// A bremsstrahlung photon left the electron with `photon.energy_ev`
     /// (module docs, "Bremsstrahlung"); `after` is the electron **after**
-    /// losing that energy, at the end of the flight the photon was emitted
-    /// on, with the direction it had throughout that flight. The photon was
-    /// followed through the target and `photon.outcome` says how it ended.
-    /// Called once per photon, in the order they were sampled, after the
-    /// [`ElectronTally::step`] of that flight and before the collision or
-    /// face that ends it; only with the channel on
+    /// losing that energy, at the point of emission, with its direction
+    /// unchanged. The photon was followed through the target and
+    /// `photon.outcome` says how it ended. Called once per photon, after the
+    /// [`ElectronTally::step`] of the flight that ends at the emission; only
+    /// with the channel on
     /// ([`Transport::with_bremsstrahlung`](super::Transport::with_bremsstrahlung)).
     fn bremsstrahlung(&mut self, _after: &ElectronState, _photon: &BremsPhoton) {}
 

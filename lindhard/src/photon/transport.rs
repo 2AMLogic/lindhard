@@ -228,6 +228,34 @@ impl PhotonMaterials {
         geometry: &dyn Geometry,
         source: &PhotonSource,
         rng: &mut R,
+        tally: Option<&mut PhotonTally>,
+    ) -> PhotonOutcome {
+        let pos = source.position.unwrap_or_else(|| geometry.entry_point());
+        self.follow(geometry, geometry.locate(pos), source, rng, tally)
+    }
+
+    /// [`PhotonTransport::trace`] for a photon that starts in `region`, which
+    /// its position alone need not determine: a photon emitted on a face
+    /// belongs to the region the emitter was in.
+    pub(crate) fn trace_from<R: Rng + ?Sized>(
+        &self,
+        geometry: &dyn Geometry,
+        region: usize,
+        source: &PhotonSource,
+        rng: &mut R,
+        tally: Option<&mut PhotonTally>,
+    ) -> PhotonOutcome {
+        self.follow(geometry, Some(region), source, rng, tally)
+    }
+
+    /// The history of one photon from `start`, the region of the source
+    /// position (`None` outside the target: the photon misses it).
+    fn follow<R: Rng + ?Sized>(
+        &self,
+        geometry: &dyn Geometry,
+        start: Option<usize>,
+        source: &PhotonSource,
+        rng: &mut R,
         mut tally: Option<&mut PhotonTally>,
     ) -> PhotonOutcome {
         if let Some(t) = tally.as_deref_mut() {
@@ -236,7 +264,7 @@ impl PhotonMaterials {
         }
         let mut pos: V3 = source.position.unwrap_or_else(|| geometry.entry_point());
         let dir = normalize(source.direction);
-        let Some(mut region) = geometry.locate(pos) else {
+        let Some(mut region) = start else {
             if let Some(t) = tally.as_deref_mut() {
                 t.n_missed += 1;
                 t.missed_ev += source.energy_ev;

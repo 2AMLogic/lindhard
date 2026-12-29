@@ -28,9 +28,11 @@ reduce a photon's energy below that edge. The joint spectrum records the
 actual exit energy summed in each energy and polar bin. Sum the accepted
 bins at 40 to 50 degrees and divide by their solid angle.
 
-The bin holds all azimuths about the surface normal: the escaping photons of
-lindhard are uniform in azimuth (the polar spectrum is not resolved in it), so
-the bin's value per steradian is what a detector anywhere on that cone reads.
+The bin holds all azimuths about the surface normal (the polar spectrum does
+not resolve azimuth). Comparing it with a detector at one azimuth assumes that
+the escaping energy per steradian there equals the all-azimuth average; the
+photon-count check in `docs/validation.md` does not establish that for the
+summed energy at every beam energy.
 
 The 0.5 keV energy bins align with the window and the excluded intervals.
 The counting estimate is the inverse square root of the accepted photon

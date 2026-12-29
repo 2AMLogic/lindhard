@@ -88,17 +88,18 @@
 //!   ([`crate::electron::secondary`], "Inner-shell events"). Layers default
 //!   to no shell channel, which is exactly the valence-only transport.
 //! - **Bremsstrahlung (opt-in for the whole run).** With
-//!   [`Transport::with_bremsstrahlung`] every free flight of an electron above
-//!   the photon-energy cutoff generates photons as a Poisson process along it,
-//!   from the [`KramersBrems`] spectrum integrated above the cutoff (module
-//!   docs, "Bremsstrahlung"). Each photon is followed through the target with
-//!   the photon transport of [`crate::photon`] and reported to
+//!   [`Transport::with_bremsstrahlung`] the generation of a photon above the
+//!   photon-energy cutoff is one more competing event of the free flight, at
+//!   the rate of the [`KramersBrems`] spectrum integrated above the cutoff
+//!   (module docs, "Bremsstrahlung"). The photon is followed through the
+//!   target with the photon transport of [`crate::photon`] and reported to
 //!   [`ElectronTally::bremsstrahlung`]; its energy is taken from the electron
-//!   at the end of the flight. Off by default, which is the transport of
+//!   at the point of emission. Off by default, which is the transport of
 //!   before, bit for bit.
 //! - **Channel choice.** With the rates in the fixed order elastic,
 //!   inelastic (valence), phonon emission, phonon absorption, polaron
-//!   trapping, then the inner shells in the order given, the channel is the
+//!   trapping, bremsstrahlung, then the inner shells in the order given, the
+//!   channel is the
 //!   first whose cumulative rate exceeds `u · total`; channels with zero
 //!   rate are never chosen (a rounding overshoot falls to the last channel
 //!   with a positive rate). A layer without shells sums and compares exactly
@@ -242,15 +243,11 @@
 //! with zero total rate draws nothing. Secondaries continue on the same
 //! stream, in stack order, after the electron before them ends.
 //!
-//! With both collisions and bremsstrahlung active, every flight above the
-//! photon cutoff draws, right after its `step` hook, one uniform for the
-//! number of photons along it (more only when that number is not zero: the
-//! Poisson draw repeats while its running product stays above the mean's
-//! exponential), then per photon one uniform for its position along the
-//! flight, two per trial for its energy and two for its direction, then what
-//! its own transport through the target draws. At or below the cutoff energy
-//! a flight draws nothing, so a run in which no electron ever exceeds the
-//! cutoff is identical to one without the channel.
+//! A bremsstrahlung event draws, after the channel choice, two uniforms per
+//! trial for the photon's energy and two for its direction, then what the
+//! photon's transport through the target draws. At or below the cutoff energy
+//! the rate is zero, so a run in which no electron ever exceeds the cutoff is
+//! identical to one without the channel.
 //!
 //! # Bremsstrahlung
 //!
@@ -265,23 +262,24 @@
 //! [`Transport::run`] refuses a primary whose energy inside the first layer
 //! exceeds the table's highest energy (its photons could exceed it too).
 //!
-//! Along every flight of an electron of kinetic energy `T` above the cutoff,
-//! photons with `k >= cutoff` are a Poisson process of rate
-//! `Σ nᵢ σᵢ(T)`, `σᵢ` the spectrum of element `i` integrated from the cutoff
-//! to `T`. When radiation alone is active, the first emission ends the
-//! flight at its exponential free path. A face reached first interrupts that
-//! flight without emission. If the distances coincide, the electron emits in
-//! its current layer before the face is handled.
+//! An electron of kinetic energy `T` above the cutoff generates photons with
+//! `k >= cutoff` at the rate `Σ nᵢ σᵢ(T)`, `σᵢ` the spectrum of element `i`
+//! integrated from the cutoff to `T`. That rate is added to the total rate the
+//! free path is drawn from, and the event at the end of the path is chosen
+//! among the collision channels and this one in proportion to their rates.
+//! So photons are emitted in path order, at rates of the energy the electron
+//! has where it emits them: it travels, and `step` reports, only the distance
+//! up to the emission, and the next free path is drawn at the remaining
+//! energy. An emission that brings the electron below its stopping threshold
+//! ends its history at the point of emission.
 //!
-//! With collisions active, the transport draws the photon count for the
-//! distance travelled to the collision or face. Each photon gets a position
-//! uniform along the segment, an energy from the spectrum and a dipole
-//! direction about the electron's direction. The electron loses that energy
-//! at once. At the energies of this engine the bremsstrahlung rate is far
-//! below the collision rate, so the transport keeps the free path drawn at
-//! the initial energy. At its endpoint the collision rates are evaluated at
-//! the remaining energy. An emission that brings the electron below its
-//! stopping threshold ends its history at the end of the segment.
+//! The photon leaves from the point of emission, with an energy from the
+//! spectrum and a dipole direction about the electron's direction, which the
+//! emission leaves unchanged. A face reached before the free path ends is
+//! crossed with nothing emitted. A face reached exactly at the free path
+//! counts as reached, as for a collision, except when radiation is the only
+//! channel: the electron then emits in its current layer before the face is
+//! handled, and the photon starts in that layer.
 //!
 //! Photons below the cutoff are not generated and their energy is not taken
 //! from the electron.
@@ -312,8 +310,9 @@
 //! then [`ElectronTally::inner_shell`] with the shell, then (with a
 //! secondary model) [`ElectronTally::secondary`]. With the bremsstrahlung
 //! channel on, each generated photon is reported once through
-//! [`ElectronTally::bremsstrahlung`], after the `step` of its flight and before
-//! the collision or face at the end of that flight.
+//! [`ElectronTally::bremsstrahlung`], after the `step` of the flight that ends
+//! at its point of emission (and, for an emission on a face, before the face
+//! is handled).
 //!
 //! [`ElectronTally::table_lookup`] is a diagnostic hook, also with a no-op
 //! default: it reports, per channel, whether each rate evaluation read the
@@ -333,7 +332,7 @@ use crate::electron::secondary::{kieft_bosch, kieft_bosch_shell, Outcome, Second
 use crate::geometry::{ExitOutcome, Flight, Geometry, Stack};
 use crate::photon::data::ENERGY_MAX_EV;
 use crate::photon::{BremsSampler, KramersBrems, PhotonMaterials, PhotonSource, PhotonTable};
-use crate::rng::{poisson, try_run_particles_range, uniform};
+use crate::rng::{try_run_particles_range, uniform};
 
 mod sampling;
 mod tally;
@@ -1081,7 +1080,11 @@ impl<G: Geometry> Transport<G> {
         let (el, el_at) = rate(&tabs.elastic, st.energy_ev);
         let (inel, inel_at) = rate(&tabs.inelastic, st.energy_ev);
         let (em, ab, tr) = chans.rates(st.energy_ev);
-        let mut total = el + inel + em + ab + tr;
+        let br = self
+            .brems
+            .as_ref()
+            .map_or(0.0, |c| c.samplers[st.layer].rate_per_m(st.energy_ev));
+        let mut total = el + inel + em + ab + tr + br;
         // Inner-shell channels, after the others (module docs). A channel is
         // closed when the primary cannot pay its binding energy: the largest
         // loss allowed is `E` without a secondary model and `E - E_F` with
@@ -1109,6 +1112,7 @@ impl<G: Geometry> Transport<G> {
             em,
             ab,
             tr,
+            br,
             total,
         }
     }
@@ -1143,28 +1147,19 @@ impl<G: Geometry> Transport<G> {
             );
             let shells = &self.shells[st.layer];
             let Rates {
-                mut el,
-                mut el_at,
-                mut inel,
-                mut inel_at,
-                mut em,
-                mut ab,
-                mut tr,
-                mut total,
+                el,
+                el_at,
+                inel,
+                inel_at,
+                em,
+                ab,
+                tr,
+                br,
+                total,
             } = self.collision_rates(st, &mut shell_rates);
             let mu = st.dir[0];
-            // When radiation is the only channel, its free path already
-            // determines the first emission, unless a face intervenes.
-            let collisions_active = total > 0.0;
-            let rate = if collisions_active {
-                total
-            } else {
-                self.brems
-                    .as_ref()
-                    .map_or(0.0, |c| c.samplers[st.layer].rate_per_m(st.energy_ev))
-            };
-            let free = if rate > 0.0 {
-                -(1.0 - uniform(rng)).ln() / rate
+            let free = if total > 0.0 {
+                -(1.0 - uniform(rng)).ln() / total
             } else {
                 f64::INFINITY
             };
@@ -1195,33 +1190,18 @@ impl<G: Geometry> Transport<G> {
                 }
             };
             tally.step(from, st, distance);
-            let before = st.energy_ev;
-            // On a collision flight, sample along the traversed segment. On a
-            // radiation-only flight, emit once at the sampled free path.
-            if collisions_active || distance == free {
-                if let Some(fate) = self.radiate(tally, rng, st, collisions_active.then_some(from))
-                {
+            // Radiation alone, ending exactly on a face: emit in the departing
+            // layer before the face is handled (module docs,
+            // "Bremsstrahlung").
+            if exit.is_some() && distance == free && br > 0.0 && br >= total {
+                if let Some(fate) = self.emit(tally, rng, st) {
                     return fate;
                 }
             }
             let Some(exit) = exit else {
                 events += 1;
-                if !collisions_active {
-                    // Only radiation was active: the flight is over.
-                    continue;
-                }
-                if st.energy_ev != before {
-                    // Emission lowered the energy: the collision is chosen,
-                    // and its channels closed or opened, at the new energy.
-                    let r = self.collision_rates(st, &mut shell_rates);
-                    (el, el_at, inel, inel_at, em, ab, tr, total) =
-                        (r.el, r.el_at, r.inel, r.inel_at, r.em, r.ab, r.tr, r.total);
-                    if total <= 0.0 {
-                        continue;
-                    }
-                }
                 let x = uniform(rng) * total;
-                let base = [el, inel, em, ab, tr];
+                let base = [el, inel, em, ab, tr, br];
                 match choose(x, base.into_iter().chain(shell_rates.iter().map(|r| r.0))) {
                     0 => {
                         let u = uniform(rng);
@@ -1287,8 +1267,13 @@ impl<G: Geometry> Transport<G> {
                         tally.polaron_trapped(st);
                         return Fate::PolaronTrapped;
                     }
+                    5 => {
+                        if let Some(fate) = self.emit(tally, rng, st) {
+                            return fate;
+                        }
+                    }
                     k => {
-                        let j = k - 5;
+                        let j = k - 6;
                         let sh = &shells[j];
                         let at = shell_rates[j].1;
                         let b = sh.binding_energy_ev();
@@ -1401,6 +1386,8 @@ struct Rates {
     em: f64,
     ab: f64,
     tr: f64,
+    /// Bremsstrahlung emission (0 with the channel off).
+    br: f64,
     total: f64,
 }
 
@@ -1416,88 +1403,58 @@ impl<G: Geometry> Transport<G> {
             .collect()
     }
 
-    /// Generate photons along the flight from `from`, or exactly one at
-    /// `st.pos` if radiation alone determined the free path. Stop on the
-    /// first emission that brings the electron below its stopping threshold.
-    fn radiate<T, R>(
-        &self,
-        tally: &mut T,
-        rng: &mut R,
-        st: &mut ElectronState,
-        from: Option<[f64; 3]>,
-    ) -> Option<Fate>
+    /// Emit one photon at `st.pos`, in `st.region`, and follow it. Returns
+    /// the electron's fate if the emission brought it below its stopping
+    /// threshold. Only called with a positive bremsstrahlung rate.
+    fn emit<T, R>(&self, tally: &mut T, rng: &mut R, st: &mut ElectronState) -> Option<Fate>
     where
         T: ElectronTally,
         R: Rng,
     {
         let channel = self.brems.as_ref()?;
-        let sampler = &channel.samplers[st.layer];
-        let count = if let Some(from) = from {
-            let length = crate::vec3::norm([
-                st.pos[0] - from[0],
-                st.pos[1] - from[1],
-                st.pos[2] - from[2],
-            ]);
-            poisson(rng, sampler.rate_per_m(st.energy_ev) * length)
-        } else {
-            1
+        let photon = channel.samplers[st.layer].sample(rng, st.energy_ev, st.dir)?;
+        st.energy_ev -= photon.energy_ev;
+        let outcome = match channel.photons.trace_from(
+            &self.geometry,
+            st.region,
+            &PhotonSource {
+                energy_ev: photon.energy_ev,
+                position: Some(st.pos),
+                direction: photon.direction,
+            },
+            rng,
+            None,
+        ) {
+            PhotonOutcome::Absorbed { deposits } => PhotonOutcome::Absorbed {
+                deposits: self.layer_deposits(deposits),
+            },
+            PhotonOutcome::Escaped {
+                face,
+                energy_ev,
+                direction,
+                cos_exit,
+                deposits,
+            } => PhotonOutcome::Escaped {
+                face,
+                energy_ev,
+                direction,
+                cos_exit,
+                deposits: self.layer_deposits(deposits),
+            },
+            other => other,
         };
-        for _ in 0..count {
-            let Some(photon) = sampler.sample(rng, st.energy_ev, st.dir) else {
-                break;
-            };
-            let position = if let Some(from) = from {
-                let f = uniform(rng);
-                [
-                    from[0] + f * (st.pos[0] - from[0]),
-                    from[1] + f * (st.pos[1] - from[1]),
-                    from[2] + f * (st.pos[2] - from[2]),
-                ]
-            } else {
-                st.pos
-            };
-            st.energy_ev -= photon.energy_ev;
-            let outcome = match channel.photons.trace(
-                &self.geometry,
-                &PhotonSource {
-                    energy_ev: photon.energy_ev,
-                    position: Some(position),
-                    direction: photon.direction,
-                },
-                rng,
-                None,
-            ) {
-                PhotonOutcome::Absorbed { deposits } => PhotonOutcome::Absorbed {
-                    deposits: self.layer_deposits(deposits),
-                },
-                PhotonOutcome::Escaped {
-                    face,
-                    energy_ev,
-                    direction,
-                    cos_exit,
-                    deposits,
-                } => PhotonOutcome::Escaped {
-                    face,
-                    energy_ev,
-                    direction,
-                    cos_exit,
-                    deposits: self.layer_deposits(deposits),
-                },
-                other => other,
-            };
-            tally.bremsstrahlung(
-                st,
-                &BremsPhoton {
-                    energy_ev: photon.energy_ev,
-                    position,
-                    direction: photon.direction,
-                    outcome,
-                },
-            );
-            if st.energy_ev < self.threshold[st.layer] {
-                tally.stopped(st);
-                return Some(Fate::Stopped);
-            }
+        tally.bremsstrahlung(
+            st,
+            &BremsPhoton {
+                energy_ev: photon.energy_ev,
+                position: st.pos,
+                direction: photon.direction,
+                outcome,
+            },
+        );
+        if st.energy_ev < self.threshold[st.layer] {
+            tally.stopped(st);
+            return Some(Fate::Stopped);
         }
         None
     }

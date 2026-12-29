@@ -1000,17 +1000,16 @@ polar_bins = 18
 |---|---|---|
 | `cutoff_ev` | 1000 | Photons below this energy, eV, are not generated and their energy stays with the electron; at least 1000, the lowest energy of the photon interaction table |
 
-Along every free flight of an electron above the cutoff, photons are generated
-from the Kramers spectrum of the elements of its layer (the nonrelativistic
+The generation of a photon by an electron above the cutoff is a competing event
+of its free flight, at the rate of the Kramers spectrum of the elements of its layer (the nonrelativistic
 Born approximation for an unscreened nucleus; its energy integral is 0.80 to
 1.51 of the NIST ESTAR radiative stopping power from C to Pb at 10 to 50 keV,
 [`validation.md`](validation.md)), with a dipole pattern about the electron's
 direction, and each is followed through the target by the photon transport of
 `lindhard::photon` (the photoelectron rule of that module: a photoelectric
-absorption deposits its whole energy where it happens). With radiation as the
-only active channel the first emission ends the flight, unless a face comes
-first. Emission stops as soon as the electron falls below its stopping
-threshold. Each photon takes its energy from the electron:
+absorption deposits its whole energy where it happens). Photons are emitted in
+path order: an electron that falls below its stopping threshold stops at the
+point of that emission. Each photon takes its energy from the electron:
 `results.budget.bremsstrahlung_ev` is their energy and `results.photons`
 splits it into what left the target and the photon-borne deposits. The
 summary records the model (`kramers-born`), the cutoff and the photon table

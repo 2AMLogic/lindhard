@@ -4338,11 +4338,13 @@ The joint angle and energy histogram sums actual exit energies after
 scattering in 0.5 keV bins. The edges align with both ends of the detector
 window and every excluded interval. The comparison divides the accepted
 sum by the primary count and the solid angle (0.774 sr). The bin
-holds every azimuth about the normal; that is fair to the detector's single
-direction because lindhard's escaping photons are uniform in azimuth (a
-one-off run at 25 keV, 3×10⁶ histories: 27, 30, 24, 28, 30 and 23 photons in
-six 30-degree azimuth cells of the bin). What escapes is compared, not what
-is generated.
+holds every azimuth about the normal, so the comparison assumes that the
+escaping energy per steradian at the detector's single azimuth equals the
+all-azimuth average. That is an assumption: a one-off run at 25 keV, 3×10⁶
+histories, found 27, 30, 24, 28, 30 and 23 photons in six 30-degree azimuth
+cells of the bin, which counts photons, not their energies, and says nothing
+about the other beam energies. What escapes is compared, not what is
+generated.
 
 <!-- validation:level3-bremsstrahlung:begin -->
 | Target | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard | Ratio | Histories | Accepted photons | Approx. counting uncertainty |
@@ -4359,6 +4361,9 @@ Energy of the bremsstrahlung photons leaving the front face per incident electro
 **Provisional local comparison.** Only the 5 keV run has the planned 10 million
 histories. The rows at 10 to 25 keV have fewer histories, as shown in the
 table. The build was lindhard 0.1.0 (7cb4862c) on Linux x86-64.
+That build drew photons along whole collision flights; emission is now a
+competing event of the free flight, so a rerun will not reproduce these values
+draw for draw, and the table has not been rerun since the change.
 `bremsstrahlung.py --check` in `validation/run.sh` checks the stored measurements,
 windows, exclusions, counts and counting uncertainties. The ratio is reported.
 
