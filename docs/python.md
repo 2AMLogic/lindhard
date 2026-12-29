@@ -20,6 +20,8 @@ are in `lindhard-py/python/lindhard/`.
 | `RunResult` | `depth`, `lateral_y`, `lateral_z`, `radial`, `vacancies`, `interstitials`, `replacements` (each a `Histogram` with `edges`, `counts`, `density`, `underflow`, `overflow`), `damage_by_element` (`{species_index: {"species", "symbol", "z", "beam", "displacements", "vacancies", "interstitials", "replacements"}}`, keyed by the integer species index from `results.escapes.species` in `summary()`. The four `Histogram`s match the target profiles in `damage_by_element_profile.csv`. Index 0 is the beam with empty histograms, even when the beam and target share a symbol) and `primary_knock_ons` (a `Histogram`: target atoms displaced by a beam particle by depth), `energy_profile` (`{"electronic", "lattice", "recoil"}`, each an `EnergyHistogram` with `edges`, `energy`, `density`, `underflow`, `overflow`: energy by depth as in `energy_profile.csv`), `energy_split` (`{"electronic_by_ions", "electronic_by_recoils", "lattice_by_ions", "lattice_by_recoils"}`, each an `EnergyHistogram`: the same profiles split into the part lost by the beam particles and the part lost by the recoils, as in `energy_split_profile.csv`; each pair sums to the all-particle profile up to rounding), `escapes`, `ions` (final state of each primary), `summary()` (dict), `write(dir)` |
 | `ElectronRun` | An electron input (an `[electron]` table): `from_toml()`, `from_toml_file()`, `to_toml()`, `validate()`, `run()`; settable `histories`, `seed`, `threads`, `base_dir` |
 | `ElectronRunResult` | Result of `ElectronRun.run()`: `escape_spectra`, `cartesian`, `cylindrical`, `charge_cartesian`, `charge_cylindrical`, `psf`, `exposure_histogram`, `damage_export()`, `summary()` (dict), `summary_json()`, `write(dir)` |
+| `StoppingTable` | Read and write a stopping-table configuration with `from_toml()`, `from_toml_file()` and `to_toml()`. Call `run()` to compute all pairs. |
+| `StoppingTableResult` | `tables` (a tuple of `StoppingTableSeries`), `stopping_unit`, `range_unit`, `summary()` and `write(out_dir)` |
 | `DynamicRunResult` | Result of `Run.run_dynamic()`: `species`, `steps` (per-step arrays), `composition` (per-step slab profiles), `summary()` (dict), `write(dir)` |
 
 ## One schema, one engine
@@ -53,6 +55,49 @@ run = lh.Run(beam, target, physics, ions=2000, seed=1, crystal=[si])
 
 [`../examples/python/crystal_tilt_scan.py`](../examples/python/crystal_tilt_scan.py)
 scans the tilt of a boron implant into crystalline silicon.
+
+## Stopping tables
+
+`StoppingTable` reads the same ion, target, energy grid, model and unit
+settings as [`lindhard stopping-table`](cli.md#stopping-tables-lindhard-stopping-table). The example
+below computes the electronic, nuclear and total stopping and CSDA range of
+boron and phosphorus in silicon and silicon dioxide.
+
+```python
+import lindhard as lh
+
+config = lh.StoppingTable.from_toml_file("examples/stopping-table/b_si.toml")
+result = config.run()
+for pair in result.tables:
+    print(pair.ion, pair.target, pair.energy_ev, pair.total_stopping, result.stopping_unit)
+```
+
+`from_toml_file(path)` resolves relative user-table paths against the input
+file's directory. For a string, use `StoppingTable.from_toml(text, base_dir=...)`.
+If `base_dir` is omitted, paths resolve against the working directory.
+`config.to_toml()` returns a document that either front end can read.
+
+`run()` releases the GIL while computing the grid. The series follow input
+order, with one entry for each target of the first ion, then each target of
+the next ion. Each series exposes read-only, contiguous NumPy `float64`
+arrays. Repeated attribute access shares the same buffer.
+
+- `energy_ev` gives the energy of each row.
+- `electronic_stopping`, `nuclear_stopping` and `total_stopping` use the
+  configured stopping unit (`result.stopping_unit`). For example, select
+  `eV/nm` for linear stopping power or `eV/1e15 atoms/cm^2` for the
+  stopping cross section per atom.
+- `csda_range` gives the CSDA range in `result.range_unit`. The same
+  range in metres is `csda_range_m`. Both are `None` with `range.enabled = false`.
+
+`result.summary()` returns the contents of `stopping_table.json` as a dict,
+including the models, user-table provenance, warnings and rows for each pair.
+`result.write(out_dir)` publishes the CLI's CSV and JSON files there.
+
+Malformed input and failures while computing a pair (including an energy
+outside a user table's domain) raise `lindhard.InputError`. Advisories appear
+as `UserWarning`. A computation failure occurs before any files are written.
+A file publication error raises `OSError`.
 
 ## Fluence-dependent runs
 
