@@ -5,7 +5,7 @@ use crate::material::MaterialError;
 use rand_core::Rng;
 use serde::Serialize;
 
-use crate::rng::{run_particles, uniform};
+use crate::rng::{run_particles, uniform, ParticleRng};
 use crate::tally::PhotonTally;
 use crate::vec3::{norm, normalize, V3};
 
@@ -148,7 +148,7 @@ impl MaterialPhotonData {
 /// transport's bremsstrahlung channel uses to follow the photons an electron
 /// emits.
 #[derive(Debug, Clone)]
-pub struct PhotonMaterials {
+pub(crate) struct PhotonMaterials {
     materials: Vec<MaterialPhotonData>,
     coherent: Vec<Option<CoherentSampler>>,
 }
@@ -175,7 +175,7 @@ pub struct PhotonTransport<'a> {
 impl PhotonMaterials {
     /// The data of the materials of `geometry` from `table`; every element of
     /// every material must be in the table.
-    pub fn new(geometry: &dyn Geometry, table: &PhotonTable) -> Result<Self, PhotonTransportError> {
+    pub(crate) fn new(geometry: &dyn Geometry, table: &PhotonTable) -> Result<Self, PhotonTransportError> {
         let mut coherent: Vec<Option<CoherentSampler>> = vec![None; usize::from(Z_MAX) + 1];
         let mut materials = Vec::with_capacity(geometry.n_materials());
         for m in 0..geometry.n_materials() {
@@ -223,7 +223,7 @@ impl PhotonMaterials {
     /// Follow one photon from `source` to its end through `geometry` and
     /// return how it ended; `tally`, if given, receives the events along the
     /// way ([`PhotonTransport::history`]).
-    pub fn trace<R: Rng + ?Sized>(
+    fn trace<R: Rng + ?Sized>(
         &self,
         geometry: &dyn Geometry,
         source: &PhotonSource,
@@ -414,11 +414,6 @@ impl<'a> PhotonTransport<'a> {
         self.geometry
     }
 
-    /// The materials' photon data and that of their elements.
-    pub fn materials(&self) -> &PhotonMaterials {
-        &self.materials
-    }
-
     /// Macroscopic cross sections of material `index` at `energy_ev`:
     /// `(photoelectric, incoherent, coherent)`, 1/m.
     pub fn macroscopic_cross_sections(&self, index: usize, energy_ev: f64) -> [f64; 3] {
@@ -466,30 +461,32 @@ impl<'a> PhotonTransport<'a> {
             n_photons,
             chunk_size,
             || PhotonTally::new(n_regions),
-            |tally, rng, _index| {
-                self.history(source, rng, tally);
-            },
+            |tally, rng, _index| self.history(source, rng, tally),
             |total, chunk| total.merge(chunk),
         ))
     }
 
-    /// Follow one photon from `source` to its end, add it to `tally` and
-    /// return how it ended ([`PhotonOutcome`]). The source must have passed the
-    /// checks of [`Self::run`]; use `run` unless a caller needs to drive the
-    /// stream itself.
+    /// Follow one photon and add its events to `tally`. The source must meet
+    /// the checks of [`Self::run`]; use `run` unless driving the stream directly.
+    pub fn history(&self, source: &PhotonSource, rng: &mut ParticleRng, tally: &mut PhotonTally) {
+        self.trace(source, rng, Some(tally));
+    }
+
+    /// Follow one photon through this transport's prepared target and return
+    /// how it ended. When supplied, `tally` records its events as in [`Self::history`].
+    /// The source must meet the same checks as in [`Self::run`].
     ///
     /// Flights are exact: the path to the next interaction is drawn from the
     /// current material's total cross section, the geometry says whether a
     /// face comes first, and at a face the photon is moved there and the draw
     /// is repeated in the next region (the exponential law is memoryless).
-    pub fn history<R: Rng + ?Sized>(
+    pub fn trace<R: Rng + ?Sized>(
         &self,
         source: &PhotonSource,
         rng: &mut R,
-        tally: &mut PhotonTally,
+        tally: Option<&mut PhotonTally>,
     ) -> PhotonOutcome {
-        self.materials
-            .trace(self.geometry, source, rng, Some(tally))
+        self.materials.trace(self.geometry, source, rng, tally)
     }
 }
 

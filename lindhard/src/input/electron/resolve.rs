@@ -429,6 +429,24 @@ fn resolve_inelastic(
     Ok(inelastic)
 }
 
+/// Upper bound on the beam energy inside the target before collisions.
+fn in_material_beam_energy_ev(
+    energy_ev: f64,
+    boundary: BoundaryModel,
+    materials: &[ResolvedElectronMaterial],
+) -> f64 {
+    match boundary {
+        BoundaryModel::StepBarrier { .. } => {
+            let max_inner = materials
+                .iter()
+                .filter_map(|m| m.band.as_ref().map(BandStructure::inner_potential_ev))
+                .fold(0.0, f64::max);
+            energy_ev + max_inner
+        }
+        BoundaryModel::Transparent => energy_ev,
+    }
+}
+
 /// Validate `[electron.tables]` and build the shared energy grid (eV);
 /// fills in the echoed upper edge and pushes coverage warnings.
 fn resolve_table_grid(
@@ -436,18 +454,11 @@ fn resolve_table_grid(
     config: &TransportConfig,
     materials: &[ResolvedElectronMaterial],
     layer_material: &[usize],
+    top: f64,
     echo: &mut ElectronInput,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<f64>, InputError> {
     let g = &e.tables;
-    let max_inner = materials
-        .iter()
-        .filter_map(|m| m.band.as_ref().map(BandStructure::inner_potential_ev))
-        .fold(0.0, f64::max);
-    let top = match config.boundary {
-        BoundaryModel::StepBarrier { .. } => e.beam.energy_ev + max_inner,
-        BoundaryModel::Transparent => e.beam.energy_ev,
-    };
     let max_energy = g.max_energy_ev.unwrap_or(top);
     echo.electron.tables.max_energy_ev = Some(max_energy);
     if !(finite_pos(g.min_energy_ev) && max_energy.is_finite() && max_energy > g.min_energy_ev) {
@@ -580,16 +591,18 @@ impl ElectronInput {
 
         let inelastic = resolve_inelastic(e, &materials, &mut echo)?;
 
+        let beam_top = in_material_beam_energy_ev(primary.energy_ev, config.boundary, &materials);
         let table_energy_ev = resolve_table_grid(
             e,
             &config,
             &materials,
             &layer_material,
+            beam_top,
             &mut echo,
             &mut warnings,
         )?;
 
-        let brems = self.resolve_bremsstrahlung(&mut echo, &mut warnings)?;
+        let brems = self.resolve_bremsstrahlung(beam_top, &mut echo, &mut warnings)?;
 
         let ResolvedTally {
             tally,
@@ -621,10 +634,11 @@ impl ElectronInput {
     }
 
     /// Validate `[electron.bremsstrahlung]` (off when the table is absent):
-    /// fills in the echoed cutoff and pushes a warning when no electron can
-    /// reach it.
+    /// fills in the echoed cutoff and warns when the beam cannot emit before
+    /// gaining energy in a collision.
     fn resolve_bremsstrahlung(
         &self,
+        beam_top: f64,
         echo: &mut ElectronInput,
         warnings: &mut Vec<String>,
     ) -> Result<Option<KramersBrems>, InputError> {
@@ -648,11 +662,10 @@ impl ElectronInput {
             .as_mut()
             .expect("the table is present")
             .cutoff_ev = spec.cutoff_ev;
-        let top = self.electron.beam.energy_ev;
-        if spec.cutoff_ev >= top {
+        if spec.cutoff_ev >= beam_top {
             warnings.push(format!(
-                "{f}: {} eV is at or above the beam energy ({top} eV); no electron reaches \
-                 the cutoff, so no photon is generated",
+                "{f}: {} eV is at or above the beam's in-material energy bound ({beam_top} eV); \
+                 an electron must gain energy before it can emit",
                 spec.cutoff_ev
             ));
         }

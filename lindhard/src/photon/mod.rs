@@ -70,7 +70,8 @@ pub use brems::{BremsError, BremsPhotonSample, BremsSampler, KramersBrems};
 pub use data::{
     AngularTable, AtomPhotonData, CrossSectionTable, Curve, PhotonDataError, PhotonTable,
 };
+pub(crate) use transport::PhotonMaterials;
 pub use transport::{
-    PhotonChannel, PhotonDeposit, PhotonMaterials, PhotonOutcome, PhotonSource, PhotonTransport,
+    PhotonChannel, PhotonDeposit, PhotonOutcome, PhotonSource, PhotonTransport,
     PhotonTransportError,
 };

@@ -1194,6 +1194,7 @@ impl<G: Geometry> Transport<G> {
             // layer before the face is handled (module docs,
             // "Bremsstrahlung").
             if exit.is_some() && distance == free && br > 0.0 && br >= total {
+                events += 1;
                 if let Some(fate) = self.emit(tally, rng, st) {
                     return fate;
                 }

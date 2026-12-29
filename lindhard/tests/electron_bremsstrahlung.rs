@@ -442,11 +442,11 @@ fn kramers_energy_integral_against_estar() {
 
 #[test]
 fn an_escaping_photon_carries_its_earlier_compton_deposits() {
-    use lindhard::photon::{PhotonMaterials, PhotonSource};
+    use lindhard::photon::{PhotonSource, PhotonTransport};
     use lindhard::rng::stream;
     let table = PhotonTable::standard();
     let geometry = Stack::new(vec![(aluminium(2699.0), 2.0e-3)], None).unwrap();
-    let materials = PhotonMaterials::new(&geometry, &table).unwrap();
+    let transport = PhotonTransport::new(&geometry, &table).unwrap();
     let e0 = 40_000.0;
     let source = PhotonSource {
         energy_ev: e0,
@@ -456,7 +456,7 @@ fn an_escaping_photon_carries_its_earlier_compton_deposits() {
     let mut scattered_escapes = 0;
     for i in 0..400 {
         let mut rng = stream(1, i);
-        match materials.trace(&geometry, &source, &mut rng, None) {
+        match transport.trace(&source, &mut rng, None) {
             PhotonOutcome::Escaped {
                 energy_ev,
                 deposits,

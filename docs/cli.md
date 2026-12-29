@@ -1014,8 +1014,10 @@ point of that emission. Each photon takes its energy from the electron:
 splits it into what left the target and the photon-borne deposits. The
 summary records the model (`kramers-born`), the cutoff and the photon table
 under `physics.transport.bremsstrahlung`, and the models under
-`physics.models`. A beam energy at or below the cutoff generates nothing (a
-warning says so).
+`physics.models`. Emission requires an electron energy in the material above
+the photon cutoff. The step barrier adds the material's inner potential to the
+beam energy on entry. The CLI warns when the cutoff is at or above the beam's
+in-material energy bound.
 
 **`[electron.tally.photon]`** (`lindhard::tally::PhotonSpectrumConfig`): the
 spectra of the emitted bremsstrahlung photons by exit face. The defaults apply
