@@ -59,10 +59,52 @@ use crate::electron::transport::{
 };
 use crate::geometry::{CsgGeometry, Geometry};
 use crate::material::{Material, MaterialError};
-use crate::tally::{ElectronTallyConfig, ElectronTallyError, FullElectronTally};
+use crate::tally::{
+    fit_psf, ElectronReport, ElectronTallyConfig, ElectronTallyError, FullElectronTally,
+    PsfFitOptions, PsfModel, PsfReport,
+};
 
 use super::{PotentialChoice, ResolvedElectron, ResolvedElectronMaterial};
 use crate::input::Target;
+
+/// Histories per work chunk of the parallel driver. Fixed, so the summation
+/// order, and therefore every output bit, does not depend on the thread
+/// count; recorded in `physics.transport.chunk_size`. Electron histories
+/// (with their secondaries) are long, so chunks are smaller than the ion
+/// engine's.
+pub const CHUNK_SIZE: u64 = 16;
+
+/// The radial profile of `tally.psf` with the fits that succeeded, and the
+/// error of each fit that did not.
+#[derive(Debug, serde::Serialize)]
+pub struct PsfOutcome {
+    /// The profile and the successful fits, in input order.
+    pub report: PsfReport,
+    /// The models whose fit failed, with the error.
+    pub errors: Vec<(PsfModel, String)>,
+}
+
+/// Fits each requested model to the profile. A failing fit is recorded and
+/// does not stop the others or the run.
+pub fn psf_outcome(r: &ResolvedElectron, report: &ElectronReport) -> Option<PsfOutcome> {
+    let profile = report.deposition.psf.clone()?;
+    let options = PsfFitOptions {
+        normalization: r.psf_normalization,
+        ..Default::default()
+    };
+    let mut fits = Vec::new();
+    let mut errors = Vec::new();
+    for &m in &r.psf_fits {
+        match fit_psf(&profile, m, &options) {
+            Ok(f) => fits.push(f),
+            Err(e) => errors.push((m, e.to_string())),
+        }
+    }
+    Some(PsfOutcome {
+        report: PsfReport { profile, fits },
+        errors,
+    })
+}
 
 /// Errors from assembling the tables or the transport of a resolved electron
 /// input.

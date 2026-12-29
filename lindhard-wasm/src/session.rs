@@ -165,7 +165,13 @@ impl Simulation {
         record_histories: u32,
         max_points: u32,
     ) -> Result<Self, String> {
-        let input = Input::from_toml_str(input_toml).map_err(|e| e.to_string())?;
+        let input = Input::from_toml_str(input_toml).map_err(|err| {
+            if lindhard::input::electron::ElectronInput::is_electron_toml(input_toml) {
+                "use ElectronSimulation for an [electron] run".to_owned()
+            } else {
+                err.to_string()
+            }
+        })?;
         if input.dynamic.is_some() {
             return Err(
                 "[dynamic] composition is not supported by Simulation; use DynamicSimulation"
