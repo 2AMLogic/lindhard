@@ -8,6 +8,7 @@
     "backscattered": 49.18248330099315,
     "sputtered": 15.101149480441952,
     "transmitted": 0.0,
+    "lateral": 0.0,
     "rest": 134.14674806239364,
     "max_relative_residual": 3.4560798667371273e-15
   }
