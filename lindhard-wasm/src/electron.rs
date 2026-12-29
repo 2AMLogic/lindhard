@@ -15,7 +15,7 @@ use serde::Serialize;
 
 thread_local! {
     // A browser worker owns its module and its data-file namespace.
-    static FILES: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
+    pub(crate) static FILES: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 static TABLES: Mutex<BTreeMap<String, CrossSectionTable>> = Mutex::new(BTreeMap::new());
@@ -136,10 +136,9 @@ impl ElectronSimulation {
                 let mut rng = lindhard::rng::stream(run.seed, i);
                 let primary = &self.input.primary;
                 let beam = &self.input.beam;
-                match &self.engine {
-                    Engine::Stack(t) => t.history_beam(&mut part, &mut rng, i, primary, beam),
-                    Engine::Csg(t) => t.history_beam(&mut part, &mut rng, i, primary, beam),
-                }
+                lindhard::with_transport!(&self.engine, t => {
+                    t.history_beam(&mut part, &mut rng, i, primary, beam)
+                })
                 .map_err(|e| e.to_string())?;
             }
             recorded.append(&mut part.take_trajectories());

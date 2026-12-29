@@ -1065,7 +1065,7 @@ fn solids_parse_every_shape() {
         .unwrap();
     let g = match &r.target {
         Target::Csg(g) => g,
-        Target::Stack(_) => panic!("expected a CSG target"),
+        _ => panic!("expected a CSG target"),
     };
     assert_eq!(g.n_regions(), 1);
     assert_eq!(r.layers.len(), 1);
@@ -1083,7 +1083,7 @@ fn solids_parse_every_shape() {
     let r = Input::from_toml_str(&cyl).unwrap().resolve().unwrap();
     let g = match &r.target {
         Target::Csg(g) => g,
-        Target::Stack(_) => panic!("expected a CSG target"),
+        _ => panic!("expected a CSG target"),
     };
     assert_eq!(g.n_regions(), 2);
     let axis = match g.solid(1) {

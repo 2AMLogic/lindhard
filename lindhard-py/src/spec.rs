@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use lindhard::input::{
     BeamSpec, CrystalSpec, CrystalThermalSpec, DivergenceSpec, EnergyOverride, LayerSpec,
-    MaterialRef, PhysicsSpec, TallySpec, TargetSpec,
+    MaterialRef, MeshSpec, PhysicsSpec, SolidSpec, TallySpec, TargetSpec, VoxelTargetSpec,
 };
 use lindhard::material::{ElementSpec, GasSpec, MaterialSpec};
 use pyo3::prelude::*;
@@ -247,6 +247,12 @@ impl Layer {
 pub struct Target {
     layers: Vec<LayerSpec>,
     substrate: Option<MaterialRef>,
+    /// `[[target.solids]]`, `[target.voxels]` and `[[target.meshes]]` of a
+    /// run read from TOML. They have no Python accessors; they are carried so
+    /// that `run.target = run.target` keeps them.
+    solids: Vec<SolidSpec>,
+    voxels: Option<VoxelTargetSpec>,
+    meshes: Vec<MeshSpec>,
 }
 
 #[pymethods]
@@ -264,6 +270,9 @@ impl Target {
                 .map(|l| l.to_spec())
                 .collect(),
             substrate: None,
+            solids: Vec::new(),
+            voxels: None,
+            meshes: Vec::new(),
         };
         t.set_substrate(substrate)?;
         Ok(t)
@@ -313,7 +322,9 @@ impl Target {
         TargetSpec {
             layers: self.layers.clone(),
             substrate: self.substrate.clone(),
-            solids: Vec::new(),
+            solids: self.solids.clone(),
+            voxels: self.voxels.clone(),
+            meshes: self.meshes.clone(),
         }
     }
 
@@ -321,6 +332,9 @@ impl Target {
         Self {
             layers: s.layers.clone(),
             substrate: s.substrate.clone(),
+            solids: s.solids.clone(),
+            voxels: s.voxels.clone(),
+            meshes: s.meshes.clone(),
         }
     }
 }

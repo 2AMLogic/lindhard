@@ -51,8 +51,8 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use data_file::read_data_file;
 pub use data_file::DataFile;
+pub(crate) use data_file::{read_data_bytes, read_data_file, registered_data_bytes};
 pub(crate) use resolve::divergence_from_spec;
 pub(crate) use resolved::{build_target, check_target_kind, TargetParts};
 pub use resolved::{

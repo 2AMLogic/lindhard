@@ -256,8 +256,8 @@ Optional. Describes a laterally varying target as constructive solid
 geometry: an ordered list of solids, each with a `material` (in the same
 three forms as a layer's) and a `shape` selected by a `shape` key. Lengths
 are in nm; `x` is depth from the front surface. `[[target.solids]]` may not
-be combined with `[[target.layers]]`, `target.substrate`, `[[crystal]]` or
-`[dynamic]`; every combination is an error naming the key. An electron run
+be combined with `[[target.layers]]`, `target.substrate`, `[target.voxels]`,
+`[[target.meshes]]`, `[[crystal]]` or `[dynamic]`; every combination is an error naming the key. An electron run
 takes the same table under two more rules ("Electron runs", below).
 
 ```toml
@@ -323,6 +323,97 @@ side escape appears in no spectrum. An electron run reports them as
 not matter: make the solids wide enough that neither the beam's lateral
 straggle nor a cascade reaches a side face, and check that the budget's
 lateral energy is zero.
+
+#### Voxel grids: `[target.voxels]`
+
+Optional. A box `[0, nx hx] x [0, ny hy] x [0, nz hz]` of equal voxels, `x`
+the depth from the front surface. Ion and electron runs take the same table.
+It may not be combined with any other target kind, `[[crystal]]` or
+`[dynamic]`; every combination is an error naming the key.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `dims` | required | voxel counts `[nx, ny, nz]` |
+| `spacing_nm` | required | voxel edge lengths `[hx, hy, hz]`, nm |
+| `boundary_y`, `boundary_z` | `"vacuum"` | `"vacuum"` (a particle leaves) or `"periodic"` (it re-enters at the opposite face). The `x` faces are always vacuum |
+| `materials` | required | the palette: each entry in one of the three forms of a layer's `material` |
+| `cells` | all `0` | the palette index of every voxel, `nx ny nz` entries, voxel `(i, j, k)` at `i + nx (j + ny k)` (`x` fastest) |
+| `boxes` | none | `[[target.voxels.boxes]]`: `material` (palette index) for the voxel indices `lo <= (i, j, k) < hi`, painted in order over `cells` |
+
+Every voxel holds a material; there is no empty voxel. This example is a
+100 nm Si block with a carbon cap over half of it:
+
+<!-- tested: target-voxels -->
+```toml
+[target.voxels]
+dims = [20, 4, 4]
+spacing_nm = [5.0, 25.0, 25.0]
+boundary_y = "periodic"
+materials = ["Si", "C"]
+
+[[target.voxels.boxes]]     # the first two slices, in the half z < 50 nm
+material = 1
+lo = [0, 0, 0]
+hi = [2, 4, 2]
+```
+
+**Size limit.** Every voxel is a region: it has its own accumulators in every
+tally held in memory, its own entry in the per-region results and its own
+record in the summary's `target[]`. A grid may have at most 10 000 voxels,
+and an ion run also needs `voxels * tally.depth_bins <= 4 000 000` (with the
+default 1000 depth bins, 4000 voxels). Both are checked from `dims` before any
+cell is allocated, and exceeding one is an input error naming
+`target.voxels.dims`.
+
+**Beam entry** is the centre of the front face, `(0, ny hy / 2, nz hz / 2)`.
+The grid starts at the origin, so lateral positions in the outputs
+(`ions.csv`, the lateral and radial tallies, `[tally.voxel]` coordinates) are
+in the grid's frame and are **not** measured from the entry point, unlike a
+layer stack, whose beam enters at `(0, 0, 0)`. An electron run's per-region
+radial scores are measured from the entry point.
+An ion run's `results.range.lateral_y`, `lateral_z` and `radial` (and
+`export-srim`'s lateral and radial columns) are therefore offset by the entry
+point's `y` and `z`. The same holds for solids and meshes whose bounding box
+is not centred on `y = z = 0`.
+
+**Masses.** With `[tally.voxel]`, `damage_export.csv` has `mass_kg` for each
+tally voxel: the sum over the materials of the volume it shares with the
+target times the material's density. The two grids need not be aligned. The
+volume outside the target box, periodic images included, has no mass.
+
+#### Triangle meshes: `[[target.meshes]]`
+
+Optional. One entry per closed triangle-mesh solid, for ion and electron
+runs, with the same combination rules as `[target.voxels]`. All keys are
+required:
+
+| Key | Meaning |
+|---|---|
+| `material` | as a layer's |
+| `file` | a `.stl` (binary or ASCII) or `.obj` file, relative to the input file's directory |
+| `unit_nm` | the length of one file unit, nm (`1.0` for a file in nm, `1000.0` for µm) |
+
+<!-- tested: target-meshes -->
+```toml
+[[target.meshes]]
+material = "SiO2"
+file = "pillar.stl"
+unit_nm = 1.0
+
+[[target.meshes]]
+material = "Si"
+file = "block.obj"
+unit_nm = 1000.0
+```
+
+Each mesh must be watertight and consistently oriented with outward normals;
+a file that is missing, does not parse or fails this is an error naming
+`target.meshes[i].file` and the path. Listing order is priority order, as for
+solids (above), and one mesh is one region. The beam enters at the centre of the front
+face of the scene's bounding box, which must lie in a mesh. Lateral escapes
+are as for solids (above). Each file's path and SHA-256 are recorded in
+`physics.mesh_files` of the summary. Meshes and solids have no voxel masses:
+`mass_kg` is empty.
 
 ### `[physics]`
 
@@ -783,6 +874,10 @@ scene runs through `Transport::on_geometry`, with the following input rules:
   laterally uniform target. A solids target rejects this tally at `check`.
   Use `exposure --direct` to transport shots on the actual scene.
 
+`[target.voxels]` and `[[target.meshes]]` (above) follow the same three rules
+in an electron run. Solids, voxels and meshes using the same material key
+share its electron tables; one region is one voxel or one mesh.
+
 Everything else is as for a stack, with the regions in place of the layers:
 one region per top-level solid, in listing order. Solids using the same material
 key share electron tables and retain separate tally rows. Different material
@@ -1015,7 +1110,8 @@ per-history errors, and double- and triple-Gaussian fits to it.
 depth-dose profile through the stack and the electrons crossing each
 interface, all with per-history standard errors. Absent, none of it is
 tallied and nothing else changes. It needs a layer stack: with
-`[[target.solids]]` it is an error naming the key.
+`[[target.solids]]`, `[target.voxels]` or `[[target.meshes]]` it is an error
+naming the key.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -1094,6 +1190,7 @@ instead of the distribution.
 - **`physics.models`**: Every model in use: `role`, `name`, `citation`
 - **`physics.crystal`**: Only with `[[crystal]]`: the engine's metadata of each crystal (see `[[crystal]]`)
 - **`physics.stopping_tables`**: Only with `[stopping]`: path, SHA-256, provenance and range of each user table (see `[stopping]`)
+- **`physics.mesh_files`**: Only with `[[target.meshes]]`: `path`, `resolved_path` and `sha256` of each mesh file, in listing order. `electron_summary.json` has the same field.
 - **`physics.srim_data`**: Only with `physics.stopping = "srim"`: `path`, `resolved_path` and `sha256` of the coefficient file named by `stopping.srim_data` (see `[stopping]`). Its citations are in `physics.models` (`srim`)
 - **`physics.engine`**: Cutoffs, free path, weak collisions, electronic-loss mode, seed, chunk size as passed to the engine
 - **`physics.scattering_table`**: Angle-table grid and its measured interpolation error
@@ -1278,8 +1375,9 @@ version, seed, SHA-256 of the input echo) with a `mass_kg` column after
 `index,fate,x_nm,y_nm,z_nm,energy_ev,dir_x,dir_y,dir_z,layer`: the final
 state of every primary, by history index. `fate` is `stopped`,
 `backscattered`, `transmitted` or `lateral`: a primary that leaves a
-`[[target.solids]]` target through a side face is `lateral` (see "Lateral
-escapes" under CSG solids). For escaped primaries, `lateral` included, the
+`[[target.solids]]`, `[target.voxels]` (vacuum `y`/`z`) or `[[target.meshes]]`
+target through a side face is `lateral` (see "Lateral escapes" under CSG
+solids). For escaped primaries, `lateral` included, the
 position is on the face and the energy and direction are outside the target,
 pointing out of it. `x` is depth. A `lateral` primary is in none of the
 `results.primaries` counts of `summary.json` (`stopped`, `backscattered`,
@@ -1676,7 +1774,8 @@ short:
   layers, cross-section tables and beam energy are used; where the primaries
   land (and the spot) comes from the shot list, so the input's own beam
   profile, landing point and divergence are not used. The target is that
-  input's: a laterally uniform layer stack, or a `[[target.solids]]` scene
+  input's: a laterally uniform layer stack, or a `[[target.solids]]` scene,
+  voxel grid or set of meshes
   (transparent faces, as for `lindhard run`; "Electron runs"). A scene varies
   laterally, which the convolution cannot describe, so the comparison flags
   the points where the two disagree.
@@ -1863,8 +1962,9 @@ the book's files are in Å):
 | | #5–7 `X(A)`, `Y(A)`, `Z(A)` | `x_nm`, `y_nm`, `z_nm` | × 10 |
 | | #8–10 `Cos(X)`, `Cos(Y)`, `Cos(Z)` | `dir_x`, `dir_y`, `dir_z` | none |
 
-For `[[target.solids]]`, the kinetics headers give the x span of the region
-bounds. The range header refers to the solid description in `summary.json`.
+For `[[target.solids]]`, `[target.voxels]` and `[[target.meshes]]`, the
+kinetics headers give the x span of the region bounds. The range header refers
+to the target description in `summary.json`.
 Layer widths and compositions appear for layered targets.
 
 Data values are rounded to five significant digits in the book's `.dddddE±ee`

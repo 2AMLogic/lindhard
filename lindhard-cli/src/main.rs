@@ -115,6 +115,29 @@ fn resolve_electron(path: &Path, input: &ElectronInput) -> Result<ResolvedElectr
     Ok(r)
 }
 
+/// One line for a voxel grid, then the voxel count of each material: a grid
+/// may hold thousands of regions.
+fn print_voxels(g: &lindhard::geometry::VoxelGrid, layers: &[lindhard::input::ResolvedLayer]) {
+    let [nx, ny, nz] = g.dims();
+    let [hx, hy, hz] = g.spacing_m().map(|h| h * 1e9);
+    let boundary = |a| match g.boundary(a) {
+        lindhard::geometry::Boundary::Vacuum => "vacuum",
+        lindhard::geometry::Boundary::Periodic => "periodic",
+    };
+    println!(
+        "  voxels: {nx} x {ny} x {nz} of {hx} x {hy} x {hz} nm, y {}, z {}",
+        boundary(1),
+        boundary(2)
+    );
+    let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
+    for l in layers {
+        *count.entry(&l.source).or_default() += 1;
+    }
+    for (source, n) in count {
+        println!("    {source}: {n} voxel(s)");
+    }
+}
+
 fn check_electron(path: &Path, text: &str) -> Result<()> {
     let input = load_electron(path, text)?;
     let r = resolve_electron(path, &input)?;
@@ -133,6 +156,19 @@ fn check_electron(path: &Path, text: &str) -> Result<()> {
                     "semi-infinite".to_string()
                 };
                 println!("  layer {i}: {}, {extent}", r.materials[m].name);
+            }
+        }
+        lindhard::input::Target::Voxels(g) => print_voxels(g, &r.layers),
+        lindhard::input::Target::Mesh(g) => {
+            for (i, &m) in r.layer_material.iter().enumerate() {
+                let (lo, hi) = g.mesh(i).bounds();
+                println!(
+                    "  mesh {i}: {} ({}), depth {} to {} nm",
+                    r.materials[m].name,
+                    r.mesh_files[i].path,
+                    lo[0] * 1e9,
+                    hi[0] * 1e9
+                );
             }
         }
         lindhard::input::Target::Csg(g) => {
@@ -273,6 +309,21 @@ fn check(path: &Path) -> Result<()> {
                         .collect::<Vec<_>>()
                         .join(", "),
                     g.material().atom_number_density() * 1e-6
+                );
+            }
+        }
+        lindhard::input::Target::Voxels(g) => print_voxels(g, &r.layers),
+        lindhard::input::Target::Mesh(g) => {
+            for (i, l) in r.layers.iter().enumerate() {
+                let m = g.material(g.material_index(i));
+                let (lo, hi) = g.mesh(i).bounds();
+                println!(
+                    "  mesh {i}: {} ({}), depth {} to {} nm, {:.4e} atoms/cm^3",
+                    l.source,
+                    r.mesh_files[i].path,
+                    lo[0] * 1e9,
+                    hi[0] * 1e9,
+                    m.atom_number_density() * 1e-6
                 );
             }
         }
