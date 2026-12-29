@@ -10,11 +10,15 @@ directly:
 
 from __future__ import annotations
 
+import io
 import json
 import math
+import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -163,28 +167,95 @@ class DetectorEnergy(unittest.TestCase):
         point = {"window_kev": [2, 10], "exclude_kev": [[7, 9]]}
         self.assertEqual(bs.detector_yield({"joint_spectrum": cells}, point), (12122, 2))
 
-    def test_simulate_uses_joint_exit_energy_after_scattering(self):
-        point = bs.runnable_points(bs.load_datasets())[0]
-        front = {"count": 2, "joint_spectrum": [self.cell(1990), self.cell(2250)]}
-        summary = {
-            "results": {"histories": 100, "photons": {
-                "front": front, "generated_per_primary": 0.02, "radiated_ev": 4250,
-                "escaped_ev": 4240,
-            }},
+    @staticmethod
+    def summary(histories: int) -> dict:
+        return {
+            "results": {"histories": histories},
             "run": {"threads": 1},
             "input": {"electron": {"bremsstrahlung": {"cutoff_ev": 2000}}},
             "physics": {"transport": {"bremsstrahlung": {"model": "kramers-born"}}},
             "software": {"git_describe": "fixture"},
         }
+
+    def test_simulate_uses_joint_exit_energy_after_scattering(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        summary = self.summary(100)
+        front = {"count": 2, "joint_spectrum": [self.cell(1990), self.cell(2250)]}
+        summary["results"]["photons"] = {
+            "front": front, "generated_per_primary": 0.02, "radiated_ev": 4250,
+            "escaped_ev": 4240,
+        }
+
+        def invoke(_, args):
+            out = Path(args[3])
+            (out / bs.SUMMARY).write_text(json.dumps(summary))
+            return subprocess.CompletedProcess(args, 0)
+
+        binary = bs.lindhard_cli.SweepBinary(Path(sys.executable))
         with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp)):
-            out = bs.RUNS / bs.run_id(point) / "out"
-            out.mkdir(parents=True)
-            (out / "electron_summary.json").write_text(json.dumps(summary))
-            with patch.object(bs.subprocess, "run", return_value=bs.subprocess.CompletedProcess([], 0)):
-                run = bs.simulate(Path("lindhard"), point, 100)
+            with patch.object(bs.lindhard_cli, "invoke", side_effect=invoke):
+                run = bs.simulate(binary, point, 100)
         self.assertEqual(run["escaped_energy_ev_in_window"], 2250)
         self.assertEqual(run["accepted_photons"], 1)
         self.assertEqual(run["counting_unc_rel"], 1.0)
+
+    def test_concurrent_runs_use_private_inputs_and_their_own_summaries(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        binary = bs.lindhard_cli.SweepBinary(Path(sys.executable))
+        paths = []
+
+        def invoke(_, args):
+            inp, out = Path(args[1]), Path(args[3])
+            paths.append((inp, out))
+            histories = int(next(line.split("=")[1] for line in inp.read_text().splitlines()
+                                 if line.startswith("histories =")))
+            (out / bs.SUMMARY).write_text(json.dumps(self.summary(histories)))
+            return subprocess.CompletedProcess(args, 0)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp)):
+            with patch.object(bs.lindhard_cli, "invoke", side_effect=invoke):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    runs = list(pool.map(lambda n: bs.simulate(binary, point, n), [100, 200]))
+        self.assertEqual([r["histories"] for r in runs], [100, 200])
+        self.assertEqual([r["simulated_energy_kev_per_sr_electron"] for r in runs], [0.0, 0.0])
+        self.assertEqual(len({inp for inp, _ in paths}), 2)
+        self.assertEqual(len({out for _, out in paths}), 2)
+
+    def test_unexpected_history_count_is_rejected_before_publication(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        binary = bs.lindhard_cli.SweepBinary(Path(sys.executable))
+
+        def invoke(_, args):
+            (Path(args[3]) / bs.SUMMARY).write_text(json.dumps(self.summary(200)))
+            return subprocess.CompletedProcess(args, 0)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp)):
+            with (patch.object(bs.lindhard_cli, "invoke", side_effect=invoke),
+                  redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as exit):
+                bs.simulate(binary, point, 100)
+            self.assertEqual(exit.exception.code, 2)
+            self.assertIn("100 histories", err.getvalue())
+            self.assertFalse((bs.RUNS / bs.run_id(point) / "out" / bs.SUMMARY).exists())
+
+    def test_fresh_summary_removes_a_stale_photon_csv(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        binary = bs.lindhard_cli.SweepBinary(Path(sys.executable))
+        spectra = "electron_photon_spectra.csv"
+
+        def invoke(_, args):
+            out = Path(args[3])
+            (out / bs.SUMMARY).write_text(json.dumps(self.summary(100)))
+            return subprocess.CompletedProcess(args, 0)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp)):
+            out = bs.RUNS / bs.run_id(point) / "out"
+            out.mkdir(parents=True)
+            (out / spectra).write_text("stale photon spectra")
+            (out / "notes.txt").write_text("user notes")
+            with patch.object(bs.lindhard_cli, "invoke", side_effect=invoke):
+                bs.simulate(binary, point, 100)
+            self.assertFalse((out / spectra).exists())
+            self.assertTrue((out / "notes.txt").exists())
 
     def test_old_marginal_histograms_cannot_supply_the_joint_yield(self):
         with self.assertRaisesRegex(ValueError, "joint"):
@@ -277,6 +348,56 @@ class Results(unittest.TestCase):
             self.assertLess(r["simulated_energy_kev_per_sr_electron"] * 1000.0 * 2.0 * math.pi, r["radiated_ev_per_primary"])
             self.assertLess(r["escaped_ev_per_primary"], r["radiated_ev_per_primary"])
 
+    def test_empty_and_partial_runs_preserve_published_results(self):
+        original = bs.RESULTS.read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            published = Path(tmp) / "results.json"
+            published.write_bytes(original)
+            selections = [
+                (["--targets", "Ti"], "no runnable points"),
+                (["--energies", "5000"], "requires --output"),
+                (["--energies", "5000", "--output", str(published)], "requires --output"),
+            ]
+            for args, message in selections:
+                with self.subTest(args=args):
+                    with (patch.object(bs, "RESULTS", published),
+                          patch.object(sys, "argv", ["bremsstrahlung.py", "--run", *args]),
+                          patch.object(bs.lindhard_cli, "lindhard_binary") as binary,
+                          redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as exit):
+                        bs.main()
+                    self.assertEqual(exit.exception.code, 2)
+                    self.assertIn(message, err.getvalue())
+                    binary.assert_not_called()
+                    self.assertEqual(published.read_bytes(), original)
+
+    def test_partial_results_write_only_to_the_requested_path(self):
+        original = bs.RESULTS.read_bytes()
+        row = json.loads(original)["runs"][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            published = Path(tmp) / "results.json"
+            published.write_bytes(original)
+            scratch = Path(tmp) / "partial.json"
+            args = ["bremsstrahlung.py", "--run", "--energies", "5000", "--output", str(scratch)]
+            with (patch.object(bs, "RESULTS", published), patch.object(sys, "argv", args),
+                  patch.object(bs.lindhard_cli, "lindhard_binary", return_value=Path(sys.executable)),
+                  patch.object(bs, "simulate", return_value=row) as simulate, redirect_stdout(io.StringIO())):
+                self.assertEqual(bs.main(), 0)
+            simulate.assert_called_once()
+            self.assertEqual(simulate.call_args.args[1]["energy_ev"], 5000)
+            self.assertEqual(published.read_bytes(), original)
+            self.assertEqual(json.loads(scratch.read_text())["runs"], [row])
+
+    def test_a_perfect_match_must_follow_from_the_accepted_energy(self):
+        data = bs.load_results()
+        row = data["runs"][0]
+        row["simulated_energy_kev_per_sr_electron"] = row["measured_energy_kev_per_sr_electron"]
+        row["ratio"] = 1.0
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RESULTS", Path(tmp) / "results.json"):
+            bs.RESULTS.write_text(json.dumps(data))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(bs.check(bs.load_datasets()), 1)
+            self.assertIn("inconsistent simulated yield or ratio", err.getvalue())
+
     def test_inconsistent_results_fail_the_check(self):
         original = bs.RESULTS
         with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RESULTS", Path(tmp) / "results.json"):
@@ -287,6 +408,9 @@ class Results(unittest.TestCase):
                 (2, "exclude_kev", []),
                 (1, "accepted_photons", -1),
                 (0, "counting_unc_rel", -1.0),
+                (0, "histories", 0),
+                (0, "escaped_energy_ev_in_window", -1),
+                (0, "polar_solid_angle_sr", 0.0),
             ]:
                 data = json.loads(original.read_text())
                 data["runs"][index][key] = value
