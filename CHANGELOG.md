@@ -7,6 +7,10 @@ the crates use [Semantic Versioning](https://semver.org/) (`lindhard` and
 
 ## [Unreleased]
 
+### Deprecated
+
+- `lindhard_cli::output::export_csv` is deprecated; it still works and will be removed in a later breaking release. To migrate, pass the same five arguments to `lindhard_cli::output::prepare_export`, then call `report.to_export_csv(&provenance)` on the returned pair; the text is byte-identical (#1074).
+
 ### Fixed
 
 - The lateral and radial results of stopped ions are measured from the axis through the point where primaries start, as documented, not from `y = z = 0`. This changes `results.range.lateral_y`, `lateral_z`, `radial`, `lateral_profile.csv` and the `export-srim` lateral and radial ranges for a target or run whose entry point is off that axis (an off-centre `[[target.solids]]` scene, a voxel grid or mesh, `Bca::with_entry_point`); layer-stack results are unchanged. `ions.csv` and the voxel tally stay in geometry coordinates. The axis is recorded in `summary.json` as `results.range.beam_axis_nm`; `export-srim` leaves the lateral and radial values out for an older run of a target that is not a layer stack. **Breaking for library callers**: `RangeReport` has a new field, `beam_axis`. `BcaTally` has a new method, `primary_start`, with an empty default; a tally that wraps another must forward it (#1117).
