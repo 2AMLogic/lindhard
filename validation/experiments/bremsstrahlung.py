@@ -361,6 +361,28 @@ def consistent_yield(run: dict, measured: float) -> bool:
             and matches(run.get("ratio"), simulated / measured))
 
 
+def consistent_acceptance(run: dict) -> bool:
+    """The detector's energy and count describe the same photons: each lies in the
+    window, and together they are part of what escaped, which is part of what
+    was radiated."""
+    energy = run.get("escaped_energy_ev_in_window")
+    count = run.get("accepted_photons")
+    n = run.get("histories")
+    window = run.get("window_kev")
+    escaped = run.get("escaped_ev_per_primary")
+    radiated = run.get("radiated_ev_per_primary")
+    if (type(count) is not int or count < 0 or type(n) is not int or n < 1
+            or not isinstance(window, list) or len(window) != 2
+            or not all(dataset_checks.is_number(v) for v in [energy, escaped, radiated, *window])):
+        return False
+    lo, hi = (edge * 1000.0 for edge in window)
+    slack = 1.0 + 1e-9
+    return (count * lo <= energy * slack
+            and energy <= count * hi * slack
+            and energy / n <= escaped * slack
+            and escaped <= radiated * slack)
+
+
 def matches(value, expected: float) -> bool:
     return dataset_checks.is_number(value) and math.isclose(value, expected, rel_tol=1e-12)
 
@@ -399,6 +421,10 @@ def check(datasets: list[dict]) -> int:
             failed = True
         elif r.get("counting_unc_rel") != counting_uncertainty(count):
             print(f"error: {r['id']}: inconsistent counting uncertainty", file=sys.stderr)
+            failed = True
+        if not consistent_acceptance(r):
+            print(f"error: {r['id']}: the accepted energy disagrees with the accepted count, "
+                  "window, or escaped and radiated energy", file=sys.stderr)
             failed = True
         measured = p["energy_kev_per_sr_electron"]
         if not matches(r.get("measured_energy_kev_per_sr_electron"), measured):

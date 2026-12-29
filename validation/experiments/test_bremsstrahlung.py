@@ -344,9 +344,9 @@ class Results(unittest.TestCase):
             self.assertEqual(r["brems_model"], "kramers-born")
             point = next(p for p in bs.runnable_points(datasets) if (p["target"], p["energy_ev"]) == (r["target"], r["energy_ev"]))
             self.assertEqual(r.get("exclude_kev") or [], point.get("exclude_kev") or [])
-            # A yield in the window cannot exceed the energy radiated in all
-            # directions, and what escapes cannot exceed what was radiated.
-            self.assertLess(r["simulated_energy_kev_per_sr_electron"] * 1000.0 * 2.0 * math.pi, r["radiated_ev_per_primary"])
+            # What the detector accepts is part of what escapes, which is part
+            # of what was radiated.
+            self.assertLessEqual(r["escaped_energy_ev_in_window"] / r["histories"], r["escaped_ev_per_primary"])
             self.assertLess(r["escaped_ev_per_primary"], r["radiated_ev_per_primary"])
 
     def test_incomplete_runs_preserve_published_results(self):
@@ -399,6 +399,34 @@ class Results(unittest.TestCase):
             with redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(bs.check(bs.load_datasets()), 1)
             self.assertIn("inconsistent simulated yield or ratio", err.getvalue())
+
+    def test_acceptance_is_not_extrapolated_over_the_hemisphere(self):
+        # 50 photons of 3 keV in 10 million histories: 0.015 eV per primary,
+        # inside the escaped energy although 2 pi / omega times it is not.
+        row = dict(bs.load_results()["runs"][0], accepted_photons=50,
+                   escaped_energy_ev_in_window=150_000.0)
+        omega = row["polar_solid_angle_sr"]
+        self.assertGreater(0.015 * 2.0 * math.pi / omega, row["radiated_ev_per_primary"])
+        self.assertTrue(bs.consistent_acceptance(row))
+        self.assertFalse(bs.consistent_acceptance(dict(row, escaped_ev_per_primary=0.014)))
+
+    def test_accepted_count_must_fit_the_accepted_energy(self):
+        datasets = bs.load_datasets()
+        original = bs.RESULTS.read_text()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RESULTS", Path(tmp) / "results.json"):
+            front = json.loads(original)["runs"][0]["escapes_front"]
+            # The front-face count in place of the detector's, too few photons
+            # for the energy, and energy with no photons.
+            for count in [front, 1, 0]:
+                with self.subTest(count=count):
+                    data = json.loads(original)
+                    row = data["runs"][0]
+                    row["accepted_photons"] = count
+                    row["counting_unc_rel"] = bs.counting_uncertainty(count)
+                    bs.RESULTS.write_text(json.dumps(data))
+                    with redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(bs.check(datasets), 1)
+                    self.assertIn("accepted energy disagrees", err.getvalue())
 
     def test_published_results_require_full_statistics_and_one_binary(self):
         datasets = bs.load_datasets()

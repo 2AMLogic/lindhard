@@ -958,6 +958,12 @@ impl<G: Geometry> Transport<G> {
 
     /// Simulate one primary, and every secondary it leads to, with the given
     /// random stream. Returns the primary's fate.
+    ///
+    /// An `Err` can arrive after the hooks of the failing history have run
+    /// (with bremsstrahlung on, a photon sampled above the photon table), so
+    /// `tally` then holds part of that history. A caller that accumulates
+    /// histories and carries on after an error uses
+    /// [`Self::history_or_rollback`].
     pub fn history<T, R>(
         &self,
         tally: &mut T,
@@ -970,6 +976,30 @@ impl<G: Geometry> Transport<G> {
         R: Rng,
     {
         self.history_beam(tally, rng, index, primary, &BeamSpread::default())
+    }
+
+    /// [`Self::history_beam`] that leaves `tally` as it was when the history
+    /// fails, so the results already in it survive a rejected history. The
+    /// tally is cloned before every history, which costs time and memory in
+    /// proportion to its size. `rng` is not rewound.
+    pub fn history_or_rollback<T, R>(
+        &self,
+        tally: &mut T,
+        rng: &mut R,
+        index: u64,
+        primary: &Primary,
+        beam: &BeamSpread,
+    ) -> Result<Fate, TransportError>
+    where
+        T: ElectronTally + Clone,
+        R: Rng,
+    {
+        let before = tally.clone();
+        let result = self.history_beam(tally, rng, index, primary, beam);
+        if result.is_err() {
+            *tally = before;
+        }
+        result
     }
 
     /// [`Self::history`] for a finite beam: the start position, then the

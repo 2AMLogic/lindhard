@@ -18,7 +18,7 @@ use lindhard::electron::transport::{
 use lindhard::geometry::Stack;
 use lindhard::material::Material;
 use lindhard::photon::data::Curve;
-use lindhard::photon::{KramersBrems, PhotonOutcome, PhotonTable};
+use lindhard::photon::{KramersBrems, PhotonOutcome, PhotonSource, PhotonTable, PhotonTransport};
 use lindhard::tally::{
     Binning, ElectronReport, ElectronTallyConfig, FullElectronTally, PhotonSpectrumConfig,
 };
@@ -825,4 +825,93 @@ fn a_photon_above_the_table_after_an_energy_gain_is_refused_before_booking() {
         other => panic!("expected a refused photon, got {other:?}"),
     }
     assert!(seen.photons.is_empty());
+}
+
+#[test]
+fn a_rolled_back_history_leaves_the_earlier_results_alone() {
+    let si = PhotonTable::standard().atom(14).unwrap().clone();
+    let mut short = si.clone();
+    let x = vec![1.0e3, 5.0e3, 1.0e4, 2.5e4];
+    for curve in [
+        &mut short.photoelectric,
+        &mut short.incoherent,
+        &mut short.coherent,
+    ] {
+        let y = x.iter().map(|&e| curve.eval(e)).collect();
+        *curve = Curve::new(x.clone(), y).unwrap();
+    }
+    let table = PhotonTable::new("silicon, up to 25 keV", vec![short]).unwrap();
+    let metal = |fermi_ev, work_function_ev| {
+        BandStructure::new(
+            BandModel::Metal {
+                fermi_ev,
+                work_function_ev,
+            },
+            "synthetic",
+        )
+        .unwrap()
+    };
+    let mut transport_config = TransportConfig::new(50.0);
+    transport_config.boundary = BoundaryModel::StepBarrier {
+        quantum_transmission: false,
+        refraction: false,
+    };
+    let t = Transport::with_band_structures(
+        Stack::new(vec![(silicon(), 1.0e-9)], Some(silicon())).unwrap(),
+        vec![empty_layer(), empty_layer()],
+        vec![metal(5.0, 4.0), metal(10.0, 7.0)],
+        transport_config,
+    )
+    .unwrap();
+    // A cutoff just under the table maximum: nearly every photon of the
+    // electron below is above the table, and slower electrons emit none.
+    let t = with_brems(t, 24_999.0, &table);
+    let empty = FullElectronTally::new(&t, config()).unwrap();
+    let go = |tally: &mut FullElectronTally, index: u64, energy: f64| {
+        let mut rng = lindhard::rng::stream(1, index);
+        t.history_or_rollback(
+            tally,
+            &mut rng,
+            index,
+            &Primary::normal(energy),
+            &Default::default(),
+        )
+    };
+    // 24 990 eV passes the entry check in the film and gains 8 eV at the
+    // substrate, where a photon it emits can exceed the table.
+    let rejected = (2..100)
+        .find(|&i| go(&mut empty.clone(), i, 24_990.0).is_err())
+        .expect("a history that emits above the table");
+
+    let mut all = empty.clone();
+    go(&mut all, 0, 5.0e3).unwrap();
+    assert!(go(&mut all, rejected, 24_990.0).is_err());
+    go(&mut all, 1, 5.0e3).unwrap();
+
+    let mut two = empty.clone();
+    go(&mut two, 0, 5.0e3).unwrap();
+    go(&mut two, 1, 5.0e3).unwrap();
+    assert_eq!(all, two);
+    assert_eq!(all.report().histories, 2);
+}
+
+#[test]
+fn an_element_of_zero_fraction_changes_no_photon() {
+    let mut al = PhotonTable::standard().atom(13).unwrap().clone();
+    let x = vec![1.0e4, 2.5e4];
+    for curve in [&mut al.photoelectric, &mut al.incoherent, &mut al.coherent] {
+        let y = x.iter().map(|&e| curve.eval(e)).collect();
+        *curve = Curve::new(x.clone(), y).unwrap();
+    }
+    let si = PhotonTable::standard().atom(14).unwrap().clone();
+    let table = PhotonTable::new("Si, and Al from 10 to 25 keV", vec![al, si]).unwrap();
+    let diluted = Material::from_atom_fractions(&[(14, 1.0), (13, 0.0)], Some(2329.0)).unwrap();
+    let run = |material: Material| {
+        let stack = Stack::new(vec![(material, 1.0e-3)], None).unwrap();
+        PhotonTransport::new(&stack, &table)
+            .unwrap()
+            .run(&PhotonSource::beam(8.0e3), 1, 1000, 100)
+            .unwrap()
+    };
+    assert_eq!(run(diluted), run(silicon()));
 }

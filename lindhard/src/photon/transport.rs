@@ -195,6 +195,12 @@ impl PhotonMaterials {
             let mut elements = Vec::new();
             for c in mat.components() {
                 let z = c.z();
+                // An element of zero number density contributes nothing: it
+                // needs no data and does not narrow the covered interval.
+                let n = mat.number_density_of(z)?;
+                if n == 0.0 {
+                    continue;
+                }
                 let atom = table
                     .atom(z)
                     .ok_or(PhotonTransportError::MissingElement { z })?;
@@ -205,7 +211,7 @@ impl PhotonMaterials {
                 }
                 coherent[usize::from(z)]
                     .get_or_insert_with(|| CoherentSampler::new(&atom.form_factor));
-                elements.push((mat.number_density_of(z)?, atom.clone()));
+                elements.push((n, atom.clone()));
             }
             materials.push(MaterialPhotonData { elements });
         }

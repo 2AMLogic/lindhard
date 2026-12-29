@@ -62,8 +62,8 @@ CONTAINS_LINES = {
 # Photon-energy intervals left out of a window: a line that is not the
 # target's. The aluminium spectra at 15, 20 and 25 keV carry a peak in the
 # 7.5 to 8.5 keV channels, at the position of Cu K alpha (8.0 keV) and its
-# beta line (8.9 keV); it is absent from the 10 and 5 keV spectra (below the
-# Cu K edge, 9.0 keV) and from every other target. The data article does not
+# beta line (8.9 keV); it is absent from the 10 and 5 keV spectra (only the
+# 5 keV beam is below the Cu K edge, 9.0 keV) and from every other target. The data article does not
 # say where it comes from. The whole 7 to 9 keV interval is left out.
 EXCLUDE_KEV = {
     ("Al", 15): [7.0, 9.0],

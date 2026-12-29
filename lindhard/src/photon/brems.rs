@@ -120,6 +120,8 @@ const TABLE_DU: f64 = 0.05;
 const LN_RATIO_MAX: f64 = TABLE_CELLS as f64 * TABLE_DU;
 
 /// `ln 4`.
+/// `k/T` below which the log factor is evaluated as `ln(1 + s) − ½ ln y`.
+const SMALL_RATIO: f64 = 1.0e-6;
 const LN_4: f64 = 2.0 * std::f64::consts::LN_2;
 
 /// Errors from building the bremsstrahlung model or its samplers.
@@ -193,7 +195,13 @@ impl KramersBrems {
 /// Kramers spectrum, `0 < y <= 1`: logarithmically infinite as `y → 0`, 0 at
 /// `y = 1`.
 fn kramers_log(y: f64) -> f64 {
-    (1.0 - y).sqrt().atanh()
+    let s = (1.0 - y).sqrt();
+    if y > SMALL_RATIO {
+        s.atanh()
+    } else {
+        // `s` rounds to 1 for tiny `y`, where `atanh(s)` is infinite.
+        s.ln_1p() - 0.5 * y.ln()
+    }
 }
 
 /// `F(u) = ∫_{e^-u}^1 kramers_log(y) dy / y` with `e^-u = cutoff / T`: the
@@ -206,7 +214,13 @@ fn kramers_log(y: f64) -> f64 {
 /// grows smoothly beyond, so `G(u)/u^{5/2}` is nearly linear in `u`.
 fn shape_integral(u: f64) -> f64 {
     let s = (-(-u).exp_m1()).sqrt();
-    2.0 * s.atanh() - 2.0 * s + residual_integral(u)
+    // `artanh(s) = ln(1 + s) + u/2`, finite when `s` rounds to 1.
+    let artanh_s = if (-u).exp() > SMALL_RATIO {
+        s.atanh()
+    } else {
+        s.ln_1p() + 0.5 * u
+    };
+    2.0 * artanh_s - 2.0 * s + residual_integral(u)
 }
 
 /// `G(u) = ∫₀^u [artanh(√(1 − e^-t)) − √(1 − e^-t)] dt`, interpolated from
@@ -537,5 +551,14 @@ mod tests {
             "{} vs 0.4",
             sum_mu2 / n as f64
         );
+    }
+
+    #[test]
+    fn a_tiny_cutoff_stays_finite() {
+        let b = KramersBrems::new(1.0e-12).unwrap();
+        let d = b.differential_cross_section(14, 2.5e4, 1.0e-12);
+        let t = b.total_cross_section(14, 2.5e4);
+        assert!(d.is_finite() && d > 0.0, "{d}");
+        assert!(t.is_finite() && t > 0.0, "{t}");
     }
 }
