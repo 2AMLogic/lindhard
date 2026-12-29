@@ -261,6 +261,29 @@ impl DepthGrid {
 struct SummaryTarget {
     #[serde(default)]
     solids: Vec<serde::de::IgnoredAny>,
+    #[serde(default)]
+    voxels: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    meshes: Vec<serde::de::IgnoredAny>,
+}
+
+impl SummaryTarget {
+    /// Whether the run's target was a layer stack, so that `physics.target`
+    /// lists layers. Solid, voxel and mesh runs list regions there instead.
+    fn is_layer_stack(&self) -> bool {
+        self.solids.is_empty() && self.voxels.is_none() && self.meshes.is_empty()
+    }
+
+    /// The input key of a target that is not a layer stack.
+    fn region_key(&self) -> &'static str {
+        if self.voxels.is_some() {
+            "input.target.voxels"
+        } else if !self.meshes.is_empty() {
+            "input.target.meshes"
+        } else {
+            "input.target.solids"
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1289,7 +1312,7 @@ fn range_moments(summary: &Summary, spread: Option<&Spread>) -> String {
 
 /// Run identification shared by the range and lateral tables.
 fn distribution_title(summary: &Summary) -> String {
-    let target = if summary.input.target.solids.is_empty() {
+    let target = if summary.input.target.is_layer_stack() {
         layer_names(&summary.physics.target, "/")
     } else {
         "solid target".to_string()
@@ -1505,12 +1528,17 @@ fn range_txt(summary: &Summary, depth: &[DepthBin], moments: &str) -> Result<Str
     )
     .unwrap();
     out.push_str("============= TARGET MATERIAL ======================================\n");
-    if summary.input.target.solids.is_empty() {
+    if summary.input.target.is_layer_stack() {
         for (i, layer) in summary.physics.target.iter().enumerate() {
             target_material(&mut out, i + 1, layer)?;
         }
     } else {
-        out.push_str("Solid regions: see input.target.solids in summary.json\n");
+        writeln!(
+            out,
+            "Solid regions: see {} in summary.json",
+            summary.input.target.region_key()
+        )
+        .unwrap();
     }
     out.push_str("====================================================================\n");
     writeln!(out, " Total Ions calculated = {}", r.histories).unwrap();
@@ -1565,7 +1593,7 @@ fn range_txt(summary: &Summary, depth: &[DepthBin], moments: &str) -> Result<Str
 /// last layer is semi-infinite (the chapter's targets are always finite).
 fn calc_target(summary: &Summary) -> String {
     let layers = &summary.physics.target;
-    if !summary.input.target.solids.is_empty() {
+    if !summary.input.target.is_layer_stack() {
         let front = layers.iter().map(|layer| layer.front_nm).reduce(f64::min);
         let back = layers
             .iter()
@@ -1735,7 +1763,7 @@ fn note(
         "{RANGE_FILE}: the recoil-atom columns are left out; the run has no depth profile \
          of target atoms at rest"
     ));
-    if !summary.input.target.solids.is_empty() {
+    if !summary.input.target.is_layer_stack() {
         note.push(format!("{RANGE_FILE}: layer stack details are omitted for a solid target; region bounds are in summary.json"));
     }
     if ions.is_none() {

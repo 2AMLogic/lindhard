@@ -1202,6 +1202,7 @@ impl<'a> Bca<'a> {
             Flight::Event(ex) => {
                 let from = p.pos;
                 p.pos = ex.at;
+                p.layer = ex.from_region;
                 self.electronic_nonlocal(p, from, ex.distance, rng, budget, tally, seg)?;
                 if p.energy_ev < cutoff {
                     return Ok(false);

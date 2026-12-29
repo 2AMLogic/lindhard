@@ -31,6 +31,7 @@ jobs:
   #                                          docs/img/backscatter-eta.svg
   #   book/src/models/stopping-residuals.md  stopping_report.rs reads it
   #   docs/validation.md, docs/benchmarks.md checked by validation-docs
+  #   docs/cli.md                            voxel_mesh_target.rs runs its examples
   # A diff touching any of them reports code=true and runs the full suite.
   #
   # Invariants this filter depends on — do not break them silently:
@@ -80,7 +81,7 @@ jobs:
               code=false
               while IFS= read -r path; do
                 case "$path" in
-                  docs/img/*|book/src/models/stopping-residuals.md|docs/validation.md|docs/benchmarks.md)
+                  docs/img/*|book/src/models/stopping-residuals.md|docs/validation.md|docs/benchmarks.md|docs/cli.md)
                     code=true
                     break
                     ;;

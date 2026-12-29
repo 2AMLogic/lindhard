@@ -197,7 +197,7 @@ line and the letter of their rows.
 | `= SRIM Outputs\BACKSCATSRIM Outputs\ : File of Backscattered Ions        =` | `= BACKSCAT.txt : File of Backscattered Ions … =`. The chapter prints this line as shown, which looks like a typesetting fault; lindhard writes the file name without the SRIM Outputs directory, as Table 9-10's title line does (`================  TRANSMIT.txt : File of Transmitted Ions  =============`) |
 | the five column-description lines | verbatim |
 | `= *** This data file is in the same format as TRIM.DAT (see manual)      =` | not written: a statement about SRIM's own files |
-| `= TRIM Calc.=  B(200 keV) ==> Tungsten+SiO@2+Silicon( 7000 A)            =` | `= lindhard Calc.=  <ion>(<keV> keV) ==> <layers joined by +>( <finite depth in Å> A ) =`, with `+ substrate` after the depth for a semi-infinite layer. For solids, the calculation line gives `solid target` and the x span from the smallest front bound to the largest back bound |
+| `= TRIM Calc.=  B(200 keV) ==> Tungsten+SiO@2+Silicon( 7000 A)            =` | `= lindhard Calc.=  <ion>(<keV> keV) ==> <layers joined by +>( <finite depth in Å> A ) =`, with `+ substrate` after the depth for a semi-infinite layer. For solids, voxels and meshes, the calculation line gives `solid target` and the x span from the smallest front bound to the largest back bound |
 | the two column-title lines | the same words. Their positions are lindhard's: the chapter's are not on a fixed grid |
 | `B   18   5  .15625E+05 -44030E-07   .3389E+03  .1930E+04   -.7723  -.2483  .5846` | one row per particle, ten columns |
 

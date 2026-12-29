@@ -89,8 +89,13 @@ The simulator page does not use this session yet.
 
 ## Electron session
 
-`ElectronSimulation` runs electron TOML on a layer stack or a
-`[[target.solids]]` scene. It accepts the electron models, beam profiles,
+Both `Simulation` and `ElectronSimulation` accept `[[target.meshes]]`: there is
+no file system, so register each mesh file's bytes with `setDataFile` under the
+exact name the TOML uses, before constructing the session. `[target.voxels]`
+needs no files.
+
+`ElectronSimulation` runs electron TOML on a layer stack, a
+`[[target.solids]]` scene, a voxel grid or meshes. It accepts the electron models, beam profiles,
 landing offsets, divergence and tallies described in [the CLI guide](../docs/cli.md#electron-runs).
 Use it directly in a Web Worker. For example, with the two gallery files
 served from the same directory as the worker:
