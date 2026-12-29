@@ -239,7 +239,7 @@ export function plotExtent(spec) {
   }
   if (!(x1 > x0)) return { x0: 0, x1: 1, y1: 1, trimmed: false, full: 1 };
   const out = { x0, x1, y1: y1 > 0 ? y1 : 1, trimmed: false, full: x1 };
-  if (overflow || !(dataEnd > x0) || dataEnd >= x1) return out;
+  if (spec.noTrim || overflow || !(dataEnd > x0) || dataEnd >= x1) return out;
   const target = Math.min(x1, dataEnd + 0.05 * (dataEnd - x0));
   const ticks = niceTicks(x0, target, 6);
   const step = ticks.length > 1 ? ticks[1] - ticks[0] : 0;

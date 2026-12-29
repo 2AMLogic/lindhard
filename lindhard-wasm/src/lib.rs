@@ -133,6 +133,11 @@ impl WasmElectronSimulation {
         self.0.step(count).map_err(|e| JsError::new(&e))
     }
 
+    /// Primary histories the run asks for (`run.histories`).
+    pub fn total(&self) -> u32 {
+        self.0.total()
+    }
+
     /// True once all `run.histories` histories have run.
     pub fn done(&self) -> bool {
         self.0.done()
@@ -175,6 +180,16 @@ impl WasmDynamicSimulation {
     /// Run one accepted fluence step; returns the steps accepted so far.
     pub fn step(&mut self) -> Result<u32, JsError> {
         self.0.step().map_err(|e| JsError::new(&e))
+    }
+
+    /// Primaries used by the accepted steps so far.
+    pub fn ions_done(&self) -> u32 {
+        self.0.ions_done()
+    }
+
+    /// Primaries the run asks for (`run.ions`).
+    pub fn total(&self) -> u32 {
+        self.0.total()
     }
 
     /// True once all `run.ions` primaries have been used.

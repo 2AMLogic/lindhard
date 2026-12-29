@@ -79,9 +79,41 @@ The page shows the [TOML input](input.md) its setup produces, with Download and
 Load buttons. The file runs unchanged under `lindhard run`, and gives the same
 report for the same seed and ion count (checked natively in
 `lindhard-wasm/tests/cli_equivalence.rs`). Loading a file fills the form. The
-form exposes a subset of the input keys; a key it cannot represent (a dynamic
-target, a second `[[crystal]]` table, `mass_fraction`, and so on) is reported by
-name and the file is not loaded, rather than silently dropped.
+form exposes a subset of the input keys; a key it cannot represent (a second
+`[[crystal]]` table, `mass_fraction`, and so on) is reported by name and the
+file is not loaded, rather than silently dropped. `[electron]` and `[dynamic]`
+files go to [their own panel](#electron-and-dynamic-runs) instead.
+
+## Electron and dynamic runs
+
+The form sets up static ion runs only. Electron (`[electron]`) and
+fluence-dependent (`[dynamic]`) runs take a [TOML input](input.md) as it is,
+under **Electron and dynamic runs** on the full simulator page (not on Quick
+range). Choose a preset, or choose your own input file and, for an electron
+run, the data files it names (the optical energy-loss function and any
+binding-energy table), then press **Run input file**. A file is matched to the
+path in the input by its file name. A missing one is named in the error.
+Loading such a file with the form's Load button puts it here too. Nothing is
+uploaded.
+
+**The electron presets use synthetic optical and band data.** They show what a
+run reports, not how any real resist or silicon behaves, and the page labels
+them and their results as synthetic. The presets add an
+`[electron.tally.dose]` table to the shipped example for the depth plot.
+
+An electron run shows the recorded primary and secondary trajectories, the
+fates of the primaries, the yields, the energy budget, deposited energy by
+layer and against depth, and stopped charge against depth (which needs
+`[electron.tally.cylindrical]` in the input). Building the cross-section tables
+takes tens of seconds before the first history.
+
+A dynamic run shows composition against depth, updated as the fluence builds
+up, and retained atoms, sputtered atoms and surface position against fluence.
+Pause and Stop take effect after the current fluence step. Under adaptive
+stepping the number of steps is not known in advance, so progress counts ions.
+
+**Download report (JSON)** saves the electron report, or the dynamic run's
+step and composition tables.
 
 ## Limits
 

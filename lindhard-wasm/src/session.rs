@@ -375,6 +375,18 @@ impl DynamicSimulation {
         Ok(u32::try_from(self.run.steps_done()).unwrap_or(u32::MAX))
     }
 
+    /// Primaries used by the accepted steps so far. Under adaptive stepping
+    /// the number of steps is not known in advance, so progress is measured
+    /// in primaries.
+    pub fn ions_done(&self) -> u32 {
+        u32::try_from(self.run.ions_done()).unwrap_or(u32::MAX)
+    }
+
+    /// Primaries the run asks for (`run.ions`).
+    pub fn total(&self) -> u32 {
+        u32::try_from(self.run.ions_total()).unwrap_or(u32::MAX)
+    }
+
     /// True once all `run.ions` primaries have been used.
     pub fn done(&self) -> bool {
         self.run.ions_done() >= self.run.ions_total()

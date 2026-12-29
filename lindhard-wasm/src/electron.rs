@@ -150,6 +150,11 @@ impl ElectronSimulation {
         Ok(end as u32)
     }
 
+    /// Primary histories the run asks for (`run.histories`).
+    pub fn total(&self) -> u32 {
+        u32::try_from(self.input.input.run.histories).unwrap_or(u32::MAX)
+    }
+
     /// Whether all requested primary histories have completed.
     pub fn done(&self) -> bool {
         self.tally.histories() == self.input.input.run.histories

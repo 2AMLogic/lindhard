@@ -85,7 +85,11 @@ sim.warnings();                               // the resolver's warnings
   field is `null`. Natively they equal the command line's bit for bit
   (`tests/dynamic.rs`).
 
-The simulator page does not use this session yet.
+`ions_done()` and `total()` give the primaries used and asked for. Use them for
+progress: under adaptive stepping (`dynamic.max_change`) the number of fluence
+steps is not known in advance.
+
+The simulator page runs this session for a `[dynamic]` input file.
 
 ## Electron session
 
@@ -124,6 +128,7 @@ constructors. A live session owns its resolved data. Elastic and inelastic
 tables are cached separately for the module lifetime using the CLI's resolved
 table inputs, including the optical-file digest for inelastic tables.
 
+- `total()` returns `run.histories`.
 - `run.histories` must be 1 through 1,000,000. `step(count)` takes a
   nonnegative 32-bit integer and returns cumulative completed histories.
   Positive counts round up to whole 16-history chunks, with a shorter last
@@ -150,6 +155,23 @@ table inputs, including the optical-file digest for inelastic tables.
   `polaron_trapped` or `event_cap`. A second drain before stepping returns
   `{"histories":[]}`.
 - `warnings()` returns the resolver's warnings as an array of strings.
+
+## The page's worker
+
+`web/worker.js` drives all three sessions. Its header comment is the protocol:
+`init` takes `engine` (`"ion"`, `"electron"` or `"dynamic"`) and, for an
+electron run, `files` (`{path: Uint8Array}`), which it registers before the
+constructor and clears afterwards whether or not the constructor throws. Pause
+and Stop take effect within one `step()`: a history chunk, or one fluence step
+of a dynamic run. Building an electron run's cross-section tables blocks the
+worker (tens of seconds for the 10 keV presets), so the page terminates the
+worker if Stop is pressed then.
+
+The page's static ion runs come from its form (`web/toml_model.js`). Electron
+and dynamic runs take an input file as text (`web/file_run.js` draws them,
+`web/file_view.js` shapes the data), with presets copied from `examples/` by
+`scripts/deploy-site.sh`. A new file the page fetches must be added to that
+script and to `PRECACHE` in `web/sw.js`.
 
 ## Build
 

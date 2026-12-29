@@ -819,3 +819,98 @@ test("the PNG export has a fixed size, whatever the window", async ({ page }) =>
   expect(big).toEqual([1800, 720]);
   expect(await size(390)).toEqual(big);
 });
+
+// ---- electron and dynamic runs of an input file (issue #1113) ----------------
+
+const repoFile = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url));
+const upload = (name, buffer) => ({ name, mimeType: "text/plain", buffer });
+
+/** Run what is in the input-file panel and wait for the status to say it is done. */
+async function runFile(page, done) {
+  await page.locator("#file-run").click();
+  await expect(page.locator("#status")).toHaveText(done, { timeout: 150_000 });
+}
+
+/** Every plot of the file run has been painted. */
+async function expectFilePlots(page, count) {
+  const plots = page.locator("#file-plots .plot");
+  await expect(plots).toHaveCount(count);
+  for (const canvas of await plots.locator("canvas[role=img]").all()) expect(await canvasColours(canvas)).toBeGreaterThan(2);
+}
+
+async function openFilePanel(page) {
+  await open(page);
+  await page.locator("#file-runs summary").click();
+}
+
+test("an electron preset runs and is labelled as synthetic data", async ({ page }) => {
+  test.setTimeout(240_000); // the cross-section tables take a while to build
+  await openFilePanel(page);
+  await page.locator('[data-file-preset="e-si"]').click();
+  await expect(page.locator("#file-synthetic")).toContainText("SYNTHETIC");
+  const toml = await page.locator("#file-text").inputValue();
+  await page.locator("#file-text").fill(toml.replace("histories = 1000", "histories = 48"));
+  await runFile(page, "Done: 48 of 48 histories.");
+  await expect(page.locator("#file-results-synthetic")).toContainText("SYNTHETIC");
+  await expect(page.locator("#results")).toBeHidden();
+  await expect(page.locator("#file-tiles")).toContainText("48");
+  expect(await canvasColours(page.locator("#e-traj"))).toBeGreaterThan(3);
+  await expect(page.locator("#e-traj-note")).toContainText("recorded histor");
+  await expect(page.locator("#e-budget")).toContainText("Deposited");
+  await expect(page.locator("#e-layers")).toContainText("Si");
+  await expectFilePlots(page, 3);
+  for (const title of await page.locator("#file-plots h3").all()) await expect(title).toContainText("synthetic");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#dl-json").click()]);
+  expect(download.suggestedFilename()).toBe("lindhard-synthetic-report.json");
+
+  // A static run afterwards shows the static results again.
+  await page.locator("#btn-run").click();
+  await expect(page.locator("#status")).toHaveText(DONE, { timeout: 60_000 });
+  await expect(page.locator("#file-results")).toBeHidden();
+  await expect(page.locator("#results")).toBeVisible();
+  await expect(page.locator("#plots .plot")).toHaveCount(7);
+});
+
+test("the dynamic preset runs to the end and plots against depth and fluence", async ({ page }) => {
+  await openFilePanel(page);
+  await page.locator('[data-file-preset="d-as-si"]').click();
+  await expect(page.locator("#file-synthetic")).toBeHidden();
+  await runFile(page, "Done: 4000 of 4000 ions.");
+  await expect(page.locator("#progress")).toHaveJSProperty("value", 1);
+  await expect(page.locator("#electron-results")).toBeHidden();
+  await expect(page.locator("#file-tiles")).toContainText("Fluence");
+  await expectFilePlots(page, 4);
+});
+
+test("a reader's electron file runs with its data file, and a missing one is named", async ({ page }) => {
+  await openFilePanel(page);
+  await page.locator("#file-toml").setInputFiles(upload("mine.toml", repoFile("lindhard-wasm/tests/electron.toml")));
+  await page.locator("#file-run").click();
+  await expect(page.locator("#status")).toContainText("synthetic_plasmon_elf.toml", { timeout: 60_000 });
+  await expect(page.locator("#status")).toHaveClass("error");
+  await page.locator("#file-data").setInputFiles(
+    upload("synthetic_plasmon_elf.toml", repoFile("examples/electron/synthetic_plasmon_elf.toml")));
+  await runFile(page, "Done: 257 of 257 histories.");
+  await expectFilePlots(page, 3);
+});
+
+test("a dynamic file given to Load goes to the input-file panel and runs", async ({ page }) => {
+  await open(page);
+  await page.locator("#input-file summary").click();
+  await page.locator("#load").setInputFiles(upload("mine.toml", repoFile("examples/dynamic/as_1keV_si_film.toml")));
+  await expect(page.locator("#status")).toContainText("dynamic run");
+  await expect(page.locator("#file-text")).toHaveValue(/\[dynamic\]/);
+  await runFile(page, "Done: 4000 of 4000 ions.");
+});
+
+test("the presets run offline after the first load", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "offline emulation of service workers is reliable in Chromium only");
+  await open(page);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator("#status")).toHaveText(DONE, { timeout: 60_000 });
+  await page.locator("#file-runs summary").click();
+  await page.locator('[data-file-preset="d-as-si"]').click();
+  await runFile(page, "Done: 4000 of 4000 ions.");
+});
