@@ -16,15 +16,18 @@ export function detectEngine(input) {
 }
 
 // The electron resolver reads data only for materials used by the target.
-export function dataPaths({ electron, target }) {
-  const names = [target?.substrate];
+export function targetMaterials({ electron, target }) {
+  const names = new Set([target?.substrate]);
   for (const regions of [target?.layers, target?.solids]) {
     if (!Array.isArray(regions)) continue;
-    for (const region of regions) names.push(region?.material);
+    for (const region of regions) names.add(region?.material);
   }
+  return Object.entries(electron?.materials ?? {}).filter(([name]) => names.has(name));
+}
+
+export function dataPaths(input) {
   const paths = new Set();
-  for (const name of names) {
-    const material = electron.materials?.[name];
+  for (const [, material] of targetMaterials(input)) {
     if (typeof material?.optical_elf === "string") paths.add(material.optical_elf);
     if (typeof material?.inner_shells?.binding === "string") paths.add(material.inner_shells.binding);
   }
@@ -63,11 +66,6 @@ export function matchDataFiles(paths, files) {
     throw new Error(`Choose a matching data file for ${unresolved.join(", ")}. If filenames repeat, choose the folder containing the input's relative paths.`);
   }
   return matches;
-}
-
-// True if the input or one of its data files says it is synthetic.
-export function isSynthetic(toml, files = {}) {
-  return /synthetic/i.test(toml) || Object.values(files).some((b) => /synthetic/i.test(new TextDecoder().decode(b)));
 }
 
 // ---- plots -----------------------------------------------------------------
@@ -119,51 +117,57 @@ export function fatePlot(report) {
   };
 }
 
-// The depth columns of a cylindrical grid summed over radius. The flat index is
-// `ir * depth.bins + ix`.
-function overRadius(grid, cells, value) {
-  const n = grid.depth.bins, w = (grid.depth.hi - grid.depth.lo) / n;
-  const sum = new Array(n).fill(0);
-  cells.forEach((c, i) => { sum[i % n] += value(c); });
-  const lo = sum.map((_, i) => tidy((grid.depth.lo + i * w) * NM));
-  const hi = sum.map((_, i) => tidy((grid.depth.lo + (i + 1) * w) * NM));
-  return { lo, hi, sum, widthNm: w * NM };
+// Both tallies use the same grid layouts. Depth is the innermost index of
+// (r, depth) and the outermost index of (x, y, z).
+function depthProjection(grid, histories) {
+  const axis = grid.depth ?? grid.x;
+  const width = (axis.hi - axis.lo) / axis.bins;
+  const edges = Array.from({ length: axis.bins + 1 }, (_, i) => tidy((axis.lo + i * width) * NM));
+  const lo = edges.slice(0, -1), hi = edges.slice(1);
+  const depthIndex = grid.depth
+    ? (i) => i % axis.bins
+    : (i) => Math.floor(i / (grid.y.bins * grid.z.bins));
+  return {
+    description: grid.x ? "Cartesian grid summed over y and z" : "Radius-depth grid summed over radius",
+    series(label, cells, value, style) {
+      const sum = new Array(axis.bins).fill(0);
+      cells.forEach((cell, i) => { sum[depthIndex(i)] += value(cell); });
+      return stepSeries(label, lo, hi, sum.map((v) => v / (histories * width * NM)), style);
+    },
+  };
 }
 
-// Deposited energy against depth: the depth-dose tally where the input asks
-// for one, else the radial-depth grid summed over radius.
+// Prefer the dedicated depth-dose tally, then the cylindrical or Cartesian grid.
 export function depthDosePlot(report) {
   const dose = report.dose?.depth;
-  let series = [], note = "This input has no depth tally: add [electron.tally.dose] or [electron.tally.cylindrical].";
+  const tally = report.deposition?.cylindrical ?? report.deposition?.cartesian;
+  let series = [], note = "To record deposition against depth, add [electron.tally.cylindrical] or [electron.tally.cartesian].";
   if (dose) {
     const e = dose.edges_m.map((x) => tidy(x * NM));
     series = [stepSeries("deposited energy", e.slice(0, -1), e.slice(1), dose.ev_per_nm.map((v) => v.mean), 0)];
     note = `Depth-dose tally. ${dose.outside_ev.mean.toPrecision(3)} eV per primary is deposited below the binned depth.`;
-  } else if (report.deposition?.cylindrical) {
-    const c = report.deposition.cylindrical;
-    const g = overRadius(c.grid, c.energy_ev, (v) => v);
-    series = [stepSeries("deposited energy", g.lo, g.hi, g.sum.map((v) => v / report.histories / g.widthNm), 0)];
-    note = `Radius-depth grid summed over radius; ${(c.outside_ev / report.histories).toPrecision(3)} eV per primary lies outside the grid.`;
+  } else if (tally) {
+    const projection = depthProjection(tally.grid, report.histories);
+    series = [projection.series("deposited energy", tally.energy_ev, (v) => v, 0)];
+    note = `${projection.description}. ${(tally.outside_ev / report.histories).toPrecision(3)} eV per primary lies outside the grid.`;
   }
   return plot("e-dose", "Deposited energy against depth", "depth (nm)", "eV per primary per nm", series, note);
 }
 
 // Where electrons stopped and where the net charge ends up, against depth.
 export function chargePlot(report) {
-  const c = report.charge?.cylindrical;
+  const c = report.charge?.cylindrical ?? report.charge?.cartesian;
   if (!c) {
     return plot("e-charge", "Stopped charge against depth", "depth (nm)", "electrons per primary per nm", [],
-      "This input has no depth grid: add [electron.tally.cylindrical]. The per-layer charge is in the table above.");
+      "To record charge against depth, add [electron.tally.cylindrical] or [electron.tally.cartesian]. The table above gives charge by layer.");
   }
-  const per = (value) => {
-    const g = overRadius(c.grid, c.cells.counts, value);
-    return [g.lo, g.hi, g.sum.map((v) => v / report.histories / g.widthNm)];
-  };
+  const projection = depthProjection(c.grid, report.histories);
   const stopped = (k) => k.stopped_primary + k.stopped_secondary;
   const net = (k) => stopped(k) - k.created_by_primary - k.created_by_secondary;
   return plot("e-charge", "Stopped charge against depth", "depth (nm)", "electrons per primary per nm",
-    [stepSeries("electrons stopped", ...per(stopped), 0), stepSeries("net (stopped − liberated)", ...per(net), 1)],
-    "Summed over the radius of the radius-depth grid; charge outside the grid is not drawn.");
+    [projection.series("electrons stopped", c.cells.counts, stopped, 0),
+      projection.series("net (stopped − liberated)", c.cells.counts, net, 1)],
+    `${projection.description}. The profile includes charge inside the grid.`);
 }
 
 export const electronPlots = (report) => (report ? [fatePlot(report), depthDosePlot(report), chargePlot(report)] : []);
@@ -236,19 +240,17 @@ export function dynamicPlots(snapshot) {
   }
 
   const fluence = steps.map((r) => r.fluence_cm2);
-  const initial = slabs(0);
-  const implanted = species.filter((s) => initial.every((r) => !r[`atoms_per_cm2_${s}`]));
   const totals = new Map(); // step -> species -> atoms/cm^2
   for (const r of comp) {
     const t = totals.get(r.step) ?? totals.set(r.step, {}).get(r.step);
     for (const s of species) t[s] = (t[s] ?? 0) + r[`atoms_per_cm2_${s}`];
   }
-  const retained = (implanted.length ? implanted : species).map((s) =>
-    lineSeries(`${s} retained`, fluence, steps.map((r) => totals.get(r.step)?.[s] ?? 0), species.indexOf(s)));
+  const inventory = species.map((s, i) =>
+    lineSeries(`${s} slab inventory`, fluence, steps.map((r) => totals.get(r.step)?.[s] ?? 0), i));
   for (const s of species) {
     const key = `cum_re_emitted_atoms_per_cm2_${s}`;
     if (snapshot.steps.columns.includes(key)) {
-      retained.push(lineSeries(`${s} re-emitted`, fluence, steps.map((r) => r[key]), species.indexOf(s), { dashIndex: 1 }));
+      inventory.push(lineSeries(`${s} re-emitted`, fluence, steps.map((r) => r[key]), species.indexOf(s), { dashIndex: 1 }));
     }
   }
   const sputtered = species.filter((s) => snapshot.steps.columns.includes(`cum_sputtered_${s}`)).map((s) =>
@@ -257,8 +259,8 @@ export function dynamicPlots(snapshot) {
   return [
     plot("d-composition", "Composition against depth", "depth (nm)", "atomic fraction", composition,
       `Solid: after step ${last.step}. Dashed: the starting target.`),
-    plot("d-retained", "Retained against fluence", "fluence (ions/cm²)", "atoms/cm²", retained,
-      "Atoms held in the target, summed over its slabs.", { noTrim: true }),
+    plot("d-retained", "Slab inventory against fluence", "fluence (ions/cm²)", "atoms/cm²", inventory,
+      "Total atoms of each species in the slabs, including atoms present before implantation.", { noTrim: true }),
     plot("d-sputtered", "Sputtered against fluence", "fluence (ions/cm²)", "simulated atoms, cumulative", sputtered,
       "Counts of sputtered atoms in the simulation.", { noTrim: true }),
     plot("d-surface", "Surface and thickness against fluence", "fluence (ions/cm²)", "nm",

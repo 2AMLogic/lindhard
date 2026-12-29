@@ -3,14 +3,11 @@
 //   node --test lindhard-wasm/tests/node/file_view.test.mjs
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  chargePlot, dataPaths, depthDosePlot, dynamicPlots, energyBudgetRows, fatePlot, isSynthetic, matchDataFiles,
+  chargePlot, dataPaths, depthDosePlot, dynamicPlots, energyBudgetRows, fatePlot, matchDataFiles,
 } from "../../web/file_view.js";
 import { plotExtent } from "../../web/plots.js";
-
-const example = (path) => readFileSync(new URL(`../../../examples/${path}`, import.meta.url), "utf8");
 
 test("file binding uses only paths read by target materials and lists every unresolved path", () => {
   const paths = dataPaths({
@@ -36,13 +33,6 @@ test("file binding uses only paths read by target materials and lists every unre
   assert.throws(() => matchDataFiles(["/si/elf.toml"], directory), /\/si\/elf\.toml/);
 });
 
-test("synthetic data is recognised in the input or a data file", () => {
-  const elf = { "e.toml": readFileSync(new URL("../../../examples/electron/synthetic_plasmon_elf.toml", import.meta.url)) };
-  assert.equal(isSynthetic("x = 1", elf), true);
-  assert.equal(isSynthetic(example("electron/e_10keV_si.toml")), true);
-  assert.equal(isSynthetic("x = 1", { "m.toml": new TextEncoder().encode("measured") }), false);
-});
-
 const electronReport = {
   histories: 2,
   fates: { stopped: 1, escaped_front: 1, escaped_back: 0, escaped_side: 0, absorbed: 0, trapped: 0, event_capped: 0, polaron_trapped: 0 },
@@ -62,6 +52,24 @@ test("without a depth tally the radius-depth grid is summed over radius", () => 
   assert.deepEqual(s.bins.lo, [0, 2]);
   // (10 + 30) eV and (20 + 40) eV over 2 primaries and 2 nm.
   assert.deepEqual(s.y, [10, 15]);
+});
+
+test("Cartesian depth profiles sum y and z at fixed x and normalize per primary per nm", () => {
+  const grid = { x: { lo: -2e-9, hi: 2e-9, bins: 2 }, y: { bins: 2 }, z: { bins: 3 } };
+  const energy_ev = [0, 2, 0, 4, 0, 6, 8, 0, 10, 0, 12, 6];
+  const counts = energy_ev.map((v) => ({
+    stopped_primary: 1, stopped_secondary: v, created_by_primary: 3, created_by_secondary: 1,
+  }));
+  const report = {
+    histories: 2, deposition: { cartesian: { grid, energy_ev, outside_ev: 16 } },
+    charge: { cartesian: { grid, cells: { counts } } },
+  };
+  const dose = depthDosePlot(report);
+  assert.deepEqual(dose.table.rows, [["deposited energy", -2, 0, 3], ["deposited energy", 0, 2, 9]]);
+  assert.match(dose.note, /8\.00 eV per primary.*outside/);
+  const charge = chargePlot(report);
+  assert.deepEqual(charge.series.map((s) => s.y), [[4.5, 10.5], [-1.5, 4.5]]);
+  assert.deepEqual(charge.table.rows.at(-1), ["net (stopped − liberated)", 0, 2, 4.5]);
 });
 
 test("the depth-dose tally is used where the input has one", () => {
@@ -107,6 +115,7 @@ test("dynamic plots show the composition now and at the start, and quantities ag
   const [composition, retained, sputtered] = dynamicPlots(snapshot);
   assert.deepEqual(composition.series.map((s) => [s.label, s.y]),
     [["Si, now", [0.8]], ["As, now", [0.2]], ["Si, start", [1]], ["As, start", [0]]]);
-  assert.deepEqual(retained.series.map((s) => [s.label, s.bins.lo, s.y]), [["As retained", [0, 5], [0, 2]]]);
+  assert.deepEqual(retained.series.map((s) => [s.label, s.bins.lo, s.y]),
+    [["Si slab inventory", [0, 5], [10, 8]], ["As slab inventory", [0, 5], [0, 2]]]);
   assert.deepEqual(sputtered.series[0].y, [0, 3]);
 });

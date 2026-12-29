@@ -3,7 +3,7 @@
 // setups, so these runs take the TOML as text. `simulator.js` owns the Worker;
 // this module says what to run (`run(job)`) and draws what comes back.
 
-import { appendDynamicStep, dataPaths, dynamicPlots, detectEngine, electronPlots, energyBudgetRows, isSynthetic, layerRows, matchDataFiles, records, reportSpans } from "./file_view.js";
+import { appendDynamicStep, dataPaths, dynamicPlots, detectEngine, electronPlots, energyBudgetRows, layerRows, matchDataFiles, records, reportSpans, targetMaterials } from "./file_view.js";
 import { niceTicks, reportJson } from "./plots.js";
 import { anyTruncated, segmentBounds, trajectorySegments } from "./run_view.js";
 
@@ -20,14 +20,15 @@ depth_bins_per_layer = 40
 substrate_depth_nm = ${substrateNm}
 `;
 
+const PRESET_ELF = "synthetic_plasmon_elf.toml";
 const PRESETS = {
-  "e-si": { file: "e_10keV_si.toml", data: ["synthetic_plasmon_elf.toml"], append: DOSE(2000.0) },
-  "e-resist": { file: "e_10keV_resist_on_si.toml", data: ["synthetic_plasmon_elf.toml"], append: DOSE(1500.0) },
+  "e-si": { file: "e_10keV_si.toml", data: [PRESET_ELF], append: DOSE(2000.0) },
+  "e-resist": { file: "e_10keV_resist_on_si.toml", data: [PRESET_ELF], append: DOSE(1500.0) },
   "d-as-si": { file: "as_1keV_si_film.toml", data: [], append: "" },
 };
 
-const SYNTHETIC_NOTE = "SYNTHETIC data: this input uses made-up optical and band data. " +
-  "It shows what a run reports, not how any real resist or silicon behaves.";
+const SYNTHETIC_NOTE = "SYNTHETIC optical data from the simulator preset. " +
+  "The electron presets use illustrative optical and band values for resist and silicon.";
 
 async function fetchFile(url) {
   const res = await fetch(url);
@@ -46,6 +47,7 @@ export function fileRuns(page) {
   let textRevision = 0, selectionRevision = 0;
   let loadingText = false, prepared = null, inputError = "";
   const byteReads = new WeakMap();
+  const opticalSources = new WeakMap();
   let job = null; // the run on screen
   let histories = [];
   let report = null, snapshot = null;
@@ -53,6 +55,22 @@ export function fileRuns(page) {
   function bytesOf(file) {
     if (!byteReads.has(file)) byteReads.set(file, file.arrayBuffer().then((b) => new Uint8Array(b)));
     return byteReads.get(file);
+  }
+
+  function opticalSource(file) {
+    if (!opticalSources.has(file)) {
+      // A malformed ELF gets its material-specific diagnostic from the engine.
+      const source = bytesOf(file).then((bytes) => page.parseInput(new TextDecoder().decode(bytes)))
+        .then((elf) => elf.provenance, () => null);
+      opticalSources.set(file, source);
+    }
+    return opticalSources.get(file);
+  }
+
+  function showSources(id, sources) {
+    const panel = $(id);
+    panel.hidden = !sources.length;
+    panel.querySelector("ul").replaceChildren(...sources.map((source) => h("li", {}, source)));
   }
 
   $("file-synthetic").textContent = SYNTHETIC_NOTE;
@@ -69,6 +87,7 @@ export function fileRuns(page) {
     $("file-data-list").textContent = directory ? `Data folder: ${directory}.`
       : chosen.length ? `Data files: ${chosen.map((f) => f.name).join(", ")}.` : "No data files.";
     $("file-synthetic").hidden = true;
+    showSources("file-sources", []);
     if (loadingText || !toml.trim()) return;
 
     try {
@@ -76,15 +95,23 @@ export function fileRuns(page) {
       if (revision !== selectionRevision) return;
       const engine = detectEngine(input);
       if (!engine) throw new Error("This input has no [electron] or [dynamic] section. Load a static ion file into the form under Input file.");
-      $("file-synthetic").hidden = !(engine === "electron" && isSynthetic(toml));
-      const bindings = engine === "electron" ? matchDataFiles(dataPaths(input), chosen) : [];
+      const materials = targetMaterials(input);
+      const bindings = matchDataFiles(dataPaths(input), chosen);
+      const synthetic = presetData && materials.some(([, m]) => bindings.get(m.optical_elf)?.name === PRESET_ELF);
+      $("file-synthetic").hidden = !synthetic;
       const files = Object.fromEntries(await Promise.all(Array.from(bindings,
         async ([path, file]) => [path, await bytesOf(file)])));
+      const sources = [];
+      for (const [name, material] of materials) {
+        const file = bindings.get(material.optical_elf);
+        const optical = file && await opticalSource(file);
+        if (typeof optical === "string") sources.push(`${name} optical ELF — ${optical}`);
+        if (typeof material.band?.provenance === "string") sources.push(`${name} band — ${material.band.provenance}`);
+      }
       if (revision !== selectionRevision) return;
-      const synthetic = engine === "electron" && isSynthetic(toml, files);
-      $("file-synthetic").hidden = !synthetic;
+      showSources("file-sources", sources);
       prepared = {
-        engine, synthetic,
+        engine, synthetic, sources,
         init: { type: "init", engine, toml, files, recordHistories: RECORDED_ELECTRONS, maxPoints: MAX_ELECTRON_POINTS },
       };
     } catch (e) {
@@ -291,6 +318,7 @@ export function fileRuns(page) {
         : "Dynamic run of the input file: the target composition is updated after each fluence step.";
       $("file-results-synthetic").hidden = !job.synthetic;
       $("file-results-synthetic").textContent = SYNTHETIC_NOTE;
+      showSources("file-results-sources", job.sources);
       $("electron-results").hidden = !electron;
       $("file-tiles").replaceChildren();
       $("e-budget").replaceChildren();

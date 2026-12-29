@@ -103,15 +103,22 @@ uploaded.
 run reports, not how any real resist or silicon behaves, and the page labels
 them and their results as synthetic. The presets add an
 `[electron.tally.dose]` table to the shipped example for the depth plot.
+Open **Material data sources** in the input panel or the results to see the
+provenance supplied with each material's optical ELF and band parameters.
 
 An electron run shows the recorded primary and secondary trajectories, the
 fates of the primaries, the yields, the energy budget, deposited energy by
-layer and against depth, and stopped charge against depth (which needs
-`[electron.tally.cylindrical]` in the input). Building the cross-section tables
-takes tens of seconds before the first history.
+layer and against depth, and stopped charge against depth. The deposition
+plot uses the depth-dose tally when present. Otherwise it sums over radius
+in `[electron.tally.cylindrical]` or over y and z in
+`[electron.tally.cartesian]`. The charge plot uses the same grid projection.
+Both profiles are per primary per nm. Building the cross-section tables takes
+tens of seconds before the first history.
 
 A dynamic run shows composition against depth, updated as the fluence builds
-up, and retained atoms, sputtered atoms and surface position against fluence.
+up, and slab inventory, sputtered atoms and surface position against fluence.
+Each species' slab inventory includes its atoms in the starting film. For a
+self-implant this includes both original and implanted atoms of the beam species.
 Pause and Stop take effect after the current fluence step. Under adaptive
 stepping the number of steps is not known in advance, so progress counts ions.
 
