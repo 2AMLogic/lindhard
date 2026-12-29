@@ -73,7 +73,12 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const cached = await cache.match(req, { ignoreSearch: true });
+    let cached = await cache.match(req, { ignoreSearch: true });
+    // The same hosts leave the open page at the extensionless URL, which is
+    // what a reload asks for: answer it with the precached "<name>.html".
+    if (!cached && req.mode === "navigate" && !url.pathname.endsWith("/")) {
+      cached = await cache.match(`${url.pathname}.html`, { ignoreSearch: true });
+    }
     const refresh = fetch(req).then((res) => {
       if (res.ok && res.type === "basic") cache.put(req, unredirected(res.clone()));
       return res;

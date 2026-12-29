@@ -25,7 +25,7 @@ function load(answer) {
   const key = (r) => new URL(typeof r === "string" ? r : r.url, SCOPE).href;
   const cache = {
     put: async (r, res) => { store.set(key(r), res); },
-    match: async (r) => store.get(key(r)),
+    match: async (r) => store.get(key(r))?.clone(),
     addAll: async () => { throw new Error("cache.addAll stores redirected responses"); },
   };
   const listeners = {};
@@ -82,4 +82,23 @@ test("a refreshed copy that followed a redirect is stored plain", async () => {
   const stored = store.get(`${SCOPE}plots.js`);
   assert.equal(stored.redirected, false);
   assert.equal(await stored.text(), "fresh");
+});
+
+test("offline, an extensionless navigation is answered with the precached .html page", async () => {
+  let online = true;
+  const { listeners } = load((url) => {
+    if (!online) throw new TypeError("Failed to fetch");
+    return new Response(`file ${url}`);
+  });
+  await dispatch(listeners.install);
+  online = false;
+  // What a reload asks for on a host that redirected simulator.html.
+  const navigate = (url) => dispatch(listeners.fetch, { request: { method: "GET", mode: "navigate", url } });
+  for (const url of [`${SCOPE}simulator`, `${SCOPE}simulator?from=link`]) {
+    assert.equal(await (await navigate(url)).text(), `file ${SCOPE}simulator.html`, url);
+  }
+  await assert.rejects(navigate(`${SCOPE}no-such-page`), /Failed to fetch/);
+  // Only pages have clean URLs: a script or data fetch is not rewritten.
+  const request = { method: "GET", mode: "cors", url: `${SCOPE}simulator` };
+  await assert.rejects(dispatch(listeners.fetch, { request }), /Failed to fetch/);
 });
