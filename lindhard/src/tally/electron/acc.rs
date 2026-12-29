@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use super::report::{
     ElectronEnergyBudget, EmissionClass, FaceEmission, PhotonEmission, PhotonFaceEmission,
+    PhotonSpectrumBin,
 };
 use super::ElectronTallyConfig;
 use crate::electron::transport::{BremsPhoton, Face, PhotonChannel, PhotonDeposit, PhotonOutcome};
@@ -152,6 +153,8 @@ pub(super) struct PhotonFaceAcc {
     /// Photon energy against the polar angle from the outward normal, rad
     /// (with a spectrum configuration).
     pub(super) polar_energy: Option<WeightedHistogram>,
+    // Sparse so the two independent grid sizes never multiply the allocation.
+    joint: BTreeMap<(usize, usize), (u64, f64)>,
 }
 
 impl PhotonFaceAcc {
@@ -161,6 +164,7 @@ impl PhotonFaceAcc {
             energy_ev: 0.0,
             energy_hist: energy.map(Histogram::new),
             polar_energy: polar.map(WeightedHistogram::new),
+            joint: BTreeMap::new(),
         }
     }
 
@@ -172,12 +176,25 @@ impl PhotonFaceAcc {
         }
         if let Some(h) = &mut self.polar_energy {
             h.fill(polar, energy_ev);
+            if let Some(energy) = &self.energy_hist {
+                if let (Ok(i), Ok(j)) = (h.binning.locate(polar), energy.binning.locate(energy_ev))
+                {
+                    let bin = self.joint.entry((i, j)).or_default();
+                    bin.0 += 1;
+                    bin.1 += energy_ev;
+                }
+            }
         }
     }
 
     pub(super) fn merge(&mut self, o: &PhotonFaceAcc) {
         self.count += o.count;
         self.energy_ev += o.energy_ev;
+        for (&key, &(count, sum)) in &o.joint {
+            let bin = self.joint.entry(key).or_default();
+            bin.0 += count;
+            bin.1 += sum;
+        }
         if let (Some(a), Some(b)) = (&mut self.energy_hist, &o.energy_hist) {
             a.merge(b);
         }
@@ -193,6 +210,20 @@ impl PhotonFaceAcc {
             energy_ev: self.energy_ev,
             energy_histogram: self.energy_hist.clone(),
             polar_energy_histogram: self.polar_energy.clone(),
+            joint_spectrum: self
+                .joint
+                .iter()
+                .map(|(&(i, j), &(count, sum_ev))| {
+                    let polar = &self.polar_energy.as_ref().unwrap().binning;
+                    let energy = &self.energy_hist.as_ref().unwrap().binning;
+                    PhotonSpectrumBin {
+                        polar_deg: [polar.edge(i).to_degrees(), polar.edge(i + 1).to_degrees()],
+                        energy_ev: [energy.edge(j), energy.edge(j + 1)],
+                        count,
+                        sum_ev,
+                    }
+                })
+                .collect(),
         })
     }
 }

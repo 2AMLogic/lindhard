@@ -198,6 +198,12 @@ fn energy_closes_with_the_channel_on() {
         let h = f.energy_histogram.as_ref().unwrap();
         assert_eq!(h.total(), f.count);
         assert_eq!(h.underflow, 0);
+        assert_eq!(
+            f.joint_spectrum.iter().map(|bin| bin.count).sum::<u64>(),
+            f.count
+        );
+        let sum: f64 = f.joint_spectrum.iter().map(|bin| bin.sum_ev).sum();
+        assert!((sum - f.energy_ev).abs() < 1e-9 * f.energy_ev);
         let polar = f.polar_energy_histogram.as_ref().unwrap();
         assert!((polar.total() - f.energy_ev).abs() < 1e-9 * f.energy_ev);
     }
@@ -476,21 +482,38 @@ fn an_escaping_photon_carries_its_earlier_compton_deposits() {
 
 /// A semi-infinite silicon substrate with no collision channel, only
 /// radiation.
-fn radiation_only() -> Transport<Stack> {
+fn radiation_only(config: TransportConfig) -> Transport<Stack> {
     let si = Material::from_atom_fractions(&[(14, 1.0)], Some(2329.0)).unwrap();
-    let t = Transport::new(
-        Stack::semi_infinite(si),
-        vec![empty_layer()],
-        TransportConfig::new(50.0),
-    )
-    .unwrap();
+    let t = Transport::new(Stack::semi_infinite(si), vec![empty_layer()], config).unwrap();
     with_brems(t, CUTOFF, &PhotonTable::standard())
+}
+
+#[test]
+fn first_radiative_event_stops_each_primary_at_the_sampled_position() {
+    use lindhard::electron::transport::Fate;
+    for max_events in [1, 100] {
+        let mut config = TransportConfig::new(8500.0);
+        config.max_events = max_events;
+        let t = radiation_only(config);
+        for index in 0..1024 {
+            let mut seen = Recorder::default();
+            let mut rng = lindhard::rng::stream(23, index);
+            let fate = t
+                .history(&mut seen, &mut rng, index, &Primary::normal(9000.0))
+                .unwrap();
+            assert_eq!(fate, Fate::Stopped, "history {index}");
+            assert_eq!(seen.photons.len(), 1, "history {index}");
+            let only = &seen.photons[0];
+            assert_eq!(only.photon.position, only.end);
+            assert!(only.after.energy_ev < 8500.0);
+        }
+    }
 }
 
 #[test]
 fn radiation_alone_still_ends_the_flight_and_the_summary_books_it() {
     use lindhard::electron::transport::SummaryTally;
-    let t = radiation_only();
+    let t = radiation_only(TransportConfig::new(50.0));
     let n = 32u64;
     let run = t
         .run(23, n, 16, &Primary::normal(9000.0), SummaryTally::default)

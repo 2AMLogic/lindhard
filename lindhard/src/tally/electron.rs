@@ -274,8 +274,8 @@ pub use charge::{
 pub use report::{
     CartesianDeposition, CylindricalDeposition, DepositionReport, ElectronEnergyBudget,
     ElectronReport, ElectronTallyMetadata, EmissionClass, EventCapCounts, FaceEmission, FateCounts,
-    GenerationVolume, PhotonEmission, PhotonFaceEmission, PrimaryStoppingPoints, StoppingPoints,
-    Yields,
+    GenerationVolume, PhotonEmission, PhotonFaceEmission, PhotonSpectrumBin, PrimaryStoppingPoints,
+    StoppingPoints, Yields,
 };
 
 use acc::{

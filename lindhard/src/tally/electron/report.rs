@@ -113,6 +113,19 @@ pub struct PhotonEmission {
     pub side: Option<PhotonFaceEmission>,
 }
 
+/// One occupied bin of the joint exit spectrum, within both configured grids.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhotonSpectrumBin {
+    /// Lower (inclusive) and upper (exclusive) polar edges, degrees.
+    pub polar_deg: [f64; 2],
+    /// Lower (inclusive) and upper (exclusive) exit energy edges, eV.
+    pub energy_ev: [f64; 2],
+    /// Number of photons in the bin.
+    pub count: u64,
+    /// Sum of the actual exit energies in the bin, eV.
+    pub sum_ev: f64,
+}
+
 /// Bremsstrahlung photons that left the target through one face.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PhotonFaceEmission {
@@ -131,6 +144,9 @@ pub struct PhotonFaceEmission {
     /// a spectrum configuration that has polar bins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub polar_energy_histogram: Option<WeightedHistogram>,
+    /// Joint spectrum for detector windows, ordered by polar then energy bin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joint_spectrum: Vec<PhotonSpectrumBin>,
 }
 
 /// The settings and conventions a report was made with.
