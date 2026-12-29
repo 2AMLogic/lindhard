@@ -644,6 +644,7 @@ impl<'a> Bca<'a> {
         index: u64,
     ) -> Result<EnergyBudget, HistoryError> {
         tally.begin_history(index);
+        tally.primary_start(self.entry_pos);
         let e_primary = self.initial_energy(rng);
         let mut budget = EnergyBudget {
             incident: e_primary,

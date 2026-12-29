@@ -762,7 +762,7 @@ needs `E_d` for every element that can occur, including the beam species. The Py
 | `depth_bin_nm` | 1 | Bin width of the stopped-primary depth profile |
 | `depth_bins` | 1000 | Number of bins; the last also collects everything deeper |
 | `per_ion` | `true` | Write `ions.csv` |
-| `lateral_bin_nm` | 1 | Bin width of the lateral and radial profiles of stopped primaries |
+| `lateral_bin_nm` | 1 | Bin width of the lateral and radial profiles of stopped primaries, measured from the beam axis (below) |
 | `lateral_bins` | 100 | Bins per side of the beam axis: `y` and `z` span `[-lateral_bins * lateral_bin_nm, +lateral_bins * lateral_bin_nm)` nm, the radial distance `[0, lateral_bins * lateral_bin_nm)` nm |
 | `escape_energy_max_ev` | beam energy | Upper edge of the escape-energy spectra, eV (from 0) |
 | `escape_energy_bins` | 100 | Escape-energy bins |
@@ -772,9 +772,22 @@ needs `E_d` for every element that can occur, including the beam species. The Py
 
 `[tally.voxel]` takes `origin_nm` (corner of the first voxel, `[x, y, z]`),
 `spacing_nm` (voxel edge lengths) and `dims` (voxel counts), all three-element
-arrays; `x` is the depth and the beam starts at `y = z = 0`. It is accepted for
+arrays; `x` is the depth and positions are geometry coordinates, not offsets from the
+beam axis (below). It is accepted for
 static ion runs only. Events outside the grid are summed in the file header,
 never dropped.
+
+**Beam axis.** The lateral and radial results of stopped primaries are measured
+from the line along `x` through the point where primaries start: `y = z = 0` for
+a layer stack, the centre of the front face of the scene box for
+`[[target.solids]]`. This covers `results.range.lateral_y`, `lateral_z` and
+`radial`, `lateral_profile.csv`, and the lateral and radial ranges of
+`export-srim` (`RANGE.TXT`, `LATERAL.txt`). `summary.json` records the axis as
+`results.range.beam_axis_nm = [y0, z0]`. Positions stay in geometry
+coordinates: `ions.csv`, the voxel tally, and the per-particle `Y(A)`, `Z(A)` of
+`BACKSCAT.txt` and `TRANSMIT.txt`. A run made before the axis was recorded
+exports as before for a layer stack; for another target `export-srim` leaves the
+lateral and radial values out and says so.
 
 The depth grid (`depth_bin_nm`, `depth_bins`, from the front face) is shared by
 the range histogram, the dual-Pearson fit and the defect profiles. Particles
@@ -1207,7 +1220,7 @@ instead of the distribution.
 - **`results.recoils`**: Atoms `displaced`, `sputtered` (left through the front face), `transmitted`
 - **`results.yields`**: The above per incident ion
 - **`results.energy_budget_ev_per_ion`**: Where the incident energy went, per ion, and the largest per-history relative bookkeeping residual
-- **`results.range`**: Where the beam particles came to rest, lengths in nm. `depth`: `n`, `mean_nm` (projected range `Rp`), `std_dev_nm` (straggle), `skewness`, `kurtosis` (`beta`, Gaussian 3) and the standard error of each (`null` below two stopped primaries). `pearson_iv`: the Pearson IV density with those moments (`m`, `nu`, `a_nm`, `lambda_nm`), or `null` with the reason in `pearson_iv_error`. `dual_pearson` (or `dual_pearson_error`): only with `tally.dual_pearson = true`; head fraction, head and tail components, chi-square of the fit and of the single Pearson IV. `lateral_y`, `lateral_z`, `radial`: moments of the lateral positions. `layers`: `stopped` and `depth` moments by the layer where the particle stopped
+- **`results.range`**: Where the beam particles came to rest, lengths in nm. `depth`: `n`, `mean_nm` (projected range `Rp`), `std_dev_nm` (straggle), `skewness`, `kurtosis` (`beta`, Gaussian 3) and the standard error of each (`null` below two stopped primaries). `pearson_iv`: the Pearson IV density with those moments (`m`, `nu`, `a_nm`, `lambda_nm`), or `null` with the reason in `pearson_iv_error`. `dual_pearson` (or `dual_pearson_error`): only with `tally.dual_pearson = true`; head fraction, head and tail components, chi-square of the fit and of the single Pearson IV. `beam_axis_nm`: `[y0, z0]` of the beam axis (see `[tally]`). `lateral_y`, `lateral_z`, `radial`: moments of the lateral offsets and radial distance from that axis. `layers`: `stopped` and `depth` moments by the layer where the particle stopped
 - **`results.damage`**: `nrt`: Norgett-Robinson-Torrens and Kinchin-Pease displacement estimates from the primary knock-on atom damage energies (`pka_count`, `pka_energy_ev`, `damage_energy_ev`, `nrt_displacements`, `kinchin_pease_displacements`). `cascade`: defects counted event by event in the simulated cascades (`displacements`, `replacements`, `vacancies`, `interstitials`). The two are different quantities and are reported separately; see `lindhard::ion::damage` for the conventions, including the approximation used for compounds. Totals over all ions, with `per_ion` and a `layers` breakdown
 - **`results.sputtering`**: `yield_per_ion` and `by_element`: target atoms leaving the front face, with `count`, `per_ion` and `mean_energy_ev` for each element
 - **`results.escapes`**: `backscatter_coefficient`, `transmission_coefficient`, `energy_reflection_coefficient` (energy carried out of the front face by the beam particles, as a fraction of the incident energy), and `species`: every species (beam first) through the `front` and `back` face, with `count`, `per_ion` and `mean_energy_ev`

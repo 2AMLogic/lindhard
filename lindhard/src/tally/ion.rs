@@ -10,6 +10,16 @@
 //! [`IonReport::histories`] for per-ion values (the escape coefficients are
 //! already per ion).
 //!
+//! # Coordinates
+//!
+//! Depth is the coordinate `x`. The lateral and radial quantities of stopped
+//! primaries are measured from the *beam axis*: the line along `x` through
+//! the point where primaries start, which is the geometry's
+//! [`entry_point`](Geometry::entry_point) unless
+//! [`Bca::with_entry_point`](crate::ion::bca::Bca::with_entry_point) chose
+//! another. It is `y = z = 0` for a layer stack. Particle positions and the
+//! voxel tally ([`super::VoxelTally`]) stay in geometry coordinates.
+//!
 //! # Determinism
 //!
 //! Counts are integers, moments use the mergeable accumulator of
@@ -34,9 +44,11 @@ pub struct IonTallyConfig {
     /// Depth `x`, m: range histograms (overall and per layer) and the
     /// defect depth histograms.
     pub depth: Binning,
-    /// Lateral position `y` and `z`, m, of stopped primaries.
+    /// Lateral offsets `y - y0` and `z - z0` of stopped primaries from the
+    /// beam axis `(y0, z0)`, m.
     pub lateral: Binning,
-    /// Radial distance `(y^2 + z^2)^(1/2)`, m, of stopped primaries.
+    /// Radial distance `((y - y0)^2 + (z - z0)^2)^(1/2)` of stopped
+    /// primaries from the beam axis, m.
     pub radial: Binning,
     /// Kinetic energy outside the target of escaping particles, eV.
     pub escape_energy: Binning,
@@ -304,6 +316,8 @@ pub struct IonTally {
     consts: Vec<LayerConsts>,
     histories: u64,
     budget: EnergyBudget,
+    /// `(y0, z0)` of the beam axis, m: where the latest primary started.
+    axis: [f64; 2],
     depth: Moments,
     lateral_y: Moments,
     lateral_z: Moments,
@@ -388,7 +402,9 @@ impl IonTally {
                 defects: DefectCounts::default(),
             })
             .collect();
+        let [_, y0, z0] = geometry.entry_point();
         Ok(Self {
+            axis: [y0, z0],
             config,
             species_z: species_z.to_vec(),
             consts,
@@ -466,6 +482,7 @@ impl IonTally {
         };
         let range = RangeReport {
             stopped: self.depth.n,
+            beam_axis: Some(self.axis),
             depth,
             pearson_iv,
             pearson_iv_error,
@@ -586,6 +603,10 @@ impl BcaTally for IonTally {
         self.last_site.clear();
     }
 
+    fn primary_start(&mut self, pos: [f64; 3]) {
+        self.axis = [pos[1], pos[2]];
+    }
+
     fn electronic(
         &mut self,
         p: &Particle,
@@ -682,7 +703,7 @@ impl BcaTally for IonTally {
             self.species_defects[p.species].interstitials.fill(x);
         }
         if p.is_primary() {
-            let (y, z) = (p.pos[1], p.pos[2]);
+            let (y, z) = (p.pos[1] - self.axis[0], p.pos[2] - self.axis[1]);
             let r = y.hypot(z);
             self.depth.push(x);
             self.lateral_y.push(y);
@@ -733,6 +754,11 @@ impl BcaTally for IonTally {
             self.config == o.config && self.species_z == o.species_z && self.consts == o.consts,
             "merging ion tallies built for different runs"
         );
+        // A tally with no history still holds the geometry's default axis,
+        // which an entry override replaces.
+        if o.histories > 0 {
+            self.axis = o.axis;
+        }
         self.histories += o.histories;
         self.budget.add(&o.budget);
         self.depth.merge(&o.depth);
@@ -796,6 +822,12 @@ pub struct IonReport {
 pub struct RangeReport {
     /// Beam particles at rest in the target.
     pub stopped: u64,
+    /// `(y0, z0)` of the beam axis the lateral and radial quantities below
+    /// are measured from, m (see the module docs). `None` only for a report
+    /// saved before it was recorded, whose lateral and radial quantities are
+    /// measured from `y = z = 0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beam_axis: Option<[f64; 2]>,
     /// Depth moments (`Rp`, `ΔRp`, `γ`, `β`), m. `None` with fewer than two
     /// stopped particles.
     pub depth: Option<MomentSummary>,
@@ -809,16 +841,16 @@ pub struct RangeReport {
     pub dual_pearson_error: Option<PearsonError>,
     /// Depth histogram, m.
     pub depth_histogram: Histogram,
-    /// Moments of the lateral coordinate `y`, m.
+    /// Moments of the lateral offset `y - y0` from the beam axis, m.
     pub lateral_y: Option<MomentSummary>,
-    /// Moments of the lateral coordinate `z`, m.
+    /// Moments of the lateral offset `z - z0` from the beam axis, m.
     pub lateral_z: Option<MomentSummary>,
     /// Moments of the radial distance from the beam axis through the entry
     /// point, m.
     pub radial: Option<MomentSummary>,
-    /// Histogram of `y`, m.
+    /// Histogram of `y - y0`, m.
     pub lateral_y_histogram: Histogram,
-    /// Histogram of `z`, m.
+    /// Histogram of `z - z0`, m.
     pub lateral_z_histogram: Histogram,
     /// Histogram of the radial distance, m.
     pub radial_histogram: Histogram,

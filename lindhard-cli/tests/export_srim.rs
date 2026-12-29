@@ -999,3 +999,94 @@ fn overlapping_solids_use_the_scene_depth_in_both_kinetics_headers() {
     assert!(range.contains("B into solid target"));
     assert!(!range.contains("Layer Width="));
 }
+
+/// B into a Si block centred on `(y, z) = (y0, 0)` nm (#1117).
+fn block(y0: f64) -> String {
+    let solids = format!(
+        "[target]
+[[target.solids]]
+shape = \"cuboid\"
+material = \"Ni\"
+lo_nm = [0.0, {:?}, -500.0]
+hi_nm = [10.0, {:?}, 500.0]
+",
+        y0 - 500.0,
+        y0 + 500.0
+    );
+    film(true).replace(
+        "[target]\n[[target.layers]]\nmaterial = \"Ni\"\nthickness_nm = 10.0\n",
+        &solids,
+    )
+}
+
+/// The lateral table and the two lateral lines of `RANGE.TXT`.
+fn lateral_output(dir: &Path) -> (String, Vec<String>) {
+    let lateral = std::fs::read_to_string(dir.join("LATERAL.txt")).unwrap();
+    let range = std::fs::read_to_string(dir.join("RANGE.TXT")).unwrap();
+    let lines = range
+        .lines()
+        .filter(|l| l.contains("Lateral Range") || l.contains("Radial  Range"))
+        .map(str::to_string)
+        .collect();
+    (lateral, lines)
+}
+
+/// `summary.json` as a run made before the beam axis was recorded wrote it.
+fn drop_beam_axis(dir: &Path) {
+    let mut s = summary(dir);
+    let range = s["results"]["range"].as_object_mut().unwrap();
+    assert!(range.remove("beam_axis_nm").is_some());
+    std::fs::write(dir.join("summary.json"), s.to_string()).unwrap();
+}
+
+#[test]
+fn lateral_columns_do_not_depend_on_where_the_scene_sits() {
+    let centred = scratch("export-axis-centred");
+    let shifted = scratch("export-axis-shifted");
+    for (dir, y0) in [(&centred, 0.0), (&shifted, 300.0)] {
+        let o = run(dir, &block(y0), 2);
+        assert!(o.status.success(), "{}", text(&o));
+        let o = export(dir);
+        assert!(o.status.success(), "{}", text(&o));
+    }
+    assert_eq!(
+        summary(&shifted)["results"]["range"]["beam_axis_nm"][0]
+            .as_f64()
+            .unwrap()
+            .round(),
+        300.0
+    );
+    assert_eq!(lateral_output(&centred), lateral_output(&shifted));
+}
+
+#[test]
+fn a_run_without_a_beam_axis_omits_lateral_values_unless_it_is_a_stack() {
+    let solid = scratch("export-axis-old-solid");
+    let o = run(&solid, &block(300.0), 2);
+    assert!(o.status.success(), "{}", text(&o));
+    drop_beam_axis(&solid);
+    let o = export(&solid);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("does not record its beam axis"),
+        "{}",
+        text(&o)
+    );
+    assert!(!solid.join("LATERAL.txt").exists());
+    let range = std::fs::read_to_string(solid.join("RANGE.TXT")).unwrap();
+    for line in range
+        .lines()
+        .filter(|l| l.contains("Lateral Range") || l.contains("Radial  Range"))
+    {
+        assert!(!line.chars().any(|c| c.is_ascii_digit()), "{line}");
+    }
+
+    let stack = scratch("export-axis-old-stack");
+    let o = run(&stack, &film(true), 2);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(export(&stack).status.success());
+    let new = lateral_output(&stack);
+    drop_beam_axis(&stack);
+    assert!(export(&stack).status.success());
+    assert_eq!(lateral_output(&stack), new);
+}

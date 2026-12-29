@@ -150,6 +150,11 @@ Three things in the chapter's table are not in lindhard's:
 
 ## `LATERAL.txt`
 
+All lateral and radial values here are offsets from the run's beam axis,
+`results.range.beam_axis_nm` (`docs/cli.md`, "Beam axis"), subtracted from the
+`ions.csv` coordinates. A run that does not record it and whose target is not a
+layer stack gets no lateral or radial values.
+
 Table 9-7 (p. 9-17) gives the title, the three overall range lines also used
 in `RANGE.TXT`, and five data columns in Å. The export groups the stopped
 primaries in `ions.csv` by their final `x_nm` on the run’s depth grid. Only
