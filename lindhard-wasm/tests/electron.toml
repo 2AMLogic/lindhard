@@ -1,0 +1,61 @@
+# Small seeded session for chunk, CLI and native/WASM parity.
+# Uses the synthetic optical ELF from examples/electron/.
+[electron.beam]
+energy_ev = 300.0
+landing_nm = [0.75, -0.5]
+tilt_deg = 8.0
+profile = { model = "disc", radius_nm = 0.25 }
+
+[electron.transport]
+cutoff_ev = 12.0
+secondaries = "kieft-bosch"
+boundary = "transparent"
+
+[electron.elastic]
+potential = "thomas-fermi-yukawa"
+
+[electron.tables]
+min_energy_ev = 20.0
+points_per_decade = 3.0
+
+[electron.materials.Si]
+optical_elf = "synthetic_plasmon_elf.toml"
+
+[electron.materials.Si.band]
+kind = "insulator"
+valence_band_width_ev = 10.0
+band_gap_ev = 2.0
+affinity_ev = 3.0
+provenance = "Synthetic test values from the resist-on-Si gallery example"
+
+[electron.tally]
+escape_energy_bins = 12
+escape_polar_bins = 6
+
+[electron.tally.cylindrical]
+r = { lo_nm = 0.0, hi_nm = 24.0, bins = 4 }
+depth = { lo_nm = 0.0, hi_nm = 32.0, bins = 8 }
+
+[electron.tally.dose]
+depth_bins_per_layer = 4
+substrate_depth_nm = 40.0
+transmission = true
+
+[electron.tally.psf]
+depth_lo_nm = 0.0
+depth_hi_nm = 40.0
+r_min_nm = 0.5
+r_max_nm = 24.0
+bins = 12
+fits = ["double"]
+
+[target]
+substrate = "Si"
+
+[[target.layers]]
+material = "Si"
+thickness_nm = 3.0
+
+[run]
+histories = 257
+seed = 11

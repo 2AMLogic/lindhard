@@ -24,7 +24,7 @@ use lindhard::input::electron::{
     assemble, DataFile, ElectronInput, ResolvedElectron, ResolvedElectronMaterial,
 };
 use lindhard::input::{ModelInfo, Target};
-use lindhard::tally::{fit_psf, ChargeCells, ElectronReport, PsfFitOptions, PsfModel, PsfReport};
+use lindhard::tally::{ChargeCells, ElectronReport};
 use serde::Serialize;
 
 use crate::output::{
@@ -51,12 +51,7 @@ pub const EXPOSURE_FILE: &str = "electron_exposure_histogram.csv";
 pub const TABLES_FILE: &str = "electron_tables.csv";
 pub use crate::output::DAMAGE_EXPORT_FILE;
 
-/// Histories per work chunk of the parallel driver. Fixed, so the summation
-/// order, and therefore every output bit, does not depend on the thread
-/// count; recorded in `physics.transport.chunk_size`. Electron histories
-/// (with their secondaries) are long, so chunks are smaller than the ion
-/// engine's.
-pub const CHUNK_SIZE: u64 = 16;
+pub use assemble::{PsfOutcome, CHUNK_SIZE};
 
 /// The two tables of one material.
 #[derive(Debug)]
@@ -149,38 +144,6 @@ pub struct ElectronSimulation {
     pub voxel: Option<lindhard::tally::VoxelReport>,
     /// Threads and timings.
     pub info: ElectronRunInfo,
-}
-
-/// The radial profile of `tally.psf` with the fits that succeeded, and the
-/// error of each fit that did not.
-#[derive(Debug)]
-pub struct PsfOutcome {
-    /// The profile and the successful fits, in input order.
-    pub report: PsfReport,
-    /// The models whose fit failed, with the error.
-    pub errors: Vec<(PsfModel, String)>,
-}
-
-/// Fits each requested model to the profile. A failing fit is recorded and
-/// does not stop the others or the run.
-fn psf_outcome(r: &ResolvedElectron, report: &ElectronReport) -> Option<PsfOutcome> {
-    let profile = report.deposition.psf.clone()?;
-    let options = PsfFitOptions {
-        normalization: r.psf_normalization,
-        ..Default::default()
-    };
-    let mut fits = Vec::new();
-    let mut errors = Vec::new();
-    for &m in &r.psf_fits {
-        match fit_psf(&profile, m, &options) {
-            Ok(f) => fits.push(f),
-            Err(e) => errors.push((m, e.to_string())),
-        }
-    }
-    Some(PsfOutcome {
-        report: PsfReport { profile, fits },
-        errors,
-    })
 }
 
 /// The pure parts of the assembly live in the library
@@ -288,7 +251,7 @@ pub fn simulate_electron(
         .context("electron transport failed")?;
     let transport_s = t1.elapsed().as_secs_f64();
     let report = run.tally.report();
-    let psf = psf_outcome(r, &report);
+    let psf = assemble::psf_outcome(r, &report);
     let voxel = run.tally.voxel_report();
     Ok(ElectronSimulation {
         tables,
