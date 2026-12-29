@@ -67,6 +67,19 @@ impl WasmSimulation {
             .map_err(|e| JsError::new(&e))
     }
 
+    /// Supply the bytes of a data file (a mesh, a stopping table) referenced
+    /// by the TOML. The registry is the one `ElectronSimulation` uses.
+    #[wasm_bindgen(js_name = setDataFile)]
+    pub fn set_data_file(path: &str, bytes: &[u8]) {
+        ElectronSimulation::set_data_file(path, bytes);
+    }
+
+    /// Release the registered file bytes after constructing sessions.
+    #[wasm_bindgen(js_name = clearDataFiles)]
+    pub fn clear_data_files() {
+        ElectronSimulation::clear_data_files();
+    }
+
     /// Run the next `count` histories; returns the histories done so far.
     pub fn step(&mut self, count: u32) -> Result<u32, JsError> {
         self.0.step(count).map_err(|e| JsError::new(&e))

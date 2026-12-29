@@ -5,8 +5,8 @@
 //! run description and returns [`ResolvedElectron`]; this module turns that
 //! into the elastic and inelastic tables of every material, the optional
 //! inner-shell channels, and the [`Engine`] built on them: a [`Transport`] on
-//! the input's layer stack, or on its `[[target.solids]]` scene through
-//! [`Transport::on_geometry`]. Nothing here is physics: every model is
+//! the input's layer stack, or on its `[[target.solids]]` scene, voxel grid or
+//! meshes through [`Transport::on_geometry`]. Nothing here is physics: every model is
 //! [`crate::electron`]'s, chosen and parameterised by the input.
 //!
 //! It lives in the library rather than in `lindhard-cli` so that the library's
@@ -57,7 +57,9 @@ use crate::electron::inelastic::{
 use crate::electron::transport::{
     BeamSpread, ElectronTally, LayerTables, Primary, Transport, TransportError, TransportRun,
 };
-use crate::geometry::{CsgGeometry, Geometry};
+use crate::geometry::{CsgGeometry, Geometry, MeshGeometry, VoxelGrid};
+use crate::input::resolved::check_expanded_bytes;
+use crate::input::schema::MAX_ELECTRON_REGION_METADATA_BYTES;
 use crate::material::{Material, MaterialError};
 use crate::photon::PhotonTable;
 use crate::tally::{
@@ -143,8 +145,8 @@ pub enum ElectronAssemblyError {
     InsulatorChannels {
         /// The material whose channels were attached.
         material: String,
-        /// Index of the layer in the stack, or of the material of a
-        /// `[[target.solids]]` target.
+        /// Index of the layer in the stack, or of the material of any other
+        /// target.
         layer: usize,
         /// The engine's error.
         #[source]
@@ -162,12 +164,20 @@ pub enum ElectronAssemblyError {
     InnerShells {
         /// The material whose channels were attached.
         material: String,
-        /// Index of the layer in the stack, or of the material of a
-        /// `[[target.solids]]` target.
+        /// Index of the layer in the stack, or of the material of any other
+        /// target.
         layer: usize,
         /// The engine's error.
         #[source]
         source: TransportError,
+    },
+    /// The table identities and provenance repeated per region are too large.
+    #[error("the table identities and provenance repeated per target region take {bytes} bytes, more than the limit of {limit}; use fewer voxels or shorter provenance text")]
+    RegionMetadata {
+        /// The size reached, bytes.
+        bytes: usize,
+        /// The limit, bytes.
+        limit: usize,
     },
     /// The number of table pairs or inner-shell channel lists differs from the
     /// number of materials of the input.
@@ -399,33 +409,51 @@ pub fn material_tables(r: &ResolvedElectron) -> Result<MaterialTables, ElectronA
 
 /// The transport engine of a resolved input on the target it names: the
 /// layered [`Transport`] of a stack, or the one [`Transport::on_geometry`]
-/// builds on the CSG scene of a `[[target.solids]]` target (transparent
-/// faces only, which the input enforces). Both carry the same tables, band
+/// builds on the CSG scene, voxel grid or meshes of the input (transparent
+/// faces only, which the input enforces). All carry the same tables, band
 /// parameters and channels; [`transport`] returns the one the input asks
-/// for, and a caller drives either through this type.
+/// for, and a caller drives any of them through this type (or, for code
+/// generic over the geometry, [`with_transport!`](crate::with_transport)).
 #[derive(Debug, Clone)]
 pub enum Engine {
     /// A `[[target.layers]]` / `target.substrate` target.
     Stack(Transport),
     /// A `[[target.solids]]` target.
     Csg(Transport<CsgGeometry>),
+    /// A `[target.voxels]` target.
+    Voxels(Transport<VoxelGrid>),
+    /// A `[[target.meshes]]` target.
+    Mesh(Transport<MeshGeometry>),
+}
+
+/// Run `$body` with `$t` bound to the [`Transport`] inside an [`Engine`],
+/// whatever its geometry type.
+#[macro_export]
+macro_rules! with_transport {
+    ($engine:expr, $t:ident => $body:expr) => {
+        match $engine {
+            $crate::input::electron::assemble::Engine::Stack($t) => $body,
+            $crate::input::electron::assemble::Engine::Csg($t) => $body,
+            $crate::input::electron::assemble::Engine::Voxels($t) => $body,
+            $crate::input::electron::assemble::Engine::Mesh($t) => $body,
+        }
+    };
 }
 
 impl Engine {
-    /// The engine on the layer stack; `None` for a `[[target.solids]]`
-    /// target.
+    /// The engine on the layer stack; `None` for the other target kinds.
     pub fn stack(&self) -> Option<&Transport> {
         match self {
             Self::Stack(t) => Some(t),
-            Self::Csg(_) => None,
+            _ => None,
         }
     }
 
-    /// The engine on the CSG scene; `None` for a layer stack.
+    /// The engine on the CSG scene; `None` for the other target kinds.
     pub fn csg(&self) -> Option<&Transport<CsgGeometry>> {
         match self {
-            Self::Stack(_) => None,
             Self::Csg(t) => Some(t),
+            _ => None,
         }
     }
 
@@ -434,6 +462,8 @@ impl Engine {
         match self {
             Self::Stack(t) => t.geometry(),
             Self::Csg(t) => t.geometry(),
+            Self::Voxels(t) => t.geometry(),
+            Self::Mesh(t) => t.geometry(),
         }
     }
 
@@ -446,6 +476,8 @@ impl Engine {
         match self {
             Self::Stack(t) => FullElectronTally::new(t, config),
             Self::Csg(t) => FullElectronTally::by_region(t, config),
+            Self::Voxels(t) => FullElectronTally::by_region(t, config),
+            Self::Mesh(t) => FullElectronTally::by_region(t, config),
         }
     }
 
@@ -489,30 +521,53 @@ impl Engine {
         match self {
             Self::Stack(t) => t.run_beam(seed, n_histories, chunk_size, primary, beam, new_tally),
             Self::Csg(t) => {
-                let mut run =
-                    t.run_beam(seed, n_histories, chunk_size, primary, beam, new_tally)?;
-                let geometry = t.geometry();
-                run.metadata.layers = (0..geometry.n_regions())
-                    .map(|index| {
-                        let material = geometry.material_index(index);
-                        let mut row = run.metadata.layers[material].clone();
-                        row.index = index;
-                        row
-                    })
-                    .collect();
-                Ok(run)
+                run_by_region(t, seed, n_histories, chunk_size, primary, beam, new_tally)
+            }
+            Self::Voxels(t) => {
+                run_by_region(t, seed, n_histories, chunk_size, primary, beam, new_tally)
+            }
+            Self::Mesh(t) => {
+                run_by_region(t, seed, n_histories, chunk_size, primary, beam, new_tally)
             }
         }
     }
 }
 
-/// The transport engine of `r` on `tables` (an [`Engine`]: the layer stack
-/// of the input, or its `[[target.solids]]` scene), with the band
-/// parameters, the insulator channels, the inner-shell channels and the
-/// bremsstrahlung channel the input asks for.
+/// [`Transport::run_beam`] with one metadata row per geometry region (the
+/// engine's rows are per material), to match the per-region tally.
+fn run_by_region<G, T, N>(
+    t: &Transport<G>,
+    seed: u64,
+    n_histories: u64,
+    chunk_size: u64,
+    primary: &Primary,
+    beam: &BeamSpread,
+    new_tally: N,
+) -> Result<TransportRun<T>, TransportError>
+where
+    G: Geometry + Sync,
+    T: ElectronTally,
+    N: Fn() -> T + Sync,
+{
+    let mut run = t.run_beam(seed, n_histories, chunk_size, primary, beam, new_tally)?;
+    let geometry = t.geometry();
+    run.metadata.layers = (0..geometry.n_regions())
+        .map(|index| {
+            let material = geometry.material_index(index);
+            let mut row = run.metadata.layers[material].clone();
+            row.index = index;
+            row
+        })
+        .collect();
+    Ok(run)
+}
+
+/// The transport engine of `r` on `tables` (an [`Engine`] on the input's
+/// target), with the requested band parameters, insulator and inner-shell
+/// channels, and the optional bremsstrahlung channel for layer stacks.
 ///
-/// `tables` is indexed by material; the engine is built per region through
-/// [`ResolvedElectron::layer_material`].
+/// `tables` is indexed by material. For a stack, [`ResolvedElectron::layer_material`]
+/// selects the tables for each layer.
 pub fn transport(
     r: &ResolvedElectron,
     tables: &MaterialTables,
@@ -531,8 +586,8 @@ pub fn transport(
             given: tables.shells.len(),
         });
     }
-    // A stack takes its tables and band parameters per layer; a CSG scene
-    // takes them per material (everything on it is indexed by material).
+    // A stack takes its tables and band parameters per layer; every other
+    // geometry takes them per material (everything on it is indexed by material).
     let engine = match &r.target {
         Target::Stack(stack) => {
             let layer_tables: Vec<LayerTables> = r
@@ -555,28 +610,55 @@ pub fn transport(
             let slots = r.layer_material.iter().copied().enumerate();
             attach_channels(t, r, tables, slots).map(Engine::Stack)
         }
-        Target::Csg(g) => {
-            let bands: Option<Vec<_>> = r.materials.iter().map(|m| m.band.clone()).collect();
-            let t = match bands {
-                Some(b) => Transport::on_geometry_with_band_structures(
-                    g.clone(),
-                    tables.tables.clone(),
-                    b,
-                    r.config,
-                ),
-                None => Transport::on_geometry(g.clone(), tables.tables.clone(), r.config),
-            }
-            .map_err(|source| ElectronAssemblyError::Transport { source })?;
-            let slots = (0..r.materials.len()).map(|m| (m, m));
-            attach_channels(t, r, tables, slots).map(Engine::Csg)
-        }
+        Target::Csg(g) => by_material(g.clone(), r, tables).map(Engine::Csg),
+        Target::Voxels(g) => by_material(g.clone(), r, tables).map(Engine::Voxels),
+        Target::Mesh(g) => by_material(g.clone(), r, tables).map(Engine::Mesh),
     }?;
     Ok(engine)
 }
 
+/// The engine on a geometry whose materials are those of the input, in the
+/// order of [`ResolvedElectron::materials`].
+fn by_material<G: Geometry>(
+    geometry: G,
+    r: &ResolvedElectron,
+    tables: &MaterialTables,
+) -> Result<Transport<G>, ElectronAssemblyError> {
+    let bands: Option<Vec<_>> = r.materials.iter().map(|m| m.band.clone()).collect();
+    let t = match bands {
+        Some(b) => Transport::on_geometry_with_band_structures(
+            geometry,
+            tables.tables.clone(),
+            b,
+            r.config,
+        ),
+        None => Transport::on_geometry(geometry, tables.tables.clone(), r.config),
+    }
+    .map_err(|source| ElectronAssemblyError::Transport { source })?;
+    let slots = (0..r.materials.len()).map(|m| (m, m));
+    let t = attach_channels(t, r, tables, slots)?;
+    check_region_metadata(&t, r, MAX_ELECTRON_REGION_METADATA_BYTES)?;
+    Ok(t)
+}
+
+/// [`run_by_region`] and the summary copy a material's table identities and
+/// provenance into every region that holds it, so bound the total before
+/// transport.
+fn check_region_metadata<G: Geometry>(
+    t: &Transport<G>,
+    r: &ResolvedElectron,
+    limit: usize,
+) -> Result<(), ElectronAssemblyError> {
+    let rows = t.metadata(0, 0, 1, &r.primary).layers;
+    let geometry = t.geometry();
+    let regions = (0..geometry.n_regions()).map(|i| geometry.material_index(i));
+    check_expanded_bytes(regions, &rows, limit)
+        .map_err(|bytes| ElectronAssemblyError::RegionMetadata { bytes, limit })
+}
+
 /// Give the engine the insulator and inner-shell channels of every material
 /// it transports through: each `(slot, material)` pair of `slots` names a
-/// slot of the engine (a layer of a stack, a material of a CSG scene) and
+/// slot of the engine (a layer of a stack, a material of any other geometry) and
 /// the material whose channels it takes. A material without channels and
 /// without inner shells leaves its slot as it is.
 fn attach_channels<G: Geometry>(

@@ -17,8 +17,8 @@ use crate::electron::transport::{
 };
 use crate::elements::element_by_symbol;
 use crate::input::{
-    build_target, check_target_kind, divergence_from_spec, invalid, read_data_file, InputError,
-    ResolvedLayer, Target, TargetParts,
+    build_target, check_target_kind, divergence_from_spec, invalid, read_data_bytes,
+    read_data_file, registered_data_bytes, InputError, ResolvedLayer, Target, TargetParts,
 };
 use crate::ion::crystal::Divergence;
 use crate::material::Material;
@@ -31,8 +31,16 @@ use crate::tally::{
 
 use super::resolved::*;
 use super::schema::*;
+use crate::input::resolved::BytesReader;
 
 type FileReader<'a> = dyn Fn(&str, &str) -> Result<(String, super::DataFile), InputError> + 'a;
+
+type ResolvedTarget = (
+    Target,
+    Vec<ResolvedLayer>,
+    Vec<String>,
+    Vec<super::DataFile>,
+);
 
 const NM: f64 = 1e-9;
 
@@ -546,7 +554,10 @@ impl ElectronInput {
     /// `base_dir`, the input file's directory) and build the engine's
     /// inputs. Errors name the offending key.
     pub fn resolve_in(&self, base_dir: &Path) -> Result<ResolvedElectron, InputError> {
-        self.resolve_using(&|field, path| read_data_file(base_dir, field, path))
+        self.resolve_using(
+            &|field, path| read_data_file(base_dir, field, path),
+            &|field, path| read_data_bytes(base_dir, field, path),
+        )
     }
 
     /// Resolve file references by their exact input names using supplied bytes.
@@ -555,15 +566,20 @@ impl ElectronInput {
         &self,
         files: &std::collections::BTreeMap<String, Vec<u8>>,
     ) -> Result<ResolvedElectron, InputError> {
-        self.resolve_using(&|field, path| {
-            let bytes = files
-                .get(path)
-                .ok_or_else(|| invalid(field, format!("missing data file {path:?}")))?;
-            crate::input::data_file::decode_data_file(field, path, path.into(), bytes.clone())
-        })
+        self.resolve_using(
+            &|field, path| {
+                let (bytes, file) = registered_data_bytes(files, field, path)?;
+                crate::input::data_file::decode_data_file(field, path, file.resolved_path, bytes)
+            },
+            &|field, path| registered_data_bytes(files, field, path),
+        )
     }
 
-    fn resolve_using(&self, read_file: &FileReader<'_>) -> Result<ResolvedElectron, InputError> {
+    fn resolve_using(
+        &self,
+        read_file: &FileReader<'_>,
+        read_bytes: &BytesReader<'_>,
+    ) -> Result<ResolvedElectron, InputError> {
         let mut warnings = Vec::new();
         let e = &self.electron;
         let mut echo = self.clone();
@@ -582,7 +598,7 @@ impl ElectronInput {
                 .map_err(|err| invalid(format!("materials.{name}"), err.to_string()))?;
         }
 
-        let (target, layers, fields) = self.resolve_target()?;
+        let (target, layers, fields, mesh_files) = self.resolve_target(read_bytes)?;
 
         let (materials, layer_material) =
             self.resolve_layer_materials(read_file, &layers, &fields, needs_bands, &mut warnings)?;
@@ -614,6 +630,7 @@ impl ElectronInput {
         Ok(ResolvedElectron {
             input: echo,
             target,
+            mesh_files,
             layers,
             layer_material,
             materials,
@@ -688,48 +705,56 @@ impl ElectronInput {
         Ok(())
     }
 
-    /// Validate `[target]` and build its geometry: a layer stack, or the
-    /// CSG scene of a `[[target.solids]]` target, resolved by the ion
-    /// input's rules. A solids target needs `boundary = "transparent"` (the
-    /// step barrier is applied to the face normal of a stack) and takes no
-    /// dose tally (dose is per layer of a stack). Returns the target, the
-    /// regions in order and the input key of each region's material, for
-    /// error messages.
-    fn resolve_target(&self) -> Result<(Target, Vec<ResolvedLayer>, Vec<String>), InputError> {
+    /// Validate `[target]` and build its geometry by the ion input's rules. A
+    /// target that is not a layer stack needs `boundary = "transparent"` (the
+    /// step barrier is applied to the face normal of a stack). Dose and
+    /// exposure tallies and bremsstrahlung input require a layer stack.
+    /// Returns the target, its regions in order, the input key of each region's
+    /// material for error messages, and the mesh files read.
+    fn resolve_target(&self, read_bytes: &BytesReader<'_>) -> Result<ResolvedTarget, InputError> {
         let tg = &self.target;
-        if check_target_kind(tg)? {
+        if let Some(name) = check_target_kind(tg)?.non_stack_name() {
             if self.electron.transport.boundary != BoundaryChoice::Transparent {
                 return Err(invalid(
                     "electron.transport.boundary",
-                    "must be \"transparent\" with [[target.solids]]: the step barrier needs \
-                     the face normal of a layer stack",
+                    format!(
+                        "must be \"transparent\" with {name}: the step barrier needs \
+                         the face normal of a layer stack"
+                    ),
                 ));
             }
             if self.electron.tally.exposure.is_some() {
                 return Err(invalid(
                     "electron.tally.exposure",
-                    "shifting deposits requires a laterally uniform target; use exposure --direct for solids",
+                    format!(
+                        "shifting deposits requires a laterally uniform target; use \
+                         exposure --direct for {name}"
+                    ),
                 ));
             }
             if self.electron.bremsstrahlung.is_some() {
                 return Err(invalid(
                     "electron.bremsstrahlung",
-                    "needs a layer stack: the photon deposits are tallied per layer, not per \
-                     [[target.solids]] region",
+                    format!(
+                        "needs a layer stack to tally photon deposits per layer; \
+                         {name} is unsupported"
+                    ),
                 ));
             }
             if self.electron.tally.dose.is_some() {
                 return Err(invalid(
                     "electron.tally.dose",
-                    "needs a layer stack: a [[target.solids]] region has no thickness or \
-                     areal mass",
+                    format!(
+                        "needs a layer stack: a {name} region has no thickness or \
+                         areal mass"
+                    ),
                 ));
             }
         }
-        let parts = TargetParts::resolve(&self.materials, tg)?;
+        let mut parts = TargetParts::resolve(&self.materials, tg, read_bytes)?;
         // Each named definition has its own electron tables, bands and channels.
-        let target = build_target(&parts, |a, b| a.source == b.source)?;
-        Ok((target, parts.layers, parts.fields))
+        let target = build_target(&mut parts, |a, b| a.source == b.source)?;
+        Ok((target, parts.layers, parts.fields, parts.mesh_files))
     }
 
     /// Electron data, one entry per material name the target uses. Returns

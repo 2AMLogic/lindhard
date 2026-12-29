@@ -16,9 +16,11 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::path::Path;
 
+use super::data_file::decode_data_file;
+use super::resolved::BytesReader;
 use super::resolved::*;
 use super::schema::*;
-use super::{invalid, read_data_file, Input, InputError};
+use super::{invalid, read_data_bytes, registered_data_bytes, Input, InputError};
 
 /// Validate a [`DivergenceSpec`] found at `path` (for error messages) and
 /// convert it to the engine's [`Divergence`]; shared by the ion and electron
@@ -66,6 +68,8 @@ struct ResolvedBeam {
     /// The largest primary energy.
     e_max: f64,
 }
+
+type TextReader<'a> = dyn Fn(&str, &str) -> Result<(String, super::DataFile), InputError> + 'a;
 
 impl Input {
     /// Validate `[dynamic]`.
@@ -174,12 +178,12 @@ impl Input {
     /// Read and validate every `[stopping]` table file.
     fn load_stopping_tables(
         &self,
-        base_dir: &Path,
+        read_file: &TextReader<'_>,
     ) -> Result<Vec<LoadedStoppingTable>, InputError> {
         let mut loaded: Vec<LoadedStoppingTable> = Vec::new();
         for (i, path) in self.stopping.tables.iter().enumerate() {
             let field = format!("stopping.tables[{i}]");
-            let (text, file) = read_data_file(base_dir, &field, path)?;
+            let (text, file) = read_file(&field, path)?;
             let table = StoppingTable::from_toml_str(&text)
                 .map_err(|e| invalid(&field, format!("{path}: {e}")))?;
             if let Some(prev) = loaded
@@ -203,7 +207,10 @@ impl Input {
 
     /// Read and validate the `stopping.srim_data` file: required exactly
     /// when `physics.stopping = "srim"`.
-    fn load_srim_data(&self, base_dir: &Path) -> Result<Option<LoadedSrimData>, InputError> {
+    fn load_srim_data(
+        &self,
+        read_file: &TextReader<'_>,
+    ) -> Result<Option<LoadedSrimData>, InputError> {
         let wants = self.physics.stopping == StoppingChoice::Srim;
         let Some(path) = &self.stopping.srim_data else {
             return if wants {
@@ -223,7 +230,7 @@ impl Input {
             ));
         }
         let field = "stopping.srim_data";
-        let (text, file) = read_data_file(base_dir, field, path)?;
+        let (text, file) = read_file(field, path)?;
         let model = SrimStopping::from_toml_str(&text)
             .map_err(|e| invalid(field, format!("{path}: {e}")))?;
         Ok(Some(LoadedSrimData { file, model }))
@@ -392,6 +399,27 @@ impl Input {
         base_dir: &Path,
         sets: &[TuningSet],
     ) -> Result<Resolved, InputError> {
+        self.resolve_using(sets, &|field, path| read_data_bytes(base_dir, field, path))
+    }
+
+    /// [`Input::resolve`] with every file the input names (mesh files,
+    /// stopping tables, SRIM coefficients) taken from `files` by its exact
+    /// name in the input instead of from disk, for callers without a file
+    /// system. The same validation and provenance apply.
+    pub fn resolve_with_files(
+        &self,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<Resolved, InputError> {
+        self.resolve_using(TUNING_SETS, &|field, path| {
+            registered_data_bytes(files, field, path)
+        })
+    }
+
+    fn resolve_using(
+        &self,
+        sets: &[TuningSet],
+        read_bytes: &BytesReader<'_>,
+    ) -> Result<Resolved, InputError> {
         let mut warnings = Vec::new();
         let beam = self.resolve_beam_and_run()?;
 
@@ -401,12 +429,26 @@ impl Input {
                 .map_err(|e| invalid(format!("materials.{name}"), e.to_string()))?;
         }
 
-        let mut parts = self.resolve_target_layers()?;
+        let mut parts = self.resolve_target_layers(read_bytes)?;
 
         self.apply_energy_overrides(&mut parts.layers, &parts.fields)?;
-        let tuning = self.apply_tuning(sets, &mut parts.layers, &mut warnings)?;
+        let mut tuning = self.apply_tuning(sets, &mut parts.layers, &mut warnings)?;
+        // Tuning acts on the palette of a voxel target, and the report is per
+        // region: keep the voxel-to-palette map that `build_target` consumes.
+        let cells = parts.voxels.as_ref().map(|v| v.cells.clone());
 
-        let target = build_target(&parts, |a, b| a.material == b.material)?;
+        let target = build_target(&mut parts, |a, b| a.material == b.material)?;
+        if let (Some(report), Some(cells)) = (tuning.as_mut(), cells) {
+            // One component per palette entry (single-element materials).
+            report.components = cells
+                .iter()
+                .enumerate()
+                .map(|(layer, &p)| TunedEnergy {
+                    layer,
+                    ..report.components[p as usize].clone()
+                })
+                .collect();
+        }
 
         let config = self.resolve_physics(&beam, &parts.layers, &mut warnings)?;
 
@@ -418,8 +460,12 @@ impl Input {
             .physics
             .screening_length
             .map_or(screening.default_length(), LengthChoice::length);
-        let stopping_tables = self.load_stopping_tables(base_dir)?;
-        let srim = self.load_srim_data(base_dir)?;
+        let read_text = |field: &str, path: &str| {
+            let (bytes, file) = read_bytes(field, path)?;
+            decode_data_file(field, path, file.resolved_path, bytes)
+        };
+        let stopping_tables = self.load_stopping_tables(&read_text)?;
+        let srim = self.load_srim_data(&read_text)?;
         self.check_advisory_ranges(
             &beam,
             &stopping_tables,
@@ -440,6 +486,7 @@ impl Input {
             divergence: beam.divergence,
             spectrum: beam.spectrum,
             target,
+            mesh_files: parts.mesh_files,
             layers: parts.layers,
             config,
             screening,
@@ -509,27 +556,50 @@ impl Input {
         })
     }
 
-    /// Validate the target's kind (layers with a substrate, or solids — not
-    /// a mix), refuse what a solids target cannot carry (`[[crystal]]`,
-    /// `[dynamic]`), collect its regions, then validate `[dynamic]` when
-    /// present.
-    fn resolve_target_layers(&self) -> Result<TargetParts, InputError> {
-        if check_target_kind(&self.target)? {
+    /// Validate the target's kind, refuse what a target other than a layer
+    /// stack cannot carry (`[[crystal]]`, `[dynamic]`), collect its regions,
+    /// then validate `[dynamic]` when present.
+    fn resolve_target_layers(
+        &self,
+        read_bytes: &BytesReader<'_>,
+    ) -> Result<TargetParts, InputError> {
+        let kind = check_target_kind(&self.target)?;
+        if let Some(name) = kind.non_stack_name() {
             if !self.crystal.is_empty() {
                 return Err(invalid(
                     "crystal",
-                    "not supported with [[target.solids]]; crystal regions are \
-                     layer indices of a stack",
+                    format!(
+                        "not supported with {name}; crystal regions are layer indices \
+                         of a stack"
+                    ),
                 ));
             }
             if self.dynamic.is_some() {
                 return Err(invalid(
-                    "target.solids",
+                    kind.key(),
                     "not supported with a [dynamic] target; use a static run",
                 ));
             }
         }
-        let parts = TargetParts::resolve(&self.materials, &self.target)?;
+        // The count, without allocating: `TargetParts` enforces the limit on
+        // `dims` itself.
+        if let Some(v) = &self.target.voxels {
+            let n = v.dims.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
+            let cost = n.and_then(|n| n.checked_mul(self.tally.depth_bins));
+            if n.is_some_and(|n| n <= MAX_TARGET_VOXELS)
+                && cost.is_none_or(|c| c > MAX_TARGET_VOXEL_DEPTH_BINS)
+            {
+                return Err(invalid(
+                    "target.voxels.dims",
+                    format!(
+                        "voxels times tally.depth_bins ({}) exceeds the limit of \
+                         {MAX_TARGET_VOXEL_DEPTH_BINS}; use fewer voxels or fewer depth bins",
+                        self.tally.depth_bins
+                    ),
+                ));
+            }
+        }
+        let parts = TargetParts::resolve(&self.materials, &self.target, read_bytes)?;
         if let Some(d) = &self.dynamic {
             self.check_dynamic(d)?;
         }

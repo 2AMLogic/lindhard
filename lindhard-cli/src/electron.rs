@@ -23,12 +23,12 @@ use lindhard::exposure::{
 use lindhard::input::electron::{
     assemble, DataFile, ElectronInput, ResolvedElectron, ResolvedElectronMaterial,
 };
-use lindhard::input::{ModelInfo, Target};
+use lindhard::input::ModelInfo;
 use lindhard::tally::{ChargeCells, ElectronReport};
 use serde::Serialize;
 
 use crate::output::{
-    csv_field, hist_rows, software, target_layers, target_solids, Format, LayerOut, Software, NM,
+    csv_field, hist_rows, software, target_records, Format, LayerOut, Software, NM,
 };
 use crate::table_cache::{CacheFile, TableCache, TableKind, TableSource};
 
@@ -281,10 +281,9 @@ pub fn direct_dose(
     grid: &Grid,
     cfg: &DirectConfig,
 ) -> Result<DirectDose, ExposureError> {
-    match engine {
-        Engine::Stack(t) => dose_on_geometry(t, primary, shots, global_blur_m, grid, cfg),
-        Engine::Csg(t) => dose_on_geometry(t, primary, shots, global_blur_m, grid, cfg),
-    }
+    lindhard::with_transport!(engine, t => {
+        dose_on_geometry(t, primary, shots, global_blur_m, grid, cfg)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -362,6 +361,9 @@ struct Physics<'a> {
     transport: &'a RunMetadata,
     target: Vec<LayerOut>,
     materials: Vec<MaterialOut<'a>>,
+    /// The mesh files of a `[[target.meshes]]` run.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    mesh_files: &'a [DataFile],
 }
 
 #[derive(Serialize)]
@@ -630,10 +632,7 @@ pub fn psf_parameters_csv(sim: &ElectronSimulation) -> Option<String> {
 
 /// The `electron_summary.json` text (pretty-printed, trailing newline).
 pub fn summary_json(r: &ResolvedElectron, sim: &ElectronSimulation) -> Result<String> {
-    let target = match &r.target {
-        Target::Stack(stack) => target_layers(stack, &r.layers),
-        Target::Csg(g) => target_solids(g, &r.layers),
-    };
+    let target = target_records(&r.target, &r.layers);
     let materials = r
         .materials
         .iter()
@@ -696,6 +695,7 @@ pub fn summary_json(r: &ResolvedElectron, sim: &ElectronSimulation) -> Result<St
             transport: &sim.metadata,
             target,
             materials,
+            mesh_files: &r.mesh_files,
         },
         results: {
             let mut v = results_json(&sim.report, sim.psf.as_ref())?;

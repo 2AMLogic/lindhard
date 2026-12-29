@@ -139,12 +139,17 @@ pub struct ResolvedElectron {
     /// The input as echoed: defaults filled in, `run.threads` removed.
     pub input: ElectronInput,
     /// The target: a layer stack (`[[target.layers]]` with an optional
-    /// `target.substrate`), or the CSG scene of a `[[target.solids]]`
-    /// target with one region per solid, in listing order (the first listed
-    /// owns an overlap).
+    /// `target.substrate`), the CSG scene of a `[[target.solids]]` target
+    /// with one region per solid, in listing order (the first listed owns an
+    /// overlap), a `[target.voxels]` grid with one region per voxel, or
+    /// `[[target.meshes]]` with one region per mesh.
     pub target: Target,
+    /// The mesh files of a `[[target.meshes]]` target, in listing order
+    /// (empty otherwise).
+    pub mesh_files: Vec<DataFile>,
     /// Regions in region order — the stack's layers with the substrate last,
-    /// or the solids — with where each material came from.
+    /// the CSG or mesh solids, or the voxels — with where each material came
+    /// from.
     pub layers: Vec<ResolvedLayer>,
     /// For each region, the index of its material in `materials`.
     pub layer_material: Vec<usize>,
@@ -183,9 +188,9 @@ pub struct ResolvedElectron {
 }
 
 impl ResolvedElectron {
-    /// The layer stack, when the target is one. `None` for a
-    /// `[[target.solids]]` target: paths that need layers (the step barrier,
-    /// the dose tally) refuse the rest at resolution.
+    /// The layer stack, when the target is one. `None` for the other target
+    /// kinds: paths that need layers (the step barrier, the dose tally)
+    /// refuse them at resolution.
     pub fn stack(&self) -> Option<&Stack> {
         self.target.stack()
     }

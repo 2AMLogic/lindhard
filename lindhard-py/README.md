@@ -48,6 +48,26 @@ Errors: `lindhard.InputError` (a `ValueError`) for an invalid configuration,
 `lindhard.RunError` (a `RuntimeError`) for a failed run; both derive from
 `lindhard.LindhardError`.
 
+### Stopping tables
+
+Use the same TOML file as `lindhard stopping-table` to compute stopping and
+CSDA range on an energy grid. Run this example from the repository root.
+
+```python
+import lindhard as lh
+
+config = lh.StoppingTable.from_toml_file("examples/stopping-table/b_si.toml")
+result = config.run()
+boron_in_si = result.tables[0]
+print(boron_in_si.energy_ev, boron_in_si.total_stopping, result.stopping_unit)
+print(boron_in_si.csda_range, result.range_unit)
+```
+
+The columns are contiguous NumPy arrays. `result.summary()` returns the CLI
+JSON as a dict and `result.write(out_dir)` writes both CLI files.
+See the [stopping-table API](https://github.com/2AMLogic/lindhard/blob/main/docs/python.md#stopping-tables)
+for the column names, units and relative input paths.
+
 ## Build and test
 
 From `lindhard-py/`, in a virtual environment:

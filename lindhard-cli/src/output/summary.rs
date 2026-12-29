@@ -67,6 +67,10 @@ struct Physics {
     /// (docs/cli.md, "Compatibility and extension").
     #[serde(skip_serializing_if = "Option::is_none")]
     srim_data: Option<SrimDataOut>,
+    /// The mesh files of a `[[target.meshes]]` run. Added without a
+    /// `format.version` bump, like `srim_data`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    mesh_files: Vec<lindhard::input::DataFile>,
     engine: Engine,
     scattering_table: Table,
     target: Vec<LayerOut>,
@@ -534,6 +538,7 @@ pub fn summary_json(
                 resolved_path: l.file.resolved_path.display().to_string(),
                 sha256: l.file.sha256.clone(),
             }),
+            mesh_files: r.mesh_files.clone(),
             engine: Engine {
                 primary_cutoff_ev: c.primary_cutoff_ev,
                 recoil_cutoff_ev: c.recoil_cutoff_ev,
@@ -564,10 +569,7 @@ pub fn summary_json(
                 max_abs_error_rad: table.max_abs_error(),
                 max_rel_error: table.max_rel_error(),
             },
-            target: match &r.target {
-                Target::Stack(stack) => target_layers(stack, &r.layers),
-                Target::Csg(g) => target_solids(g, &r.layers),
-            },
+            target: target_records(&r.target, &r.layers),
             tuning: r.tuning.clone(),
             crystal: crystals.to_vec(),
             beam_divergence: lindhard::ion::bca::DivergenceMetadata::new(&r.divergence),

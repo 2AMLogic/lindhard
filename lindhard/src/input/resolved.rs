@@ -2,7 +2,9 @@
 //! solids resolvers shared with the electron input.
 
 use crate::elements::element_by_symbol;
-use crate::geometry::{Csg, CsgGeometry, Geometry, GeometryError, Stack};
+use crate::geometry::{
+    Boundary, Csg, CsgGeometry, Geometry, GeometryError, MeshGeometry, Stack, TriMesh, VoxelGrid,
+};
 use crate::ion::bca::{Bca, BcaConfig, BcaError, Beam, CrystalTarget, MeanFreePath};
 use crate::ion::potential::{Potential, Screening, ScreeningLength};
 use crate::ion::scattering::{ScatteringTable, TableSpec};
@@ -20,7 +22,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use super::schema::*;
-use super::{invalid, Input, InputError};
+use super::{invalid, DataFile, Input, InputError};
 
 /// One model in use, for the output metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -67,10 +69,13 @@ pub struct Resolved {
     /// then every primary has `beam.energy_ev`). With a spectrum,
     /// `beam.energy_ev` is the largest line.
     pub spectrum: Option<crate::ion::bca::EnergySpectrum>,
-    /// The target: a layer stack or CSG solids.
+    /// The target: a layer stack, CSG solids, a voxel grid or meshes.
     pub target: Target,
-    /// Regions in region order — the stack's layers, or the CSG solids —
-    /// with where each material came from.
+    /// The mesh files of a `[[target.meshes]]` target, in listing order
+    /// (empty otherwise).
+    pub mesh_files: Vec<DataFile>,
+    /// Regions in region order — the stack's layers, the CSG or mesh solids,
+    /// or the voxels — with where each material came from.
     pub layers: Vec<ResolvedLayer>,
     /// Engine configuration (including the seed).
     pub config: BcaConfig,
@@ -101,6 +106,11 @@ pub enum Target {
     /// Constructive solid geometry (`[[target.solids]]`): one region per
     /// top-level solid, in listing order; the first listed owns overlaps.
     Csg(CsgGeometry),
+    /// A regular voxel grid (`[target.voxels]`): one region per voxel.
+    Voxels(VoxelGrid),
+    /// Triangle meshes (`[[target.meshes]]`): one region per mesh, in listing
+    /// order; the first listed owns overlaps.
+    Mesh(MeshGeometry),
 }
 
 impl Target {
@@ -110,16 +120,18 @@ impl Target {
         match self {
             Self::Stack(s) => s,
             Self::Csg(g) => g,
+            Self::Voxels(g) => g,
+            Self::Mesh(g) => g,
         }
     }
 
-    /// The layer stack, when the target is one. `None` for a
-    /// `[[target.solids]]` target: paths that need layers (the `[dynamic]`
-    /// composition loop) use this and reject the rest.
+    /// The layer stack, when the target is one. `None` for the other target
+    /// kinds: paths that need layers (the `[dynamic]` composition loop) use
+    /// this and reject the rest.
     pub fn stack(&self) -> Option<&Stack> {
         match self {
             Self::Stack(s) => Some(s),
-            Self::Csg(_) => None,
+            Self::Csg(_) | Self::Voxels(_) | Self::Mesh(_) => None,
         }
     }
 }
@@ -261,30 +273,221 @@ pub(crate) fn planar_stack(layers: &[ResolvedLayer], thick: &[f64]) -> Result<St
     .map_err(|e| invalid("target", e.to_string()))
 }
 
-/// Check that `t` names one target kind: `[[target.solids]]` on its own, or
-/// `[[target.layers]]` with an optional `target.substrate`; a mix is refused
-/// naming `target.solids`, and a target with none of them naming `target`.
-/// Returns whether the target is a solids target. Shared by the ion input
-/// and the electron input ([`super::electron`]).
-pub(crate) fn check_target_kind(t: &TargetSpec) -> Result<bool, InputError> {
-    if !t.solids.is_empty() {
-        if !t.layers.is_empty() || t.substrate.is_some() {
+/// The kind of target a [`TargetSpec`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TargetKind {
+    /// `[[target.layers]]` with an optional `target.substrate`.
+    Layers,
+    /// `[[target.solids]]`.
+    Solids,
+    /// `[target.voxels]`.
+    Voxels,
+    /// `[[target.meshes]]`.
+    Meshes,
+}
+
+impl TargetKind {
+    /// The input key of a kind that is not a layer stack, as written in TOML.
+    pub(crate) fn non_stack_name(self) -> Option<&'static str> {
+        match self {
+            Self::Layers => None,
+            Self::Solids => Some("[[target.solids]]"),
+            Self::Voxels => Some("[target.voxels]"),
+            Self::Meshes => Some("[[target.meshes]]"),
+        }
+    }
+
+    /// The dotted key of the kind, for error messages.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Layers => "target.layers",
+            Self::Solids => "target.solids",
+            Self::Voxels => "target.voxels",
+            Self::Meshes => "target.meshes",
+        }
+    }
+}
+
+/// Check that `t` names exactly one target kind, and return it. A mix is
+/// refused naming the kind that is not layers (the last of `solids`, `voxels`,
+/// `meshes` given), and a target with none naming `target`. Shared by the ion
+/// input and the electron input ([`super::electron`]).
+pub(crate) fn check_target_kind(t: &TargetSpec) -> Result<TargetKind, InputError> {
+    let given: Vec<TargetKind> = [
+        (
+            !t.layers.is_empty() || t.substrate.is_some(),
+            TargetKind::Layers,
+        ),
+        (!t.solids.is_empty(), TargetKind::Solids),
+        (t.voxels.is_some(), TargetKind::Voxels),
+        (!t.meshes.is_empty(), TargetKind::Meshes),
+    ]
+    .into_iter()
+    .filter_map(|(on, k)| on.then_some(k))
+    .collect();
+    match given[..] {
+        [] => Err(invalid(
+            "target",
+            "needs at least one [[target.layers]] entry, a substrate, \
+             [[target.solids]], [target.voxels] or [[target.meshes]]",
+        )),
+        [kind] => Ok(kind),
+        [.., first_other, last] => {
+            let other = match first_other {
+                TargetKind::Layers => "[[target.layers]] or target.substrate",
+                k => k.non_stack_name().expect("not layers"),
+            };
+            Err(invalid(
+                last.key(),
+                format!("not supported together with {other}; give one target kind"),
+            ))
+        }
+    }
+}
+
+/// The resolved `[target.voxels]` grid before its geometry is built.
+pub(crate) struct VoxelParts {
+    dims: [usize; 3],
+    spacing_m: [f64; 3],
+    boundaries: [Boundary; 3],
+    /// Palette index of every voxel, in flat order.
+    pub(crate) cells: Vec<u32>,
+}
+
+/// Validate `[target.voxels]` and fill its cells. The voxel count is checked
+/// against [`MAX_TARGET_VOXELS`] before anything is allocated.
+fn voxel_parts(v: &VoxelTargetSpec) -> Result<VoxelParts, InputError> {
+    const NM: f64 = 1e-9;
+    if v.dims.contains(&0) {
+        return Err(invalid("target.voxels.dims", "must be at least 1"));
+    }
+    let n = v.dims[0]
+        .checked_mul(v.dims[1])
+        .and_then(|n| n.checked_mul(v.dims[2]))
+        .filter(|&n| n <= MAX_TARGET_VOXELS)
+        .ok_or_else(|| {
+            invalid(
+                "target.voxels.dims",
+                format!(
+                    "{:?} has more than the limit of {MAX_TARGET_VOXELS} voxels",
+                    v.dims
+                ),
+            )
+        })?;
+    for (a, &h) in v.spacing_nm.iter().enumerate() {
+        let extent = v.dims[a] as f64 * (h * NM);
+        if !(h.is_finite() && h * NM > 0.0 && extent.is_finite()) {
             return Err(invalid(
-                "target.solids",
-                "not supported together with [[target.layers]] or \
-                 target.substrate; give one target kind",
+                "target.voxels.spacing_nm",
+                "must be finite and positive",
             ));
         }
-        Ok(true)
-    } else if t.layers.is_empty() && t.substrate.is_none() {
-        Err(invalid(
-            "target",
-            "needs at least one [[target.layers]] entry, a substrate, or \
-             [[target.solids]]",
-        ))
-    } else {
-        Ok(false)
     }
+    if v.materials.is_empty() {
+        return Err(invalid(
+            "target.voxels.materials",
+            "needs at least one material",
+        ));
+    }
+    let n_palette = v.materials.len();
+    let check = |field: String, m: u32| {
+        if (m as usize) < n_palette {
+            Ok(())
+        } else {
+            Err(invalid(
+                field,
+                format!("material {m} is not in the palette of {n_palette} (indices start at 0)"),
+            ))
+        }
+    };
+    let mut cells = match &v.cells {
+        Some(c) => {
+            if c.len() != n {
+                return Err(invalid(
+                    "target.voxels.cells",
+                    format!("has {} entries, but dims needs {n}", c.len()),
+                ));
+            }
+            for (i, &m) in c.iter().enumerate() {
+                check(format!("target.voxels.cells[{i}]"), m)?;
+            }
+            c.clone()
+        }
+        None => vec![0; n],
+    };
+    for (i, b) in v.boxes.iter().enumerate() {
+        let field = format!("target.voxels.boxes[{i}]");
+        check(format!("{field}.material"), b.material)?;
+        if (0..3).any(|a| b.lo[a] >= b.hi[a] || b.hi[a] > v.dims[a]) {
+            return Err(invalid(
+                field,
+                "a box needs lo < hi <= dims on every axis (voxel indices)",
+            ));
+        }
+        for k in b.lo[2]..b.hi[2] {
+            for j in b.lo[1]..b.hi[1] {
+                let row = v.dims[0] * (j + v.dims[1] * k);
+                cells[row + b.lo[0]..row + b.hi[0]].fill(b.material);
+            }
+        }
+    }
+    let boundary = |b: BoundaryKind| match b {
+        BoundaryKind::Vacuum => Boundary::Vacuum,
+        BoundaryKind::Periodic => Boundary::Periodic,
+    };
+    Ok(VoxelParts {
+        dims: v.dims,
+        spacing_m: v.spacing_nm.map(|h| h * NM),
+        boundaries: [
+            Boundary::Vacuum,
+            boundary(v.boundary_y),
+            boundary(v.boundary_z),
+        ],
+        cells,
+    })
+}
+
+/// Load one `[[target.meshes]]` file through `read`.
+fn load_mesh(
+    m: &MeshSpec,
+    field: &str,
+    read: &BytesReader<'_>,
+) -> Result<(TriMesh, DataFile), InputError> {
+    let unit_m = m.unit_nm * 1e-9;
+    if !(m.unit_nm.is_finite() && unit_m > 0.0) {
+        return Err(invalid(
+            format!("{field}.unit_nm"),
+            format!("{} nm must be finite and positive", m.unit_nm),
+        ));
+    }
+    let ffield = format!("{field}.file");
+    let ext = std::path::Path::new(&m.file)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    let obj = match ext.as_deref() {
+        Some("stl") => false,
+        Some("obj") => true,
+        _ => {
+            return Err(invalid(
+                ffield,
+                format!("{}: a mesh file must end in .stl or .obj", m.file),
+            ))
+        }
+    };
+    let (bytes, file) = read(&ffield, &m.file)?;
+    let mesh = if obj {
+        std::str::from_utf8(&bytes)
+            .map_err(|_| invalid(&ffield, format!("{}: not valid UTF-8 text", m.file)))
+            .and_then(|text| {
+                TriMesh::from_obj(text, unit_m)
+                    .map_err(|e| invalid(&ffield, format!("{}: {e}", m.file)))
+            })?
+    } else {
+        TriMesh::from_stl(&bytes, unit_m)
+            .map_err(|e| invalid(&ffield, format!("{}: {e}", m.file)))?
+    };
+    Ok((mesh, file))
 }
 
 /// Convert a solid's [`SolidShape`] (lengths in nm) into the engine's
@@ -384,17 +587,29 @@ fn solid_csg(shape: &SolidShape, field: &str) -> Result<Csg, InputError> {
     })
 }
 
-/// The collected target regions before the geometry is built: the solids'
-/// shapes, every region's resolved material with the input key it came from,
-/// and the finite layers' thicknesses. Shared by the ion input and the
-/// electron input ([`super::electron`]).
+/// Reads a mesh file: `(input key, path)` to bytes and provenance record.
+pub(crate) type BytesReader<'a> =
+    dyn Fn(&str, &str) -> Result<(Vec<u8>, DataFile), InputError> + 'a;
+
+/// The collected target regions before the geometry is built: the shapes,
+/// meshes or voxel grid, every material with the input key it came from, and
+/// the finite layers' thicknesses. Shared by the ion input and the electron
+/// input ([`super::electron`]).
 pub(crate) struct TargetParts {
-    /// One [`Csg`] per `[[target.solids]]` entry (empty for a stack).
+    /// One [`Csg`] per `[[target.solids]]` entry.
     pub(crate) shapes: Vec<Csg>,
-    /// Every region in region order: the layers with the substrate last, or
-    /// the solids.
+    /// One mesh per `[[target.meshes]]` entry.
+    pub(crate) meshes: Vec<TriMesh>,
+    /// The provenance of each mesh file.
+    pub(crate) mesh_files: Vec<DataFile>,
+    /// The `[target.voxels]` grid.
+    pub(crate) voxels: Option<VoxelParts>,
+    /// The layers with the substrate last, or the solids, or the meshes, in
+    /// region order. For a voxel target, the palette until [`build_target`]
+    /// replaces it with one entry per voxel.
     pub(crate) layers: Vec<ResolvedLayer>,
-    /// The input key of each region's material, for error messages.
+    /// The input key of each entry of `layers`, for error messages (same
+    /// indexing, also after [`build_target`]).
     pub(crate) fields: Vec<String>,
     /// The thickness of each finite layer, in metres (stack targets only).
     pub(crate) thick: Vec<f64>,
@@ -402,16 +617,21 @@ pub(crate) struct TargetParts {
 
 impl TargetParts {
     /// Collect the regions of `t` against `materials`: the planar layers
-    /// ([`PlanarLayers::resolve`]) and, for a solids target, one [`Csg`] and
-    /// one resolved material per solid, in listing order. Which kinds of
-    /// target are allowed is [`check_target_kind`] and the caller's check.
+    /// ([`PlanarLayers::resolve`]), one [`Csg`] and material per solid, one
+    /// mesh (read through `read`) and material per mesh, or the voxel grid and
+    /// its palette. Which kinds of target are allowed is
+    /// [`check_target_kind`] and the caller's check.
     pub(crate) fn resolve(
         materials: &BTreeMap<String, MaterialSpec>,
         t: &TargetSpec,
+        read: &BytesReader<'_>,
     ) -> Result<Self, InputError> {
         let planar = PlanarLayers::resolve(materials, t)?;
         let mut parts = Self {
             shapes: Vec::with_capacity(t.solids.len()),
+            meshes: Vec::with_capacity(t.meshes.len()),
+            mesh_files: Vec::with_capacity(t.meshes.len()),
+            voxels: None,
             layers: planar.layers,
             fields: planar.fields,
             thick: planar.thick,
@@ -419,39 +639,161 @@ impl TargetParts {
         for (i, s) in t.solids.iter().enumerate() {
             let field = format!("target.solids[{i}]");
             parts.shapes.push(solid_csg(&s.shape(), &field)?);
-            parts.layers.push(resolve_material(
-                materials,
-                &format!("{field}.material"),
-                s.material(),
-            )?);
-            parts.fields.push(format!("{field}.material"));
+            parts.push_material(materials, format!("{field}.material"), s.material())?;
+        }
+        if let Some(v) = &t.voxels {
+            parts.voxels = Some(voxel_parts(v)?);
+            for (i, m) in v.materials.iter().enumerate() {
+                parts.push_material(materials, format!("target.voxels.materials[{i}]"), m)?;
+            }
+        }
+        for (i, m) in t.meshes.iter().enumerate() {
+            let field = format!("target.meshes[{i}]");
+            parts.push_material(materials, format!("{field}.material"), &m.material)?;
+            let (mesh, file) = load_mesh(m, &field, read)?;
+            parts.meshes.push(mesh);
+            parts.mesh_files.push(file);
         }
         Ok(parts)
     }
+
+    fn push_material(
+        &mut self,
+        materials: &BTreeMap<String, MaterialSpec>,
+        field: String,
+        r: &MaterialRef,
+    ) -> Result<(), InputError> {
+        self.layers.push(resolve_material(materials, &field, r)?);
+        self.fields.push(field);
+        Ok(())
+    }
 }
 
-/// Build the engine's target from the collected regions: the CSG scene of a
-/// `[[target.solids]]` target, or the layer stack of a
-/// layers-and-substrate target. Shared by the ion input and the electron
-/// input ([`super::electron`]).
+/// Sum the size of `records[i]` over `indices` (one per region), measured as
+/// the length of its `Debug` text, which grows with every string and list it
+/// holds. `Err` carries the total once it passes `limit`.
+pub(crate) fn check_expanded_bytes<T: std::fmt::Debug>(
+    indices: impl Iterator<Item = usize>,
+    records: &[T],
+    limit: usize,
+) -> Result<(), usize> {
+    let sizes: Vec<usize> = records.iter().map(|r| format!("{r:?}").len()).collect();
+    let total = indices.fold(0usize, |sum, i| sum.saturating_add(sizes[i]));
+    if total > limit {
+        Err(total)
+    } else {
+        Ok(())
+    }
+}
+
+/// The index of `l`'s transport material in `distinct`, appending it if new.
+fn distinct_index<'a>(
+    distinct: &mut Vec<&'a ResolvedLayer>,
+    l: &'a ResolvedLayer,
+    same_material: &impl Fn(&ResolvedLayer, &ResolvedLayer) -> bool,
+) -> u32 {
+    let idx = distinct
+        .iter()
+        .position(|other| same_material(other, l))
+        .unwrap_or_else(|| {
+            distinct.push(l);
+            distinct.len() - 1
+        });
+    idx as u32
+}
+
+/// The engine rejects an entry point in vacuum, but without naming the key;
+/// pre-check here so the error does.
+fn check_entry_point(g: &dyn Geometry, field: &str) -> Result<(), InputError> {
+    let ep = g.entry_point();
+    if g.locate(ep).is_none() {
+        return Err(invalid(
+            field,
+            format!(
+                "the default entry point {ep:?} (the centre of the scene's \
+                 front face) lies in vacuum: no solid contains it"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Build the engine's target from the collected regions. Shared by the ion
+/// input and the electron input ([`super::electron`]).
+///
+/// Regions sharing a transport material (as `same_material` defines it for the
+/// caller's engine) share one material of the geometry, so faces between them
+/// do not interrupt a flight. The geometry's materials are in order of first
+/// appearance by region. For a voxel target, `parts.layers` and `parts.fields`
+/// are replaced by one entry per voxel.
 pub(crate) fn build_target(
-    parts: &TargetParts,
+    parts: &mut TargetParts,
     same_material: impl Fn(&ResolvedLayer, &ResolvedLayer) -> bool,
 ) -> Result<Target, InputError> {
-    if !parts.shapes.is_empty() {
-        // Faces between solids sharing a transport material do not interrupt
-        // a flight. The caller defines material identity for its engine.
+    if let Some(v) = parts.voxels.take() {
+        // Each voxel gets a copy of its material record, here and in the
+        // summary, so bound the total before the first copy.
+        check_expanded_bytes(
+            v.cells.iter().map(|&p| p as usize),
+            &parts.layers,
+            MAX_TARGET_VOXEL_MATERIAL_BYTES,
+        )
+        .map_err(|bytes| {
+            invalid(
+                "target.voxels",
+                format!(
+                    "the material records repeated per voxel take {bytes} bytes, more than \
+                     the limit of {MAX_TARGET_VOXEL_MATERIAL_BYTES}; use fewer voxels or \
+                     shorter material names"
+                ),
+            )
+        })?;
+        let mut distinct: Vec<&ResolvedLayer> = Vec::new();
+        let mut of_palette: Vec<Option<u32>> = vec![None; parts.layers.len()];
+        let cells: Vec<u32> = v
+            .cells
+            .iter()
+            .map(|&p| {
+                let p = p as usize;
+                *of_palette[p].get_or_insert_with(|| {
+                    distinct_index(&mut distinct, &parts.layers[p], &same_material)
+                })
+            })
+            .collect();
+        let materials = distinct.into_iter().map(|l| l.material.clone()).collect();
+        let g = VoxelGrid::new(materials, v.dims, v.spacing_m, cells, v.boundaries)
+            .map_err(|e| invalid("target.voxels", e.to_string()))?;
+        parts.layers = v
+            .cells
+            .iter()
+            .map(|&p| parts.layers[p as usize].clone())
+            .collect();
+        parts.fields = v
+            .cells
+            .iter()
+            .map(|&p| parts.fields[p as usize].clone())
+            .collect();
+        Ok(Target::Voxels(g))
+    } else if !parts.meshes.is_empty() {
+        let mut distinct: Vec<&ResolvedLayer> = Vec::new();
+        let solids = std::mem::take(&mut parts.meshes)
+            .into_iter()
+            .zip(&parts.layers)
+            .map(|(mesh, l)| (mesh, distinct_index(&mut distinct, l, &same_material)))
+            .collect();
+        let materials = distinct.into_iter().map(|l| l.material.clone()).collect();
+        let g = MeshGeometry::new(materials, solids)
+            .map_err(|e| invalid("target.meshes", e.to_string()))?;
+        check_entry_point(&g, "target.meshes")?;
+        Ok(Target::Mesh(g))
+    } else if !parts.shapes.is_empty() {
         let mut distinct: Vec<&ResolvedLayer> = Vec::new();
         let mut solids = Vec::with_capacity(parts.shapes.len());
         for (shape, l) in parts.shapes.iter().zip(&parts.layers) {
-            let idx = distinct
-                .iter()
-                .position(|other| same_material(other, l))
-                .unwrap_or_else(|| {
-                    distinct.push(l);
-                    distinct.len() - 1
-                });
-            solids.push((shape.clone(), idx as u32));
+            solids.push((
+                shape.clone(),
+                distinct_index(&mut distinct, l, &same_material),
+            ));
         }
         let materials = distinct.into_iter().map(|l| l.material.clone()).collect();
         let g = CsgGeometry::new(materials, solids).map_err(|e| match e {
@@ -467,18 +809,7 @@ pub(crate) fn build_target(
             ),
             other => invalid("target.solids", other.to_string()),
         })?;
-        // The engine rejects an entry point in vacuum, but without naming
-        // the key; pre-check here so the error does.
-        let ep = g.entry_point();
-        if g.locate(ep).is_none() {
-            return Err(invalid(
-                "target.solids",
-                format!(
-                    "the default entry point {ep:?} (the centre of the scene's \
-                     front face) lies in vacuum: no solid contains it"
-                ),
-            ));
-        }
+        check_entry_point(&g, "target.solids")?;
         Ok(Target::Csg(g))
     } else {
         planar_stack(&parts.layers, &parts.thick).map(Target::Stack)
@@ -522,8 +853,7 @@ impl Resolved {
         self.target.geometry()
     }
 
-    /// The layer stack, when the target is one. `None` for a
-    /// `[[target.solids]]` target.
+    /// The layer stack, when the target is one.
     pub fn stack(&self) -> Option<&Stack> {
         self.target.stack()
     }

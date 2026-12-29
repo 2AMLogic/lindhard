@@ -150,9 +150,10 @@ pub struct LayerSpec {
 }
 
 /// `[target]`: finite layers front to back, then an optional semi-infinite
-/// substrate, or instead a set of CSG solids. Exactly one of the three forms
-/// must be given.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// substrate; or CSG solids (`[[target.solids]]`); or a voxel grid
+/// (`[target.voxels]`); or triangle meshes (`[[target.meshes]]`). Exactly one
+/// of these four kinds must be given.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetSpec {
     /// Finite layers, front first.
@@ -166,6 +167,118 @@ pub struct TargetSpec {
     /// `substrate`, `[[crystal]]` or `[dynamic]`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub solids: Vec<SolidSpec>,
+    /// A regular 3D grid of voxels. Not allowed together with any other
+    /// target kind, `[[crystal]]` or `[dynamic]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voxels: Option<VoxelTargetSpec>,
+    /// Closed STL/OBJ triangle meshes, in listing order (the first listed
+    /// owns an overlap). Not allowed together with any other target kind,
+    /// `[[crystal]]` or `[dynamic]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meshes: Vec<MeshSpec>,
+}
+
+/// The largest number of voxels a `[target.voxels]` grid may have.
+///
+/// Every voxel is a region: it has its own accumulators in every tally held in
+/// memory during the run, and its own record in the summary's `target[]`. The
+/// limit is checked on `dims` before any cell is allocated.
+pub const MAX_TARGET_VOXELS: usize = 10_000;
+
+/// The largest `voxels * tally.depth_bins` of an ion run on a voxel target.
+///
+/// Every voxel of an ion tally holds a depth histogram of `tally.depth_bins`
+/// counts (8 bytes each), and a run holds up to four tallies per thread, so
+/// this bounds one tally's histograms to 32 MB.
+pub const MAX_TARGET_VOXEL_DEPTH_BINS: usize = 4_000_000;
+
+/// The largest total size of the material records a voxel target repeats per
+/// voxel (the sum over voxels of the record's `Debug` text), bytes.
+pub const MAX_TARGET_VOXEL_MATERIAL_BYTES: usize = 32 << 20;
+
+/// The same bound for the per-region table identities and provenance of an
+/// electron run, which are longer than a material record.
+pub const MAX_ELECTRON_REGION_METADATA_BYTES: usize = 128 << 20;
+
+/// `[target.voxels]`: a box `[0, nx hx] x [0, ny hy] x [0, nz hz]` of equal
+/// voxels, `x` the depth, with voxel `(i, j, k)` at flat index
+/// `i + nx (j + ny k)` (`x` fastest). The `x` faces are always vacuum.
+///
+/// Every voxel holds one entry of `materials`; there is no empty voxel. All
+/// voxels start as `materials[0]`, or as `cells` says, and each of `boxes` is
+/// then painted over them in order.
+///
+/// ```toml
+/// [target.voxels]
+/// dims = [20, 4, 4]
+/// spacing_nm = [5.0, 25.0, 25.0]
+/// boundary_y = "periodic"
+/// materials = ["Si", "C"]
+/// [[target.voxels.boxes]]     # the first four slices are carbon
+/// material = 1
+/// lo = [0, 0, 0]
+/// hi = [4, 4, 4]
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoxelTargetSpec {
+    /// Voxel counts `[nx, ny, nz]`.
+    pub dims: [usize; 3],
+    /// Voxel edge lengths `[hx, hy, hz]`, nm.
+    pub spacing_nm: [f64; 3],
+    /// What happens at the `y` faces.
+    #[serde(default)]
+    pub boundary_y: BoundaryKind,
+    /// What happens at the `z` faces.
+    #[serde(default)]
+    pub boundary_z: BoundaryKind,
+    /// The material palette; `cells` and `boxes` index into it.
+    pub materials: Vec<MaterialRef>,
+    /// The palette index of every voxel, in flat order. Default: all 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cells: Option<Vec<u32>>,
+    /// Index-space boxes painted over the grid, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boxes: Vec<VoxelBoxSpec>,
+}
+
+/// One `[[target.voxels.boxes]]` entry: the voxels with
+/// `lo[a] <= index[a] < hi[a]` on every axis take palette entry `material`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoxelBoxSpec {
+    /// Index into `target.voxels.materials`.
+    pub material: u32,
+    /// First voxel index `[i, j, k]` of the box.
+    pub lo: [usize; 3],
+    /// One past the last voxel index of the box, on each axis.
+    pub hi: [usize; 3],
+}
+
+/// A lateral boundary of a voxel grid.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BoundaryKind {
+    /// The particle leaves the target.
+    #[default]
+    Vacuum,
+    /// The particle re-enters at the opposite face.
+    Periodic,
+}
+
+/// One `[[target.meshes]]` entry: a closed triangle mesh filled with one
+/// material.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshSpec {
+    /// The solid's material.
+    pub material: MaterialRef,
+    /// The mesh file, relative to the input's directory: `.stl` (binary or
+    /// ASCII) or `.obj`.
+    pub file: String,
+    /// The length of one file unit, nm (`1.0` for a file written in nm,
+    /// `1000.0` for micrometres).
+    pub unit_nm: f64,
 }
 
 /// One `[[target.solids]]` entry: a material and a shape, selected by the
