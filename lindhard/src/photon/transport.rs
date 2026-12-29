@@ -182,7 +182,8 @@ pub struct PhotonTransport<'a> {
 
 impl PhotonMaterials {
     /// The data of the materials of `geometry` from `table`; every element of
-    /// every material must be in the table.
+    /// every material that fills a region must be in the table. A material no
+    /// region uses needs no data and does not narrow the covered interval.
     pub(crate) fn new(
         geometry: &dyn Geometry,
         table: &PhotonTable,
@@ -190,10 +191,15 @@ impl PhotonMaterials {
         let mut coherent: Vec<Option<CoherentSampler>> = vec![None; usize::from(Z_MAX) + 1];
         let mut materials = Vec::with_capacity(geometry.n_materials());
         let (mut min_ev, mut max_ev) = (ENERGY_MIN_EV, ENERGY_MAX_EV);
-        for m in 0..geometry.n_materials() {
+        let mut used = vec![false; geometry.n_materials()];
+        for region in 0..geometry.n_regions() {
+            used[geometry.material_index(region)] = true;
+        }
+        for (m, &used) in used.iter().enumerate() {
             let mat = geometry.material(m);
             let mut elements = Vec::new();
-            for c in mat.components() {
+            // An unused material keeps its index, with no data.
+            for c in mat.components().iter().filter(|_| used) {
                 let z = c.z();
                 // An element of zero number density contributes nothing: it
                 // needs no data and does not narrow the covered interval.
@@ -426,7 +432,7 @@ impl PhotonMaterials {
         } else {
             let sampler = self.coherent[usize::from(atom.z)]
                 .as_ref()
-                .expect("built for every element of every material");
+                .expect("built for every element of every used material");
             Interaction::Coherent {
                 cos_t: sampler.sample_cos(rng, e),
             }
@@ -436,7 +442,7 @@ impl PhotonMaterials {
 
 impl<'a> PhotonTransport<'a> {
     /// Prepare transport through `geometry` with the data in `table`; every
-    /// element of every material must be in the table.
+    /// element of every material that fills a region must be in the table.
     pub fn new(
         geometry: &'a dyn Geometry,
         table: &PhotonTable,

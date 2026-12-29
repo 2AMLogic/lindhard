@@ -980,26 +980,31 @@ impl<G: Geometry> Transport<G> {
 
     /// [`Self::history_beam`] that leaves `tally` as it was when the history
     /// fails, so the results already in it survive a rejected history. The
-    /// tally is cloned before every history, which costs time and memory in
-    /// proportion to its size. `rng` is not rewound.
-    pub fn history_or_rollback<T, R>(
+    /// history is accumulated in a tally of its own from `new_tally`, which is
+    /// merged into `tally` only on success (as [`Self::run`] does per chunk).
+    /// `rng` is not rewound.
+    ///
+    /// `new_tally` must return a tally that shares no state with `tally`
+    /// (a clone of a tally holding shared handles does not qualify), and one
+    /// built for the same run, as [`ElectronTally::merge`] requires.
+    pub fn history_or_rollback<T, N, R>(
         &self,
         tally: &mut T,
+        new_tally: N,
         rng: &mut R,
         index: u64,
         primary: &Primary,
         beam: &BeamSpread,
     ) -> Result<Fate, TransportError>
     where
-        T: ElectronTally + Clone,
+        T: ElectronTally,
+        N: FnOnce() -> T,
         R: Rng,
     {
-        let before = tally.clone();
-        let result = self.history_beam(tally, rng, index, primary, beam);
-        if result.is_err() {
-            *tally = before;
-        }
-        result
+        let mut one = new_tally();
+        let fate = self.history_beam(&mut one, rng, index, primary, beam)?;
+        tally.merge(one);
+        Ok(fate)
     }
 
     /// [`Self::history`] for a finite beam: the start position, then the

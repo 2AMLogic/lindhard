@@ -10,12 +10,14 @@
 //! short run generates enough photons to test. The photon data are the
 //! committed table.
 
+use std::sync::{Arc, Mutex};
+
 use lindhard::electron::boundary::{BandModel, BandStructure};
 use lindhard::electron::transport::{
-    BoundaryModel, BremsPhoton, ElectronState, ElectronTally, Primary, Transport, TransportConfig,
-    TransportError,
+    BoundaryModel, BremsPhoton, ElectronState, ElectronTally, Fate, Primary, Transport,
+    TransportConfig, TransportError,
 };
-use lindhard::geometry::Stack;
+use lindhard::geometry::{Boundary, Stack, VoxelGrid};
 use lindhard::material::Material;
 use lindhard::photon::data::Curve;
 use lindhard::photon::{KramersBrems, PhotonOutcome, PhotonSource, PhotonTable, PhotonTransport};
@@ -102,6 +104,25 @@ struct Seen {
     after: ElectronState,
     from: [f64; 3],
     end: [f64; 3],
+}
+
+/// Incident energy, eV, and completed histories behind a shared handle.
+#[derive(Clone, Default)]
+struct SharedCounts(Arc<Mutex<(f64, u64)>>);
+
+impl ElectronTally for SharedCounts {
+    fn begin_history(&mut self, _index: u64, start: &ElectronState) {
+        self.0.lock().unwrap().0 += start.energy_ev;
+    }
+    fn end_history(&mut self, _index: u64, _fate: Fate) {
+        self.0.lock().unwrap().1 += 1;
+    }
+    fn merge(&mut self, other: Self) {
+        let (ev, n) = *other.0.lock().unwrap();
+        let mut own = self.0.lock().unwrap();
+        own.0 += ev;
+        own.1 += n;
+    }
 }
 
 impl ElectronTally for Recorder {
@@ -871,6 +892,7 @@ fn a_rolled_back_history_leaves_the_earlier_results_alone() {
         let mut rng = lindhard::rng::stream(1, index);
         t.history_or_rollback(
             tally,
+            || empty.clone(),
             &mut rng,
             index,
             &Primary::normal(energy),
@@ -893,6 +915,52 @@ fn a_rolled_back_history_leaves_the_earlier_results_alone() {
     go(&mut two, 1, 5.0e3).unwrap();
     assert_eq!(all, two);
     assert_eq!(all.report().histories, 2);
+
+    // A tally holding shared counters keeps nothing of the failed history:
+    // it goes to an independent tally that is never merged.
+    let mut shared = SharedCounts::default();
+    for (index, energy) in [(0, 5.0e3), (rejected, 24_990.0), (1, 5.0e3)] {
+        let mut rng = lindhard::rng::stream(1, index);
+        let result = t.history_or_rollback(
+            &mut shared,
+            SharedCounts::default,
+            &mut rng,
+            index,
+            &Primary::normal(energy),
+            &Default::default(),
+        );
+        assert_eq!(result.is_err(), index == rejected);
+    }
+    assert_eq!(*shared.0.lock().unwrap(), (1.0e4, 2));
+}
+
+#[test]
+fn a_material_no_voxel_uses_changes_no_photon() {
+    let mut al = PhotonTable::standard().atom(13).unwrap().clone();
+    let x = vec![1.0e4, 2.5e4];
+    for curve in [&mut al.photoelectric, &mut al.incoherent, &mut al.coherent] {
+        let y = x.iter().map(|&e| curve.eval(e)).collect();
+        *curve = Curve::new(x.clone(), y).unwrap();
+    }
+    let si = PhotonTable::standard().atom(14).unwrap().clone();
+    let table = PhotonTable::new("Si, and Al from 10 to 25 keV", vec![al, si]).unwrap();
+    let aluminium = Material::from_atom_fractions(&[(13, 1.0)], Some(2699.0)).unwrap();
+    let run = |palette: Vec<Material>, energy_ev: f64| {
+        let grid =
+            VoxelGrid::new(palette, [1; 3], [1.0e-3; 3], vec![0], [Boundary::Vacuum; 3]).unwrap();
+        PhotonTransport::new(&grid, &table)
+            .unwrap()
+            .run(&PhotonSource::beam(energy_ev), 1, 1000, 100)
+            .unwrap()
+    };
+    // Below the unused material's curves, and just inside them, where
+    // scattered photons fall below.
+    for energy_ev in [8.0e3, 10_001.0] {
+        assert_eq!(
+            run(vec![silicon(), aluminium.clone()], energy_ev),
+            run(vec![silicon()], energy_ev)
+        );
+    }
 }
 
 #[test]

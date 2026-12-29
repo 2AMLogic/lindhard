@@ -430,6 +430,10 @@ def check(datasets: list[dict]) -> int:
         if not matches(r.get("measured_energy_kev_per_sr_electron"), measured):
             print(f"error: {r['id']}: the stored measured yield differs from the dataset", file=sys.stderr)
             failed = True
+        if not matches(r.get("measured_unc_rel"), p["unc_rel"]):
+            print(f"error: {r['id']}: the stored measurement uncertainty differs from the dataset",
+                  file=sys.stderr)
+            failed = True
         if not consistent_yield(r, measured):
             print(f"error: {r['id']}: inconsistent simulated yield or ratio", file=sys.stderr)
             failed = True

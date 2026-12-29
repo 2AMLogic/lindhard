@@ -428,6 +428,17 @@ class Results(unittest.TestCase):
                         self.assertEqual(bs.check(datasets), 1)
                     self.assertIn("accepted energy disagrees", err.getvalue())
 
+    def test_measured_uncertainty_must_match_the_dataset(self):
+        datasets = bs.load_datasets()
+        original = bs.RESULTS.read_text()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RESULTS", Path(tmp) / "results.json"):
+            data = json.loads(original)
+            data["runs"][0]["measured_unc_rel"] = 0.01
+            bs.RESULTS.write_text(json.dumps(data))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(bs.check(datasets), 1)
+            self.assertIn("measurement uncertainty differs", err.getvalue())
+
     def test_published_results_require_full_statistics_and_one_binary(self):
         datasets = bs.load_datasets()
         original = bs.RESULTS.read_text()
