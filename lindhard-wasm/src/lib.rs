@@ -28,6 +28,12 @@ pub fn version() -> String {
     lindhard::VERSION.to_owned()
 }
 
+/// Whether a bound optical file contains the synthetic ELF shipped with the electron examples.
+#[wasm_bindgen]
+pub fn is_example_optical_elf(bytes: &[u8]) -> bool {
+    bytes == include_bytes!("../../examples/electron/synthetic_plasmon_elf.toml")
+}
+
 /// Parse a run description for the page's engine selection and file pickers.
 /// Only the original TOML is passed to the simulation constructor.
 #[wasm_bindgen]

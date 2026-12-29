@@ -832,6 +832,11 @@ async function runFile(page, done) {
   await expect(page.locator("#status")).toHaveText(done, { timeout: 150_000 });
 }
 
+async function downloadText(page, button) {
+  const [file] = await Promise.all([page.waitForEvent("download"), button.click()]);
+  return readFileSync(await file.path(), "utf8");
+}
+
 /** Every plot of the file run has been painted. */
 async function expectFilePlots(page, count) {
   const plots = page.locator("#file-plots .plot");
@@ -903,7 +908,8 @@ test("a reader's electron file runs with its data file, and a missing one is nam
 
 test("an uploaded Cu ELF shows its measured provenance on the input and results", async ({ page }) => {
   await openFilePanel(page);
-  const name = "cu_elf_hagemann1975.toml";
+  // Even the preset's filename can hold measured data.
+  const name = "synthetic_plasmon_elf.toml";
   const toml = `
 electron.beam.energy_ev = 100.0
 electron.transport.cutoff_ev = 50.0
@@ -913,7 +919,7 @@ electron.materials.Cu.optical_elf = "non-synthetic/${name}"
 target.substrate = "Cu"
 run = { histories = 1, seed = 1 }`;
   await page.locator("#file-text").fill(toml);
-  await page.locator("#file-data").setInputFiles(upload(name, repoFile(`validation/data/optical/${name}`)));
+  await page.locator("#file-data").setInputFiles(upload(name, repoFile("validation/data/optical/cu_elf_hagemann1975.toml")));
   await expect(page.locator("#file-run")).toBeEnabled();
   await expect(page.locator("#file-synthetic")).toBeHidden();
   const checkSource = async (id) => {
@@ -930,6 +936,65 @@ run = { histories = 1, seed = 1 }`;
   expect(download.suggestedFilename()).toBe("lindhard-report.json");
 });
 
+test("reselecting the preset optical file preserves the synthetic warning and download label", async ({ page }) => {
+  await openFilePanel(page);
+  await page.locator('[data-file-preset="e-si"]').click();
+  await expect(page.locator("#file-synthetic")).toBeVisible();
+  const name = "synthetic_plasmon_elf.toml";
+  await page.locator("#file-data").setInputFiles(upload(name, repoFile(`examples/electron/${name}`)));
+  await expect(page.locator("#file-run")).toBeEnabled();
+  await expect(page.locator("#file-synthetic")).toBeVisible();
+  const text = page.locator("#file-text");
+  await text.fill((await text.inputValue()).replace("energy_ev = 10000.0", "energy_ev = 300.0")
+    .replace("histories = 1000", "histories = 1"));
+  await runFile(page, "Done: 1 of 1 histories.");
+  await expect(page.locator("#file-results-synthetic")).toContainText("SYNTHETIC");
+  await expect(page.locator("#file-results-synthetic")).toBeVisible();
+  await expect(page.locator("#file-plots h3")).toHaveText([/synthetic/, /synthetic/, /synthetic/]);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#dl-json").click()]);
+  expect(download.suggestedFilename()).toBe("lindhard-synthetic-report.json");
+});
+
+test("equivalent voxel and Cartesian grids export the same deposited energy at every depth", async ({ page }) => {
+  test.setTimeout(180_000); // Each grid runs in its own worker and builds both materials' tables.
+  await openFilePanel(page);
+  const input = repoFile("examples/electron/e_10keV_si_masked.toml").toString()
+    .replace("energy_ev = 10000.0", "energy_ev = 300.0").replace("histories = 1000", "histories = 16")
+    .replace("points_per_decade = 8.0", "points_per_decade = 3.0");
+  const voxel = input.replace(/\[electron\.tally\.cartesian\][^\[]+/, `[electron.tally.voxel]
+origin_nm = [0, -100, -1500]
+spacing_nm = [5, 5, 3000]
+dims = [20, 40, 1]
+
+`);
+  const text = page.locator("#file-text");
+  await text.fill(input);
+  const name = "synthetic_plasmon_elf.toml";
+  await page.locator("#file-data").setInputFiles(upload(name, repoFile(`examples/electron/${name}`)));
+  const plot = page.locator('[data-plot="e-dose"]');
+  const exportDose = async () => {
+    await runFile(page, "Done: 16 of 16 histories.");
+    const csv = await downloadText(page, plot.getByRole("button", { name: "Download CSV" }));
+    return csv.trim().split(/\r?\n/).slice(1).map((row) => row.split(",").slice(1).map(Number));
+  };
+  const cartesianRows = await exportDose();
+  expect(cartesianRows).toHaveLength(20);
+  await text.fill(voxel);
+  const voxelRows = await exportDose();
+  await expect(plot.locator(".note")).toContainText("Voxel grid summed over y and z");
+  expect(voxelRows).toHaveLength(cartesianRows.length);
+  for (const [i, [lo, hi, energy]] of voxelRows.entries()) {
+    expect([lo, hi]).toEqual(cartesianRows[i].slice(0, 2));
+    expect(energy).toBeCloseTo(cartesianRows[i][2], 10);
+  }
+  const report = JSON.parse(await downloadText(page, page.locator("#dl-json")));
+  const inGrid = report.voxel.voxels.reduce((sum, { cell }) =>
+    sum + cell.electronic_ev + cell.lattice_ev + cell.rest_ev, 0);
+  expect(inGrid).toBeGreaterThan(0);
+  const integrated = voxelRows.reduce((sum, [lo, hi, energy]) => sum + (hi - lo) * energy * report.histories, 0);
+  expect(integrated).toBeCloseTo(inGrid, 8);
+});
+
 test("Load runs a quoted dynamic input and exports the self-implanted film inventory", async ({ page }) => {
   await open(page);
   await page.locator("#input-file summary").click();
@@ -943,13 +1008,9 @@ test("Load runs a quoted dynamic input and exports the self-implanted film inven
   await runFile(page, "Done: 400 of 400 ions.");
   const inventory = page.locator('[data-plot="d-retained"]');
   await expect(inventory.locator(".legend")).toContainText("Si slab inventory");
-  const save = async (button) => {
-    const [file] = await Promise.all([page.waitForEvent("download"), button.click()]);
-    return readFileSync(await file.path(), "utf8");
-  };
-  const csv = await save(inventory.getByRole("button", { name: "Download CSV" }));
+  const csv = await downloadText(page, inventory.getByRole("button", { name: "Download CSV" }));
   const silicon = csv.trim().split("\r\n").filter((line) => line.startsWith("Si slab inventory,"));
-  const { composition, steps } = JSON.parse(await save(page.locator("#dl-json")));
+  const { composition, steps } = JSON.parse(await downloadText(page, page.locator("#dl-json")));
   const slabStep = composition.columns.indexOf("step"), atoms = composition.columns.indexOf("atoms_per_cm2_Si");
   const expected = steps.rows.map((step) => composition.rows
     .filter((r) => r[slabStep] === step[steps.columns.indexOf("step")])
@@ -1064,6 +1125,7 @@ test("a folder distinguishes two materials with the same optical filename", asyn
 
   await page.locator("#file-folder").setInputFiles(folder("corrected", elf));
   await runFile(page, "Done: 1 of 1 histories.");
+  await expect(page.locator("#file-results-synthetic")).toBeVisible();
 });
 
 test("a large dose tally finishes, displays the charge tail and downloads", async ({ page }) => {

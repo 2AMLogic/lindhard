@@ -78,6 +78,33 @@ test("the depth-dose tally is used where the input has one", () => {
   assert.deepEqual([s.bins.lo, s.bins.hi, s.y], [[0, 1], [1, 3], [5, 2]]);
 });
 
+test("voxel dose sums every energy channel by x, including empty depths and a separate outside total", () => {
+  const cell = (electronic_ev, lattice_ev, rest_ev) => ({ electronic_ev, lattice_ev, rest_ev });
+  const voxel = {
+    grid: { origin_m: [-2e-9, 0, 0], spacing_m: [2e-9, 3e-9, 1e-9], dims: [3, 2, 2] },
+    voxels: [
+      { index: [2, 0, 0], cell: cell(4, 2, 2) }, { index: [0, 1, 0], cell: cell(2, 4, 6) },
+      { index: [2, 1, 1], cell: cell(0, 4, 0) },
+    ],
+    outside: cell(8, 4, 2),
+  };
+  const report = { histories: 2, voxel };
+  const dose = depthDosePlot(report);
+  assert.deepEqual(dose.table.rows, [
+    ["deposited energy", -2, 0, 3], ["deposited energy", 0, 2, 0], ["deposited energy", 2, 4, 3],
+  ]);
+  assert.match(dose.note, /7\.00 eV per primary.*outside/);
+  assert.deepEqual(depthDosePlot({ ...electronReport, voxel }), depthDosePlot(electronReport));
+  assert.deepEqual(chargePlot(report).series, []);
+
+  // Valid sparse grids need space proportional to occupied depths, even when
+  // the x dimension alone is too large for a dense histogram.
+  const large = { ...voxel, grid: { ...voxel.grid, dims: [1_000_000_000, 2, 2] } };
+  assert.deepEqual(depthDosePlot({ ...report, voxel: large }).table.rows, [
+    ...dose.table.rows, ["deposited energy", 4, 1_999_999_998, 0],
+  ]);
+});
+
 test("a negative net charge beyond the last positive bin stays inside both axes", () => {
   const bins = 256;
   const counts = Array.from({ length: bins }, (_, i) => ({

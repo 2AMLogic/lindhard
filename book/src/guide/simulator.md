@@ -101,7 +101,8 @@ uploaded.
 
 **The electron presets use synthetic optical and band data.** They show what a
 run reports, not how any real resist or silicon behaves, and the page labels
-them and their results as synthetic. The presets add an
+them and their results as synthetic. Selecting a byte-identical copy of the
+example optical file also displays that warning. The presets add an
 `[electron.tally.dose]` table to the shipped example for the depth plot.
 Open **Material data sources** in the input panel or the results to see the
 provenance supplied with each material's optical ELF and band parameters.
@@ -111,7 +112,10 @@ fates of the primaries, the yields, the energy budget, deposited energy by
 layer and against depth, and stopped charge against depth. The deposition
 plot uses the depth-dose tally when present. Otherwise it sums over radius
 in `[electron.tally.cylindrical]` or over y and z in
-`[electron.tally.cartesian]`. The charge plot uses the same grid projection.
+`[electron.tally.cartesian]` or `[electron.tally.voxel]`, in that order.
+For voxel grids with more than 65,536 depth bins, the plot and CSV combine
+consecutive empty bins into zero intervals. The charge plot uses the
+cylindrical or Cartesian grid, which records stopped and liberated electrons.
 Both profiles are per primary per nm. Building the cross-section tables takes
 tens of seconds before the first history.
 

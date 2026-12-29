@@ -137,11 +137,40 @@ function depthProjection(grid, histories) {
   };
 }
 
-// Prefer the dedicated depth-dose tally, then the cylindrical or Cartesian grid.
+// VoxelReport contains only occupied voxels, each with an explicit [x, y, z] index.
+const voxelEnergy = (cell) => cell.electronic_ev + cell.lattice_ev + cell.rest_ev;
+
+function voxelDepthSeries({ grid, voxels }, histories) {
+  const bins = grid.dims[0], width = grid.spacing_m[0];
+  const sums = new Map();
+  for (const { index: [x], cell } of voxels) {
+    sums.set(x, (sums.get(x) ?? 0) + voxelEnergy(cell));
+  }
+
+  let boundaries;
+  if (bins <= 65536) {
+    boundaries = Array.from({ length: bins + 1 }, (_, i) => i);
+  } else {
+    // A sparse grid can have billions of depths. Keep every occupied bin at
+    // its original width and represent each empty stretch by one zero interval.
+    const ends = new Set([0, bins]);
+    for (const x of sums.keys()) {
+      ends.add(x);
+      ends.add(x + 1);
+    }
+    boundaries = [...ends].sort((a, b) => a - b);
+  }
+  const edges = boundaries.map((i) => tidy((grid.origin_m[0] + i * width) * NM));
+  const values = boundaries.slice(0, -1).map((i) => (sums.get(i) ?? 0) / (histories * width * NM));
+  return stepSeries("deposited energy", edges.slice(0, -1), edges.slice(1), values, 0);
+}
+
+// Prefer the dedicated depth-dose tally, then cylindrical, Cartesian and voxel grids.
 export function depthDosePlot(report) {
   const dose = report.dose?.depth;
   const tally = report.deposition?.cylindrical ?? report.deposition?.cartesian;
-  let series = [], note = "To record deposition against depth, add [electron.tally.cylindrical] or [electron.tally.cartesian].";
+  const outsideNote = (ev) => `${(ev / report.histories).toPrecision(3)} eV per primary lies outside the grid.`;
+  let series = [], note = "To record deposition against depth, add [electron.tally.cylindrical], [electron.tally.cartesian] or [electron.tally.voxel].";
   if (dose) {
     const e = dose.edges_m.map((x) => tidy(x * NM));
     series = [stepSeries("deposited energy", e.slice(0, -1), e.slice(1), dose.ev_per_nm.map((v) => v.mean), 0)];
@@ -149,7 +178,11 @@ export function depthDosePlot(report) {
   } else if (tally) {
     const projection = depthProjection(tally.grid, report.histories);
     series = [projection.series("deposited energy", tally.energy_ev, (v) => v, 0)];
-    note = `${projection.description}. ${(tally.outside_ev / report.histories).toPrecision(3)} eV per primary lies outside the grid.`;
+    note = `${projection.description}. ${outsideNote(tally.outside_ev)}`;
+  } else if (report.voxel) {
+    series = [voxelDepthSeries(report.voxel, report.histories)];
+    note = `Voxel grid summed over y and z. ${outsideNote(voxelEnergy(report.voxel.outside))}`;
+    if (series[0].y.length < report.voxel.grid.dims[0]) note += " Consecutive empty depth bins share a zero interval.";
   }
   return plot("e-dose", "Deposited energy against depth", "depth (nm)", "eV per primary per nm", series, note);
 }

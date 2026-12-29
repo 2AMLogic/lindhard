@@ -27,8 +27,8 @@ const PRESETS = {
   "d-as-si": { file: "as_1keV_si_film.toml", data: [], append: "" },
 };
 
-const SYNTHETIC_NOTE = "SYNTHETIC optical data from the simulator preset. " +
-  "The electron presets use illustrative optical and band values for resist and silicon.";
+const SYNTHETIC_NOTE = "This run uses the SYNTHETIC optical data from the electron examples. " +
+  "The presets also use illustrative band parameters for resist and silicon.";
 
 async function fetchFile(url) {
   const res = await fetch(url);
@@ -37,7 +37,7 @@ async function fetchFile(url) {
 }
 
 /**
- * `page`: {h, status, parseInput(text), run(job), drawSpecs(specs), fitCanvas, observe(canvas),
+ * `page`: {h, status, parseInput(text), isExampleElf(bytes), run(job), drawSpecs(specs), fitCanvas, observe(canvas),
  * colours() -> series colours}.
  */
 export function fileRuns(page) {
@@ -47,7 +47,7 @@ export function fileRuns(page) {
   let textRevision = 0, selectionRevision = 0;
   let loadingText = false, prepared = null, inputError = "";
   const byteReads = new WeakMap();
-  const opticalSources = new WeakMap();
+  const opticalFiles = new WeakMap();
   let job = null; // the run on screen
   let histories = [];
   let report = null, snapshot = null;
@@ -57,14 +57,15 @@ export function fileRuns(page) {
     return byteReads.get(file);
   }
 
-  function opticalSource(file) {
-    if (!opticalSources.has(file)) {
-      // A malformed ELF gets its material-specific diagnostic from the engine.
-      const source = bytesOf(file).then((bytes) => page.parseInput(new TextDecoder().decode(bytes)))
-        .then((elf) => elf.provenance, () => null);
-      opticalSources.set(file, source);
+  function opticalInfo(file) {
+    if (!opticalFiles.has(file)) {
+      opticalFiles.set(file, bytesOf(file).then(async (bytes) => {
+        // A malformed ELF gets its material-specific diagnostic from the engine.
+        const elf = await page.parseInput(new TextDecoder().decode(bytes)).catch(() => null);
+        return { source: elf?.provenance, synthetic: page.isExampleElf(bytes) };
+      }));
     }
-    return opticalSources.get(file);
+    return opticalFiles.get(file);
   }
 
   function showSources(id, sources) {
@@ -97,18 +98,19 @@ export function fileRuns(page) {
       if (!engine) throw new Error("This input has no [electron] or [dynamic] section. Load a static ion file into the form under Input file.");
       const materials = targetMaterials(input);
       const bindings = matchDataFiles(dataPaths(input), chosen);
-      const synthetic = presetData && materials.some(([, m]) => bindings.get(m.optical_elf)?.name === PRESET_ELF);
-      $("file-synthetic").hidden = !synthetic;
       const files = Object.fromEntries(await Promise.all(Array.from(bindings,
         async ([path, file]) => [path, await bytesOf(file)])));
       const sources = [];
+      let synthetic = false;
       for (const [name, material] of materials) {
         const file = bindings.get(material.optical_elf);
-        const optical = file && await opticalSource(file);
-        if (typeof optical === "string") sources.push(`${name} optical ELF — ${optical}`);
+        const optical = file && await opticalInfo(file);
+        if (optical?.synthetic) synthetic = true;
+        if (typeof optical?.source === "string") sources.push(`${name} optical ELF — ${optical.source}`);
         if (typeof material.band?.provenance === "string") sources.push(`${name} band — ${material.band.provenance}`);
       }
       if (revision !== selectionRevision) return;
+      $("file-synthetic").hidden = !synthetic;
       showSources("file-sources", sources);
       prepared = {
         engine, synthetic, sources,

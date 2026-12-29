@@ -2,7 +2,7 @@
 // The Worker (worker.js) owns the WASM session; this file only draws.
 // Electron and dynamic runs of an input file are in file_run.js.
 
-import init, { elements_json, parse_input_json } from "./pkg/lindhard_wasm.js";
+import init, { elements_json, is_example_optical_elf, parse_input_json } from "./pkg/lindhard_wasm.js";
 import { POTENTIALS, STOPPINGS, CRYSTAL_PRESETS, MAX_IONS, PRESETS, el, defaultSetup, fromToml, toToml, validate } from "./toml_model.js";
 import { buildPlots, caveatLines, dashForSeries, niceTicks, plotExtent, reportJson, toCsv } from "./plots.js";
 import {
@@ -1318,7 +1318,7 @@ function startFileRun(job) {
 }
 
 const files = fileRuns({
-  h, status, parseInput, fitCanvas, drawSpecs, run: startFileRun,
+  h, status, parseInput, isExampleElf: is_example_optical_elf, fitCanvas, drawSpecs, run: startFileRun,
   observe: (canvas) => resizeObserver?.observe(canvas),
   colours: () => { readPalette(); return SPECIES_COLOURS; },
 });
