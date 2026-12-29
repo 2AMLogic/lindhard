@@ -27,14 +27,19 @@ pub enum PhotonTransportError {
     /// A material is unusable.
     #[error("material error: {0}")]
     Material(#[from] MaterialError),
-    /// The source energy is outside the table.
+    /// The source energy is outside the range the table covers for the
+    /// target's elements (within 1 keV to 1 MeV).
     #[error(
         "source energy {energy_ev} eV is outside the photon table range \
-         {ENERGY_MIN_EV}..={ENERGY_MAX_EV} eV"
+         {min_ev}..={max_ev} eV"
     )]
     EnergyOutOfRange {
         /// The offending energy, eV.
         energy_ev: f64,
+        /// Lowest energy covered, eV.
+        min_ev: f64,
+        /// Highest energy covered, eV.
+        max_ev: f64,
     },
     /// The source direction is not a finite non-zero vector.
     #[error("source direction must be a finite non-zero vector")]
@@ -151,6 +156,9 @@ impl MaterialPhotonData {
 pub(crate) struct PhotonMaterials {
     materials: Vec<MaterialPhotonData>,
     coherent: Vec<Option<CoherentSampler>>,
+    /// The energy interval the curves cover, eV.
+    min_ev: f64,
+    max_ev: f64,
 }
 
 impl std::fmt::Debug for PhotonTransport<'_> {
@@ -181,6 +189,7 @@ impl PhotonMaterials {
     ) -> Result<Self, PhotonTransportError> {
         let mut coherent: Vec<Option<CoherentSampler>> = vec![None; usize::from(Z_MAX) + 1];
         let mut materials = Vec::with_capacity(geometry.n_materials());
+        let (mut min_ev, mut max_ev) = (ENERGY_MIN_EV, ENERGY_MAX_EV);
         for m in 0..geometry.n_materials() {
             let mat = geometry.material(m);
             let mut elements = Vec::new();
@@ -189,6 +198,11 @@ impl PhotonMaterials {
                 let atom = table
                     .atom(z)
                     .ok_or(PhotonTransportError::MissingElement { z })?;
+                for curve in [&atom.photoelectric, &atom.incoherent, &atom.coherent] {
+                    let x = curve.x();
+                    min_ev = min_ev.max(x[0]);
+                    max_ev = max_ev.min(x[x.len() - 1]);
+                }
                 coherent[usize::from(z)]
                     .get_or_insert_with(|| CoherentSampler::new(&atom.form_factor));
                 elements.push((mat.number_density_of(z)?, atom.clone()));
@@ -198,7 +212,22 @@ impl PhotonMaterials {
         Ok(Self {
             materials,
             coherent,
+            min_ev,
+            max_ev,
         })
+    }
+
+    /// Lowest photon energy that every cross-section curve of the target's
+    /// elements covers, eV (at least [`ENERGY_MIN_EV`]). Photons scattered
+    /// below it are absorbed on the spot: no curve is extrapolated.
+    pub(crate) fn min_energy_ev(&self) -> f64 {
+        self.min_ev
+    }
+
+    /// Highest photon energy that every such curve covers, eV (at most
+    /// [`ENERGY_MAX_EV`]).
+    pub(crate) fn max_energy_ev(&self) -> f64 {
+        self.max_ev
     }
 
     /// Number of materials.
@@ -279,7 +308,7 @@ impl PhotonMaterials {
         let mut uncollided = true;
         let mut deposits = Vec::new();
         loop {
-            if e < ENERGY_MIN_EV {
+            if e < self.min_ev {
                 if let Some(t) = tally.as_deref_mut() {
                     t.cutoff_ev[region] += e;
                     t.n_cutoff += 1;
@@ -429,9 +458,12 @@ impl<'a> PhotonTransport<'a> {
     }
 
     fn check_source(&self, src: &PhotonSource) -> Result<(), PhotonTransportError> {
-        if !(ENERGY_MIN_EV..=ENERGY_MAX_EV).contains(&src.energy_ev) {
+        let (min_ev, max_ev) = (self.materials.min_ev, self.materials.max_ev);
+        if !(min_ev..=max_ev).contains(&src.energy_ev) {
             return Err(PhotonTransportError::EnergyOutOfRange {
                 energy_ev: src.energy_ev,
+                min_ev,
+                max_ev,
             });
         }
         let d = src.direction;

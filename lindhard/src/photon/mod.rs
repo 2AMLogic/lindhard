@@ -52,7 +52,8 @@
 //!   a fluorescence photon would carry away (the K-shell fluorescence of a
 //!   heavy element above its edge can be a large fraction of the absorbed
 //!   energy; that energy is counted as deposited here).
-//! * A photon whose energy falls below the table's lowest energy (1 keV) after
+//! * A photon whose energy falls below the lowest energy the table covers for
+//!   the target's elements (1 keV with the committed table) after
 //!   scattering is absorbed on the spot (tallied separately as `cutoff`).
 //!
 //! # Determinism

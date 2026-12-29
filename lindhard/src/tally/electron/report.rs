@@ -261,9 +261,12 @@ pub struct ElectronEnergyBudget {
     /// Deposited in the target, measured from the band bottom. With a
     /// secondary model in a layer with a Fermi energy this includes the
     /// Fermi-sea energy of liberated conduction electrons (`fermi_sea_ev`),
-    /// so it can exceed the energy the beam imparted; the net energy imparted
-    /// is `incident_ev - escaped_ev = deposited_ev + trapped_ev + barrier_ev -
-    /// fermi_sea_ev - phonon_absorbed_ev` (see
+    /// so it can exceed the energy the beam imparted; the electron balance is
+    /// `incident_ev - escaped_ev = deposited_ev + trapped_ev + barrier_ev +
+    /// bremsstrahlung_ev - fermi_sea_ev - phonon_absorbed_ev`. Of the radiated
+    /// `bremsstrahlung_ev`, part is deposited in the target by photons (not in
+    /// `deposited_ev`) and part escapes as photons (not in `escaped_ev`); the
+    /// net energy imparted excludes the escaping part (see
     /// [the module docs](super#deposits-and-the-energy-imparted)).
     pub deposited_ev: f64,
     /// Carried out of the target.

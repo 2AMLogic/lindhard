@@ -10,11 +10,14 @@
 //! short run generates enough photons to test. The photon data are the
 //! committed table.
 
+use lindhard::electron::boundary::{BandModel, BandStructure};
 use lindhard::electron::transport::{
-    BremsPhoton, ElectronState, ElectronTally, Primary, Transport, TransportConfig, TransportError,
+    BoundaryModel, BremsPhoton, ElectronState, ElectronTally, Primary, Transport, TransportConfig,
+    TransportError,
 };
 use lindhard::geometry::Stack;
 use lindhard::material::Material;
+use lindhard::photon::data::Curve;
 use lindhard::photon::{KramersBrems, PhotonOutcome, PhotonTable};
 use lindhard::tally::{
     Binning, ElectronReport, ElectronTallyConfig, FullElectronTally, PhotonSpectrumConfig,
@@ -750,4 +753,76 @@ fn the_coverage_hook_sees_the_energy_each_collision_is_chosen_at() {
         .unwrap()
         .tally;
     assert!(seen.collisions_after_emission > 0);
+}
+
+#[test]
+fn a_restricted_photon_table_sets_the_interval_photons_are_followed_in() {
+    let mut si = PhotonTable::standard().atom(14).unwrap().clone();
+    let x = vec![1.0e4, 1.5e4, 2.0e4, 2.5e4];
+    for curve in [&mut si.photoelectric, &mut si.incoherent, &mut si.coherent] {
+        let y = x.iter().map(|&e| curve.eval(e)).collect();
+        *curve = Curve::new(x.clone(), y).unwrap();
+    }
+    let table = PhotonTable::new("silicon, 10 to 25 keV", vec![si]).unwrap();
+    let bare = || {
+        Transport::new(
+            Stack::semi_infinite(silicon()),
+            vec![empty_layer()],
+            TransportConfig::new(50.0),
+        )
+        .unwrap()
+    };
+    let refused = bare().with_bremsstrahlung(KramersBrems::new(1000.0).unwrap(), &table);
+    match refused {
+        Err(TransportError::Invalid { what, why }) => {
+            assert_eq!(what, "bremsstrahlung cutoff");
+            assert!(why.contains("10000 eV"), "{why}");
+        }
+        other => panic!("expected a refused cutoff, got {other:?}"),
+    }
+    let t = with_brems(bare(), 1.0e4, &table);
+    assert_eq!(t.bremsstrahlung().unwrap().photon_table_min_ev, 1.0e4);
+    let mut seen = Recorder::default();
+    let mut rng = lindhard::rng::stream(1, 0);
+    assert!(t
+        .history(&mut seen, &mut rng, 0, &Primary::normal(3.0e4))
+        .is_err());
+}
+
+#[test]
+fn a_photon_above_the_table_after_an_energy_gain_is_refused_before_booking() {
+    let metal = |fermi_ev, work_function_ev| {
+        BandStructure::new(
+            BandModel::Metal {
+                fermi_ev,
+                work_function_ev,
+            },
+            "synthetic",
+        )
+        .unwrap()
+    };
+    let mut config = TransportConfig::new(50.0);
+    config.boundary = BoundaryModel::StepBarrier {
+        quantum_transmission: false,
+        refraction: false,
+    };
+    // Inner potentials of 9 and 17 eV: the primary is 999 999 eV in the film
+    // and 1 000 007 eV in the substrate.
+    let t = Transport::with_band_structures(
+        Stack::new(vec![(silicon(), 1.0e-9)], Some(silicon())).unwrap(),
+        vec![empty_layer(), empty_layer()],
+        vec![metal(5.0, 4.0), metal(10.0, 7.0)],
+        config,
+    )
+    .unwrap();
+    let t = with_brems(t, 1.0e6, &PhotonTable::standard());
+    let mut seen = Recorder::default();
+    let mut rng = lindhard::rng::stream(1, 0);
+    match t.history(&mut seen, &mut rng, 0, &Primary::normal(999_990.0)) {
+        Err(TransportError::Invalid { what, .. }) => {
+            assert_eq!(what, "bremsstrahlung photon energy");
+        }
+        other => panic!("expected a refused photon, got {other:?}"),
+    }
+    assert!(seen.photons.is_empty());
 }

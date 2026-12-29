@@ -199,12 +199,18 @@
 //! electron stops, its whole remaining energy above the band bottom is
 //! deposited. So deposits include Fermi-sea energy the beam never supplied,
 //! and `deposited` can exceed the energy the beam imparted to the target.
-//! Moving the sources of the balance above to the right side gives the net
-//! energy imparted:
+//! Moving the sources of the balance above to the right side gives the
+//! electron balance:
 //!
 //! ```text
-//! incident - escaped = deposited + trapped + barrier - fermi_sea - phonon_absorbed
+//! incident - escaped = deposited + trapped + barrier + bremsstrahlung - fermi_sea - phonon_absorbed
 //! ```
+//!
+//! `escaped` and `deposited` count electrons only. The radiated
+//! `bremsstrahlung` (zero with the channel off) is split by the photon record
+//! into the energy photons deposit in the target and the energy that escapes
+//! as photons; the net energy imparted to the target is `incident - escaped`
+//! minus the escaped photon energy.
 //!
 //! Without a secondary model and without the insulator channels the two
 //! source terms are zero.

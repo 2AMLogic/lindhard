@@ -4320,7 +4320,7 @@ ingest script divides by the factor of each file header; nothing typed). For
 Al at 15, 20 and 25 keV the window leaves out 7 to 9 keV: the measured
 spectra carry a peak there, at the position of Cu K alpha, which is not a
 line of the target; it is absent from the 10 and 5 keV aluminium spectra
-(below the Cu K edge at 9.0 keV) and not seen in the Ti, Zr and Mo spectra,
+(of these, only the 5 keV beam is below the Cu K edge at 9.0 keV) and not seen in the Ti, Zr and Mo spectra,
 and the data article does not say where it comes from. The stated uncertainty is 5 to 9 % (efficiency
 calibration 5 %, statistics 2 to 8 %); 9 % is stored. Provenance row
 `ttb_yield_an2018` in [`data-provenance.md`](data-provenance.md).

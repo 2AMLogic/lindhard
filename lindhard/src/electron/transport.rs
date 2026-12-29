@@ -257,10 +257,13 @@
 //! interaction table the emitted photons are followed with. Per material the
 //! transport holds one [`BremsSampler`], the spectrum summed over the
 //! elements, and the photon interaction data for the target. It refuses a cutoff
-//! below the lowest energy of the photon table (a photon below it could not
-//! be followed) and an element missing from the table, and
-//! [`Transport::run`] refuses a primary whose energy inside the first layer
-//! exceeds the table's highest energy (its photons could exceed it too).
+//! below the lowest energy that the cross-section curves of the target's
+//! elements cover in the table (a photon below it could not be followed; a
+//! scattered photon that falls below it is absorbed on the spot) and an
+//! element missing from the table. A history is refused if the primary's
+//! energy inside its starting layer exceeds the highest energy covered, or if
+//! it emits a photon above that energy (an electron can gain energy at a
+//! potential step or by phonon absorption).
 //!
 //! An electron of kinetic energy `T` above the cutoff generates photons with
 //! `k >= cutoff` at the rate `Σ nᵢ σᵢ(T)`, `σᵢ` the spectrum of element `i`
@@ -330,7 +333,6 @@ use crate::electron::inelastic::InnerShell;
 use crate::electron::phonon::{sample_cos_theta, InsulatorChannels};
 use crate::electron::secondary::{kieft_bosch, kieft_bosch_shell, Outcome, SecondaryModel};
 use crate::geometry::{ExitOutcome, Flight, Geometry, Stack};
-use crate::photon::data::ENERGY_MAX_EV;
 use crate::photon::{BremsSampler, KramersBrems, PhotonMaterials, PhotonSource, PhotonTable};
 use crate::rng::{try_run_particles_range, uniform};
 
@@ -710,24 +712,16 @@ impl<G: Geometry> Transport<G> {
     /// [`Transport::bremsstrahlung`] records it.
     ///
     /// Fails, leaving nothing changed, if the cutoff is below the lowest
-    /// energy of `table` (a photon below it could not be followed) or if an
-    /// element of a material is not in `table`.
+    /// energy that the cross-section curves of the target's elements cover in
+    /// `table` (a photon below it could not be followed) or if an element of a
+    /// material is not in `table`. A history fails, before the photon is
+    /// booked, if it emits one above the highest energy covered (an electron
+    /// can gain energy at a potential step or by phonon absorption).
     pub fn with_bremsstrahlung(
         mut self,
         model: KramersBrems,
         table: &PhotonTable,
     ) -> Result<Self, TransportError> {
-        let min = crate::photon::data::ENERGY_MIN_EV;
-        if model.cutoff_ev() < min {
-            return invalid(
-                "bremsstrahlung cutoff",
-                format!(
-                    "{} eV is below the lowest energy of the photon table ({min} eV): a \
-                     photon below it could not be followed",
-                    model.cutoff_ev()
-                ),
-            );
-        }
         let what = "bremsstrahlung";
         let mut samplers = Vec::with_capacity(self.n_materials());
         for m in 0..self.n_materials() {
@@ -757,6 +751,17 @@ impl<G: Geometry> Transport<G> {
                 what,
                 why: e.to_string(),
             })?;
+        let min = photons.min_energy_ev();
+        if model.cutoff_ev() < min {
+            return invalid(
+                "bremsstrahlung cutoff",
+                format!(
+                    "{} eV is below the lowest energy the photon table covers for this \
+                     target ({min} eV): a photon below it could not be followed",
+                    model.cutoff_ev()
+                ),
+            );
+        }
         self.brems = Some(BremsChannel {
             samplers,
             photons,
@@ -1001,14 +1006,16 @@ impl<G: Geometry> Transport<G> {
         } else {
             primary.energy_ev
         };
-        if self.brems.is_some() && inside > ENERGY_MAX_EV {
-            return invalid(
-                "primary energy",
-                format!(
-                    "{inside} eV inside the starting material exceeds the highest energy of the \
-                     photon table ({ENERGY_MAX_EV} eV): its bremsstrahlung could not be followed"
-                ),
-            );
+        if let Some(max) = self.brems.as_ref().map(|b| b.photons.max_energy_ev()) {
+            if inside > max {
+                return invalid(
+                    "primary energy",
+                    format!(
+                        "{inside} eV inside the starting material exceeds the highest energy the \
+                         photon table covers ({max} eV): its bremsstrahlung could not be followed"
+                    ),
+                );
+            }
         }
         let threshold = self.threshold[material];
         if inside <= threshold {
@@ -1030,11 +1037,11 @@ impl<G: Geometry> Transport<G> {
         let mut pending: Vec<Pending> = Vec::new();
         let fate = match self.enter(tally, rng, &mut st) {
             Some(f) => f,
-            None => self.follow(tally, rng, &mut st, 0, &mut pending),
+            None => self.follow(tally, rng, &mut st, 0, &mut pending)?,
         };
         while let Some((mut s, generation)) = pending.pop() {
             tally.begin_secondary(&s, generation);
-            let f = self.follow(tally, rng, &mut s, generation, &mut pending);
+            let f = self.follow(tally, rng, &mut s, generation, &mut pending)?;
             tally.end_secondary(f);
         }
         tally.end_history(index, fate);
@@ -1124,14 +1131,14 @@ impl<G: Geometry> Transport<G> {
         st: &mut ElectronState,
         generation: u32,
         pending: &mut Vec<Pending>,
-    ) -> Fate {
+    ) -> Result<Fate, TransportError> {
         let mut events = 0u64;
         // Rates and grid positions of the layer's inner-shell channels (an
         // empty Vec does not allocate, so a valence-only run pays nothing).
         let mut shell_rates: Vec<(f64, GridPos)> = Vec::new();
         loop {
             if events >= self.config.max_events {
-                return Fate::EventCap;
+                return Ok(Fate::EventCap);
             }
             let tabs = &self.tables[st.layer];
             let chans = &self.channels[st.layer];
@@ -1179,7 +1186,7 @@ impl<G: Geometry> Transport<G> {
                 }
                 Flight::Clear { .. } if free.is_infinite() => {
                     tally.stopped(st);
-                    return Fate::Trapped;
+                    return Ok(Fate::Trapped);
                 }
                 Flight::Clear { region: end } => {
                     st.region = end;
@@ -1195,8 +1202,8 @@ impl<G: Geometry> Transport<G> {
             // "Bremsstrahlung").
             if exit.is_some() && distance == free && br > 0.0 && br >= total {
                 events += 1;
-                if let Some(fate) = self.emit(tally, rng, st) {
-                    return fate;
+                if let Some(fate) = self.emit(tally, rng, st)? {
+                    return Ok(fate);
                 }
             }
             let Some(exit) = exit else {
@@ -1239,7 +1246,7 @@ impl<G: Geometry> Transport<G> {
                         }
                         if st.energy_ev < threshold {
                             tally.stopped(st);
-                            return Fate::Stopped;
+                            return Ok(Fate::Stopped);
                         }
                     }
                     k @ (2 | 3) => {
@@ -1261,16 +1268,16 @@ impl<G: Geometry> Transport<G> {
                         tally.phonon(st, kind, hw, theta);
                         if st.energy_ev < self.threshold[st.layer] {
                             tally.stopped(st);
-                            return Fate::Stopped;
+                            return Ok(Fate::Stopped);
                         }
                     }
                     4 => {
                         tally.polaron_trapped(st);
-                        return Fate::PolaronTrapped;
+                        return Ok(Fate::PolaronTrapped);
                     }
                     5 => {
-                        if let Some(fate) = self.emit(tally, rng, st) {
-                            return fate;
+                        if let Some(fate) = self.emit(tally, rng, st)? {
+                            return Ok(fate);
                         }
                     }
                     k => {
@@ -1304,7 +1311,7 @@ impl<G: Geometry> Transport<G> {
                         }
                         if st.energy_ev < threshold {
                             tally.stopped(st);
-                            return Fate::Stopped;
+                            return Ok(Fate::Stopped);
                         }
                     }
                 }
@@ -1326,7 +1333,7 @@ impl<G: Geometry> Transport<G> {
                     }
                     Face::Back => {
                         tally.absorbed(st);
-                        return Fate::Absorbed;
+                        return Ok(Fate::Absorbed);
                     }
                 },
             };
@@ -1366,12 +1373,12 @@ impl<G: Geometry> Transport<G> {
                     tally.interface(st, exit.from_region, to);
                     if st.energy_ev < self.threshold[st.layer] {
                         tally.stopped(st);
-                        return Fate::Stopped;
+                        return Ok(Fate::Stopped);
                     }
                 }
                 ExitOutcome::Escape { face, normal } => {
                     tally.escaped_surface(st, face, normal);
-                    return Fate::Escaped(face);
+                    return Ok(Fate::Escaped(face));
                 }
             }
         }
@@ -1406,14 +1413,36 @@ impl<G: Geometry> Transport<G> {
 
     /// Emit one photon at `st.pos`, in `st.region`, and follow it. Returns
     /// the electron's fate if the emission brought it below its stopping
-    /// threshold. Only called with a positive bremsstrahlung rate.
-    fn emit<T, R>(&self, tally: &mut T, rng: &mut R, st: &mut ElectronState) -> Option<Fate>
+    /// threshold. Only called with a positive bremsstrahlung rate. Fails,
+    /// before anything is booked, on a photon above the highest energy the
+    /// photon data cover.
+    fn emit<T, R>(
+        &self,
+        tally: &mut T,
+        rng: &mut R,
+        st: &mut ElectronState,
+    ) -> Result<Option<Fate>, TransportError>
     where
         T: ElectronTally,
         R: Rng,
     {
-        let channel = self.brems.as_ref()?;
-        let photon = channel.samplers[st.layer].sample(rng, st.energy_ev, st.dir)?;
+        let Some(channel) = self.brems.as_ref() else {
+            return Ok(None);
+        };
+        let Some(photon) = channel.samplers[st.layer].sample(rng, st.energy_ev, st.dir) else {
+            return Ok(None);
+        };
+        let max = channel.photons.max_energy_ev();
+        if photon.energy_ev > max {
+            return invalid(
+                "bremsstrahlung photon energy",
+                format!(
+                    "{} eV exceeds the highest energy the photon table covers ({max} eV): \
+                     the electron gained energy above it",
+                    photon.energy_ev
+                ),
+            );
+        }
         st.energy_ev -= photon.energy_ev;
         let outcome = match channel.photons.trace_from(
             &self.geometry,
@@ -1455,9 +1484,9 @@ impl<G: Geometry> Transport<G> {
         );
         if st.energy_ev < self.threshold[st.layer] {
             tally.stopped(st);
-            return Some(Fate::Stopped);
+            return Ok(Some(Fate::Stopped));
         }
-        None
+        Ok(None)
     }
 }
 
