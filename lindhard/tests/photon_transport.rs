@@ -103,6 +103,26 @@ fn copper_narrow_beam_600_kev() {
 }
 
 #[test]
+fn photon_history_remains_usable_as_a_run_particles_callback() {
+    use lindhard::rng::run_particles;
+
+    let table = PhotonTable::standard();
+    let stack = Stack::new(vec![(element(74, 19_250.0), 10.0e-6)], None).unwrap();
+    let transport = PhotonTransport::new(&stack, &table).unwrap();
+    let source = PhotonSource::beam(10_000.0);
+    let tally = run_particles(
+        23,
+        1024,
+        128,
+        || PhotonTally::new(stack.n_regions()),
+        |acc, rng, _| transport.history(&source, rng, acc),
+        |acc, chunk| acc.merge(chunk),
+    );
+    assert_eq!(tally.n_histories, 1024);
+    assert!(tally.n_photoelectric > tally.front.n + tally.back.n);
+}
+
+#[test]
 fn energy_balance_closes_in_a_thick_multilayer_target() {
     let table = PhotonTable::standard();
     let stack = Stack::new(

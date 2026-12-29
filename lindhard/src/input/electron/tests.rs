@@ -80,6 +80,35 @@ fn resolves_and_echoes_defaults() {
 }
 
 #[test]
+fn bremsstrahlung_cutoff_warning_accounts_for_entry_potential() {
+    let d = dir_with_elf("brems-cutoff");
+    let text = format!("{GOOD}\n[electron.bremsstrahlung]\ncutoff_ev = 1000.0\n");
+    let warns = |text: &str| {
+        resolve(&d, text)
+            .unwrap()
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("electron.bremsstrahlung.cutoff_ev:"))
+    };
+    assert!(warns(&text));
+
+    let band = r#"band = { kind = "metal", fermi_ev = 5.0, work_function_ev = 4.0, provenance = "synthetic test band" }"#;
+    let barrier = text
+        .replace(
+            "cutoff_ev = 20.0",
+            "cutoff_ev = 20.0\nboundary = \"step-barrier\"",
+        )
+        .replace(
+            "optical_elf = \"elf.toml\"",
+            &format!("optical_elf = \"elf.toml\"\n{band}"),
+        );
+    assert!(!warns(&barrier));
+    assert!(warns(
+        &barrier.replace("cutoff_ev = 1000.0", "cutoff_ev = 1009.0")
+    ));
+}
+
+#[test]
 fn data_without_provenance_is_refused() {
     let d = dir("noprov");
     std::fs::write(d.join("elf.toml"), ELF.replace("synthetic test ELF", " ")).unwrap();

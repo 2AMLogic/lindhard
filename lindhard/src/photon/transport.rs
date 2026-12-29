@@ -175,7 +175,10 @@ pub struct PhotonTransport<'a> {
 impl PhotonMaterials {
     /// The data of the materials of `geometry` from `table`; every element of
     /// every material must be in the table.
-    pub(crate) fn new(geometry: &dyn Geometry, table: &PhotonTable) -> Result<Self, PhotonTransportError> {
+    pub(crate) fn new(
+        geometry: &dyn Geometry,
+        table: &PhotonTable,
+    ) -> Result<Self, PhotonTransportError> {
         let mut coherent: Vec<Option<CoherentSampler>> = vec![None; usize::from(Z_MAX) + 1];
         let mut materials = Vec::with_capacity(geometry.n_materials());
         for m in 0..geometry.n_materials() {
@@ -199,13 +202,13 @@ impl PhotonMaterials {
     }
 
     /// Number of materials.
-    pub fn n_materials(&self) -> usize {
+    fn n_materials(&self) -> usize {
         self.materials.len()
     }
 
     /// Macroscopic cross sections of material `index` at `energy_ev`:
     /// `(photoelectric, incoherent, coherent)`, 1/m.
-    pub fn macroscopic_cross_sections(&self, index: usize, energy_ev: f64) -> [f64; 3] {
+    fn macroscopic_cross_sections(&self, index: usize, energy_ev: f64) -> [f64; 3] {
         let mut s = [0.0; 3];
         for (n, a) in &self.materials[index].elements {
             s[0] += n * a.photoelectric.eval(energy_ev);
@@ -216,7 +219,7 @@ impl PhotonMaterials {
     }
 
     /// Total linear attenuation coefficient of material `index`, 1/m.
-    pub fn attenuation_coefficient(&self, index: usize, energy_ev: f64) -> f64 {
+    fn attenuation_coefficient(&self, index: usize, energy_ev: f64) -> f64 {
         self.materials[index].sigma_total(energy_ev)
     }
 

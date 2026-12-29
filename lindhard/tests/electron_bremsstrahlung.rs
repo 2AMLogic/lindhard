@@ -524,6 +524,34 @@ fn a_radiation_only_flight_emits_at_its_free_path_or_crosses_an_earlier_interfac
 }
 
 #[test]
+fn an_emission_at_an_interface_consumes_the_event_budget() {
+    use lindhard::electron::transport::Fate;
+
+    let mut config = TransportConfig::new(50.0);
+    config.max_events = 1;
+    let first_emission = |stack| {
+        let t = radiation_only(stack, config);
+        let mut seen = Recorder::default();
+        let mut rng = lindhard::rng::stream(23, 1);
+        let fate = t
+            .history(&mut seen, &mut rng, 1, &Primary::normal(9000.0))
+            .unwrap();
+        assert_eq!(fate, Fate::EventCap);
+        assert_eq!(seen.photons.len(), 1);
+        let emission = seen.photons.pop().unwrap();
+        assert!(emission.after.energy_ev > CUTOFF);
+        emission
+    };
+
+    let homogeneous = first_emission(Stack::semi_infinite(silicon()));
+    let interface = homogeneous.photon.position[0];
+    let layered = Stack::new(vec![(silicon(), interface)], Some(silicon())).unwrap();
+    let coincident = first_emission(layered);
+    assert_eq!(coincident.after.layer, 0);
+    assert_eq!(coincident.photon.position, homogeneous.photon.position);
+}
+
+#[test]
 fn first_radiative_event_stops_each_primary_at_the_sampled_position() {
     use lindhard::electron::transport::Fate;
     for max_events in [1, 100] {

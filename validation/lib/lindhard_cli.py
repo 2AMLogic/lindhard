@@ -121,7 +121,7 @@ _OPTIONAL_OUTPUTS = {
         "electron_charge_cartesian.csv", "electron_charge_cylindrical.csv",
         "electron_psf_profile.csv", "electron_psf_parameters.csv",
         "electron_depth_dose.csv", "electron_interface_transmission.csv",
-        "electron_exposure_histogram.csv", "damage_export.csv",
+        "electron_exposure_histogram.csv", "electron_photon_spectra.csv", "damage_export.csv",
     ),
 }
 
