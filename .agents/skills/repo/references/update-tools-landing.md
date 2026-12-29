@@ -28,7 +28,25 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
 
    ```bash
    [ "$(git -C "$PLAN" rev-parse HEAD)" = "$LAND_BASE" ] || { echo "ERROR: the updater moved the private worktree's head." >&2; exit 1; }
-   git -C "$PLAN" add -A || exit 1
+   case "<tool>:${PLAN_REINSTALL:-0}" in
+     [Ll][Oo][Oo][Mm]:0)
+       # Stage only Loom's own path list. Its worktree can hold other files
+       # (for example from a checkout hook) that must never enter Git or the
+       # review diff. No list means Loom withheld it: stop.
+       stage_prefix='git --literal-pathspecs add -- '
+       stage_line=$(sed -n "s/^ *\($stage_prefix.*\)\$/\1/p" "$plan_dir/apply") || exit 1
+       if [ -n "$stage_line" ]; then
+         # Loom prints the paths %q-quoted, so eval restores each argument.
+         eval "stage_paths=(${stage_line#"$stage_prefix"})" || exit 1
+         git -C "$PLAN" --literal-pathspecs add -- "${stage_paths[@]}" || exit 1
+       elif ! grep -qx ' *(no resync output to commit)' "$plan_dir/apply"; then
+         echo "ERROR: Loom gave no staging list. Inspect $PLAN; nothing was captured or delivered." >&2
+         exit 1
+       fi
+       git -C "$PLAN" status --porcelain --untracked-files=all |
+         sed -n 's/^.[^ ] /not delivered (outside Loom staging list): /p' ;;
+     *) git -C "$PLAN" add -A || exit 1 ;;
+   esac
    UPDATE_TREE=$(git -C "$PLAN" write-tree) || exit 1
    PLAN_FILES=$(mktemp -d) || exit 1
    git -C "$PLAN" diff --no-renames --name-only -z --output="$PLAN_FILES/paths" \
@@ -76,10 +94,11 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
 3. **Commit + land on the checkout step 4 selected — without ever committing
    straight to the default branch.**
 
-   Delivery is the only step that writes to `$LAND`, and Git refuses it
-   rather than overwrite a conflicting local edit. The three committing shapes
-   create the commit in a private worktree from the reviewed tree, then
-   fast-forward the selected branch to it. `--no-commit` applies the saved
+   Delivery is the only step that writes to `$LAND`. The three committing
+   shapes create the commit in a private worktree from the reviewed tree, then
+   fast-forward the selected branch to it. They refuse when any update path has
+   a staged or unstaged change, including a deletion, which a fast-forward
+   would silently undo. `--no-commit` runs this step too: it applies the saved
    patch to the working tree and leaves the index alone. Either way, unrelated
    edits and staged work stay as they were.
 
@@ -91,12 +110,19 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
        [ "$(git -C "$LAND" symbolic-ref --quiet HEAD || :)" = "$LAND_REF" ]
    }
    check_delivery() {
-     local flags
+     local flags dirty
      same_landing_checkout || { echo "ERROR: landing branch changed during the update." >&2; return 1; }
      [ "${#UPDATE_PATHS[@]}" -gt 0 ] || return 0
      flags=$(git --literal-pathspecs -C "$LAND" ls-files -v -- "${UPDATE_PATHS[@]}") || return 1
      if grep -Eq '^[a-zS] ' <<< "$flags"; then
        echo "ERROR: Git may hide local edits on an assume-unchanged or skip-worktree path." >&2
+       return 1
+     fi
+     [ "$LAND_SHAPE" != "uncommitted" ] || return 0
+     dirty=$(git --literal-pathspecs -C "$LAND" status --porcelain --untracked-files=all -- "${UPDATE_PATHS[@]}") || return 1
+     if [ -n "$dirty" ]; then
+       printf 'ERROR: Fast-forward refused: local changes on update paths:\n%s\nUpdate saved in %s\n' \
+         "$dirty" "$PLAN_FILES/update.patch" >&2
        return 1
      fi
    }
@@ -154,7 +180,10 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
        [ "$(git -C "$LAND" symbolic-ref --quiet HEAD)" = "$LAND_REF" ] &&
          [ "$(git -C "$LAND" rev-parse --verify "$LAND_REF")" = "$commit" ] ||
          { echo "ERROR: $LAND_REF is not at reviewed commit $commit, which is in $review_wt." >&2; exit 1; }
-       git -C "$LAND" worktree remove "$review_wt" && rmdir "$review_dir" || exit 1
+       # The commit is verified, so leftover files (a checkout hook's, say) only
+      # keep the scratch worktree around. Never force its removal.
+      git -C "$LAND" worktree remove "$review_wt" && rmdir "$review_dir" ||
+        echo "NOTE: landed; kept $review_wt for inspection." >&2
        if [ "$LAND_SHAPE" = "tooling" ]; then
          echo "Landed on '$BRANCH' in $LAND instead of '$CUR' ($PROTECTION_SOURCE)."
        else
@@ -189,7 +218,8 @@ Companion to `commands/repo/update-tools.md` (steps 4–5). Read item 1 in step 
 
 4. **Report** the resulting commit (`git -C "$LAND" log --oneline -1`), the
    flagged-set outcome from item 2, which `$LAND_SHAPE` was taken and why
-   (`default` / `feature` / `tooling` — on `tooling`, quote
+   (`uncommitted` — no commit; the patch is in the working tree for review;
+   `default` / `feature` / `tooling` — on `tooling`, quote
    `$PROTECTION_SOURCE` as the detector set it, e.g. "ruleset rule(s):
    pull_request", and name `$BRANCH`, the branch actually landed on, which
    the `worktree.sh` path `feature/`-prefixes), and — for the two shapes that

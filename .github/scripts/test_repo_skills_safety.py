@@ -116,7 +116,8 @@ class UpdateToolsTests(GitFixture):
         self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
 
     def run_recipe(self, force=False, issue="", no_commit=False,
-                   after_preview="", after_apply="", after_review="", reinstall=False):
+                   after_preview="", after_apply="", after_review="", reinstall=False,
+                   tool="demo"):
         update = CLAUDE / "references/update-tools-update.md"
         landing = CLAUDE / "references/update-tools-landing.md"
         apply = (bash_block(update, '--confirm-reinstall "$PLAN"')
@@ -143,7 +144,7 @@ class UpdateToolsTests(GitFixture):
             "<this-repo>": str(self.repo),
             "<source>": str(self.source),
             "<tool-root>": ".loom",
-            "<tool>": "demo",
+            "<tool>": tool,
             "<old>": "1",
             "<new>": "2",
         }.items():
@@ -191,6 +192,75 @@ class UpdateToolsTests(GitFixture):
         self.write(".loom/scripts/worktree.sh",
                    "#!/usr/bin/env bash\n"
                    f"printf '%s\\n' {shlex.quote(payload)}\n").chmod(0o755)
+
+    def use_loom_updater(self, stage=True):
+        """A stand-in for Loom's --output mode and its staging recipe, plus a
+        post-checkout hook that leaves a file in every new worktree."""
+        recipe = (
+            "  printf '    git --literal-pathspecs add --'; printf ' %q' .loom/VERSION; echo\n"
+            if stage else "  echo 'WARN: Commit recipe withheld.'\n")
+        self.updater.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [ "$1" = "--dry-run" ]; then exit 2; fi\n'
+            'git worktree add -q --detach "$2" "$4" || exit 1\n'
+            "printf '2\\n' > \"$2/.loom/VERSION\"\n" + recipe)
+        self.git("commit", "-qam", "loom updater fixture")
+        self.base = self.head()
+        hook = self.repo / ".git/hooks/post-checkout"
+        hook.write_text("#!/usr/bin/env bash\necho private > checkout-notes.txt\n")
+        hook.chmod(0o755)
+
+    def test_loom_capture_stages_only_the_updater_list(self):
+        self.use_loom_updater()
+        result = self.run_recipe(tool="Loom")
+        self.assert_succeeded(result)
+        self.assertEqual(self.git("show", "--format=", "--name-only", "HEAD"), ".loom/VERSION")
+        self.assertNotIn("+private", result.stdout)
+        self.assertIn("outside Loom staging list): checkout-notes.txt", result.stdout)
+
+    def test_loom_withheld_staging_list_stops_capture(self):
+        self.use_loom_updater(stage=False)
+        result = self.run_recipe(tool="Loom")
+        self.assert_stopped(result, "Loom gave no staging list")
+        self.assertNotIn("+private", result.stdout)
+
+    def check_deletion_survives(self, command, branch=None):
+        if branch:
+            self.git("switch", branch)
+        result = self.run_recipe(after_apply=command)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("local changes on update paths", result.stderr)
+        self.assertEqual(self.head(), self.base)
+        self.assertFalse((self.repo / ".loom/VERSION").exists())
+
+    def test_unstaged_deletion_survives(self):
+        (self.repo / ".loom/VERSION").unlink()
+        self.check_deletion_survives("", branch="main")
+
+    def test_staged_deletion_survives(self):
+        self.git("rm", "-q", ".loom/VERSION")
+        self.check_deletion_survives("")
+
+    def test_rename_during_update_survives(self):
+        source = shlex.quote(str(self.repo / ".loom/VERSION"))
+        self.check_deletion_survives(f"mv {source} {source}.draft")
+        self.assertEqual((self.repo / ".loom/VERSION.draft").read_text(), "1\n")
+
+    def test_deletion_survives_no_commit(self):
+        (self.repo / ".loom/VERSION").unlink()
+        result = self.run_recipe(no_commit=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Delivery refused", result.stderr)
+        self.assertFalse((self.repo / ".loom/VERSION").exists())
+
+    def test_no_commit_is_documented_as_delivering(self):
+        for path in (ROOT / ".claude/commands/repo/update-tools.md",
+                     ROOT / ".agents/skills/repo-update-tools/SKILL.md",
+                     CLAUDE / "references/update-tools-update.md"):
+            text = " ".join(path.read_text().split())
+            self.assertNotIn("to skip this step", text, path)
+            self.assertNotIn("step 5 is skipped", text, path)
+            self.assertIn("applies the patch", text, path)
 
     def test_installed_mirrors_agree(self):
         for name in ("update-tools-update.md", "update-tools-landing.md"):

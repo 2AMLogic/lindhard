@@ -140,7 +140,7 @@ it selects nothing:
 
 ```bash
 # Select the destination and discard any preceding tool's plan.
-unset UPDATE_PATHS UPDATE_TREE PLAN_FILES PLAN
+unset UPDATE_PATHS UPDATE_TREE PLAN_FILES PLAN PLAN_REINSTALL
 LAND="<this-repo>"
 if [ "${NO_COMMIT:-0}" = "1" ]; then
   LAND_SHAPE="uncommitted"        # --no-commit / --stage-only: nothing is landed
@@ -234,8 +234,9 @@ fi
 The four shapes, and what each means for the rest of the run:
 
 - **`uncommitted`** — `--no-commit` / `--stage-only`. Nothing is landed, so
-  there is nothing to select: the update is applied in `<this-repo>` and step 5
-  is skipped, exactly as before.
+  there is no branch to select: the update is captured in a private worktree,
+  and step 5 reviews it and applies the patch to `<this-repo>`'s working tree,
+  then stops without committing.
 - **`feature`** — on a feature branch, and no `--branch`. The update is applied
   and committed right there, on the current branch.
 - **`tooling`** — the default branch is protected, or `--branch` was passed from
@@ -284,7 +285,12 @@ its target itself, so it runs from `$LAND` with `--output`:
 
 ```bash
 case "<tool>" in    # apply after the confirmation
-  [Ll][Oo][Oo][Mm]) ( cd "$LAND" && "$LAND/.loom/scripts/resync-installed.sh" "${resync_options[@]}" ) || exit 1 ;;
+  [Ll][Oo][Oo][Mm])
+    # Keep the output: the capture step reads Loom's staging list from it.
+    apply_rc=0
+    ( cd "$LAND" && "$LAND/.loom/scripts/resync-installed.sh" "${resync_options[@]}" ) > "$plan_dir/apply" || apply_rc=$?
+    cat "$plan_dir/apply"
+    [ "$apply_rc" -eq 0 ] || exit 1 ;;
   *) ( cd "$PLAN" && "$PLAN/<tool-root>/scripts/resync-installed.sh" ) || exit 1 ;;
 esac
 # Installer-only tools run the same way, with $PLAN as the destination:
@@ -525,6 +531,10 @@ available as a middle option the way it is for the other three tools):
 # Destructive — uninstalls the existing Loom payload before writing the new version.
 # Inventory and back up project-owned Loom hooks, scripts, and agent configuration first.
 [ -e "$PLAN/.git" ] || git -C "$LAND" worktree add --detach "$PLAN" "$LAND_BASE" || exit 1
+# The installer prints no staging list, so it must start from a clean worktree.
+reinstall_status=$(git -C "$PLAN" status --porcelain --untracked-files=all) || exit 1
+[ -z "$reinstall_status" ] || { echo "Private worktree is not clean; remove it and retry." >&2; exit 1; }
+PLAN_REINSTALL=1
 ( cd "$PLAN" && "<source>/install.sh" --quick -y --confirm-reinstall "$PLAN" ) || exit 1
 ```
 

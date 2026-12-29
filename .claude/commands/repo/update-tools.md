@@ -272,8 +272,9 @@ when the default branch turns out to be PR-protected, or `--branch` was
 passed: pushing *that* branch (never the default branch itself) to open a PR
 is the only way to land anything there at all, and even then only on explicit
 operator confirmation. Pass `--no-commit` (alias
-`--stage-only`) to skip this step and leave the working-tree changes
-uncommitted for manual review instead (the old behavior).
+`--stage-only`) to leave the changes uncommitted for manual review. This step
+still runs: it reviews the captured output and applies the patch to the working
+tree, then stops before committing (items 1–2 and the patch delivery in item 3).
 
 Land each tool's bump as its own commit, **in the landing checkout `$LAND`
 that step 4 selected**:
@@ -285,7 +286,8 @@ that step 4 selected**:
    chose *apply and re-patch*, verify that the captured tree includes the
    agreed correction. Stop before landing if it is missing.
 3. **Commit + land on the checkout step 4 selected — without ever committing
-   straight to the default branch.** Build the commit from the frozen tree in
+   straight to the default branch.** With `--no-commit`, apply the saved patch
+   to the working tree, leave the index alone and stop: no commit. Otherwise build the commit from the frozen tree in
    a private worktree and fast-forward the selected branch for all three
    committing shapes (`default`, `feature` and `tooling`). **Loom's commit subject
    is not negotiable**: `chore(loom): resync installed Loom to v<new>`; every
