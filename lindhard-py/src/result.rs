@@ -580,8 +580,8 @@ impl RunResult {
     fn __repr__(&self) -> String {
         let s = &self.sim.tally.summary;
         format!(
-            "RunResult({} ions: {} stopped, {} backscattered, {} transmitted, {} sputtered)",
-            s.histories, s.primaries_stopped, s.backscattered, s.transmitted, s.sputtered
+            "RunResult({} ions: {} stopped, {} backscattered, {} transmitted, {} lateral, {} sputtered)",
+            s.histories, s.primaries_stopped, s.backscattered, s.transmitted, s.lateral, s.sputtered
         )
     }
 }

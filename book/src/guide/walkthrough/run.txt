@@ -1,1 +1,1 @@
-10000 ions: 9440 stopped, 560 backscattered, 0 transmitted, 2549 sputtered atoms; wrote out/b_5keV_si
+10000 ions: 9440 stopped, 560 backscattered, 0 transmitted, 0 lateral, 2549 sputtered atoms; wrote out/b_5keV_si

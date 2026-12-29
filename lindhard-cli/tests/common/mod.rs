@@ -141,3 +141,32 @@ pub(crate) fn summary(r: &lindhard::input::Resolved, s: &Simulation) -> Value {
     v.as_object_mut().unwrap().remove("run");
     v
 }
+
+/// The terms of `results.energy_budget_ev_per_ion` add up to `incident`,
+/// within the run's largest per-history residual and rounding (#1121).
+pub(crate) fn assert_budget_closes(summary: &Value) {
+    let b = &summary["results"]["energy_budget_ev_per_ion"];
+    let term = |k: &str| {
+        b[k].as_f64()
+            .unwrap_or_else(|| panic!("{k} is not a number: {b}"))
+    };
+    let sum: f64 = [
+        "electronic_nonlocal",
+        "electronic_local",
+        "lattice",
+        "surface_barrier",
+        "backscattered",
+        "sputtered",
+        "transmitted",
+        "lateral",
+        "rest",
+    ]
+    .iter()
+    .map(|k| term(k))
+    .sum();
+    let gap = (sum - term("incident")).abs() / term("incident");
+    assert!(
+        gap <= term("max_relative_residual") + 1e-12,
+        "relative gap {gap}: {b}"
+    );
+}
