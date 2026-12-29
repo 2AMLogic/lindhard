@@ -132,9 +132,23 @@ pub enum PhotonChannel {
 #[derive(Debug, Clone)]
 struct MaterialPhotonData {
     elements: Vec<(f64, AtomPhotonData)>,
+    /// An element the table lacks; only a material no region uses can have one.
+    missing: Option<u8>,
 }
 
 impl MaterialPhotonData {
+    /// The elements, for a material query.
+    ///
+    /// # Panics
+    ///
+    /// If the table lacks one of them: a partial sum would be wrong.
+    fn queried(&self) -> &[(f64, AtomPhotonData)] {
+        if let Some(z) = self.missing {
+            panic!("the photon table has no data for element Z = {z}");
+        }
+        &self.elements
+    }
+
     /// Macroscopic total cross section, 1/m.
     fn sigma_total(&self, e_ev: f64) -> f64 {
         self.elements
@@ -183,7 +197,8 @@ pub struct PhotonTransport<'a> {
 impl PhotonMaterials {
     /// The data of the materials of `geometry` from `table`; every element of
     /// every material that fills a region must be in the table. A material no
-    /// region uses needs no data and does not narrow the covered interval.
+    /// region uses needs no data and does not narrow the covered interval,
+    /// but the data the table has for it are kept for material queries.
     pub(crate) fn new(
         geometry: &dyn Geometry,
         table: &PhotonTable,
@@ -198,8 +213,8 @@ impl PhotonMaterials {
         for (m, &used) in used.iter().enumerate() {
             let mat = geometry.material(m);
             let mut elements = Vec::new();
-            // An unused material keeps its index, with no data.
-            for c in mat.components().iter().filter(|_| used) {
+            let mut missing = None;
+            for c in mat.components() {
                 let z = c.z();
                 // An element of zero number density contributes nothing: it
                 // needs no data and does not narrow the covered interval.
@@ -207,19 +222,25 @@ impl PhotonMaterials {
                 if n == 0.0 {
                     continue;
                 }
-                let atom = table
-                    .atom(z)
-                    .ok_or(PhotonTransportError::MissingElement { z })?;
-                for curve in [&atom.photoelectric, &atom.incoherent, &atom.coherent] {
-                    let x = curve.x();
-                    min_ev = min_ev.max(x[0]);
-                    max_ev = max_ev.min(x[x.len() - 1]);
+                let Some(atom) = table.atom(z) else {
+                    if used {
+                        return Err(PhotonTransportError::MissingElement { z });
+                    }
+                    missing = Some(z);
+                    continue;
+                };
+                if used {
+                    for curve in [&atom.photoelectric, &atom.incoherent, &atom.coherent] {
+                        let x = curve.x();
+                        min_ev = min_ev.max(x[0]);
+                        max_ev = max_ev.min(x[x.len() - 1]);
+                    }
+                    coherent[usize::from(z)]
+                        .get_or_insert_with(|| CoherentSampler::new(&atom.form_factor));
                 }
-                coherent[usize::from(z)]
-                    .get_or_insert_with(|| CoherentSampler::new(&atom.form_factor));
                 elements.push((n, atom.clone()));
             }
-            materials.push(MaterialPhotonData { elements });
+            materials.push(MaterialPhotonData { elements, missing });
         }
         Ok(Self {
             materials,
@@ -251,7 +272,7 @@ impl PhotonMaterials {
     /// `(photoelectric, incoherent, coherent)`, 1/m.
     fn macroscopic_cross_sections(&self, index: usize, energy_ev: f64) -> [f64; 3] {
         let mut s = [0.0; 3];
-        for (n, a) in &self.materials[index].elements {
+        for (n, a) in self.materials[index].queried() {
             s[0] += n * a.photoelectric.eval(energy_ev);
             s[1] += n * a.incoherent.eval(energy_ev);
             s[2] += n * a.coherent.eval(energy_ev);
@@ -261,7 +282,9 @@ impl PhotonMaterials {
 
     /// Total linear attenuation coefficient of material `index`, 1/m.
     fn attenuation_coefficient(&self, index: usize, energy_ev: f64) -> f64 {
-        self.materials[index].sigma_total(energy_ev)
+        let material = &self.materials[index];
+        material.queried();
+        material.sigma_total(energy_ev)
     }
 
     /// Follow one photon from `source` to its end through `geometry` and
@@ -459,12 +482,23 @@ impl<'a> PhotonTransport<'a> {
     }
 
     /// Macroscopic cross sections of material `index` at `energy_ev`:
-    /// `(photoelectric, incoherent, coherent)`, 1/m.
+    /// `(photoelectric, incoherent, coherent)`, 1/m. The material need not
+    /// fill a region.
+    ///
+    /// # Panics
+    ///
+    /// If `index` is out of range, or the table lacks an element of the
+    /// material (possible only for a material no region uses).
     pub fn macroscopic_cross_sections(&self, index: usize, energy_ev: f64) -> [f64; 3] {
         self.materials.macroscopic_cross_sections(index, energy_ev)
     }
 
-    /// Total linear attenuation coefficient of material `index`, 1/m.
+    /// Total linear attenuation coefficient of material `index`, 1/m. The
+    /// material need not fill a region.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::macroscopic_cross_sections`].
     pub fn attenuation_coefficient(&self, index: usize, energy_ev: f64) -> f64 {
         self.materials.attenuation_coefficient(index, energy_ev)
     }

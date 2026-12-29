@@ -389,6 +389,15 @@ class Results(unittest.TestCase):
             self.assertEqual(published.read_bytes(), original)
             self.assertEqual(json.loads(scratch.read_text())["runs"], [row])
 
+    def test_a_result_without_a_dataset_point_is_rejected(self):
+        data = bs.load_results()
+        data["runs"].append(dict(data["runs"][0], target="W", ratio=1.0))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RESULTS", Path(tmp) / "results.json"):
+            bs.RESULTS.write_text(json.dumps(data))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(bs.check(bs.load_datasets()), 1)
+            self.assertIn("unexpected result for W", err.getvalue())
+
     def test_a_perfect_match_must_follow_from_the_accepted_energy(self):
         data = bs.load_results()
         row = data["runs"][0]

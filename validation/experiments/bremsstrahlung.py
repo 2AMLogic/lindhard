@@ -409,7 +409,11 @@ def check(datasets: list[dict]) -> int:
         print("error: the comparison requires one lindhard build", file=sys.stderr)
         return 1
     failed = False
-    for p in runnable_points(datasets):
+    points = runnable_points(datasets)
+    for target, energy_ev in sorted(set(have) - {(p["target"], p["energy_ev"]) for p in points}):
+        print(f"error: unexpected result for {target} at {energy_ev} eV", file=sys.stderr)
+        failed = True
+    for p in points:
         r = have.get((p["target"], p["energy_ev"]))
         if r is None:
             print(f"error: no result for {p['target']} at {p['energy_ev']} eV", file=sys.stderr)

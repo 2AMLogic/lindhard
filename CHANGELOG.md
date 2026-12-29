@@ -18,11 +18,14 @@ the crates use [Semantic Versioning](https://semver.org/) (`lindhard` and
 - Python: a `Crystal` class for the `[[crystal]]` table, and a `crystal` argument and property on `Run`, so a crystalline-target run (a tilt or wafer-rotation scan, say) no longer has to start from TOML text. Example: `examples/python/crystal_tilt_scan.py` (#1081).
 - The fourth fate of a primary, `lateral`, is recorded: `ions.csv` `fate` and Python's `lindhard.FATE_NAMES` (4 entries: `stopped`, `backscattered`, `transmitted`, `lateral`) include `lateral`, a primary that leaves a `[[target.solids]]` target through a side face. It has been written since 0.0.1, but no release note named it. `docs/cli.md` lists it with the state its row holds, and a CLI test pins it on the masked example narrowed to ±5 nm in `y` and `z` (#121).
 
+### Changed
+
+- **Breaking for library callers** (the bremsstrahlung channel): `PhotonTransportError::EnergyOutOfRange` gains `min_ev` and `max_ev`; `ElectronReport`, `ElectronEnergyBudget`, `ElectronTallyConfig`, `RunMetadata`, `SummaryTally`, `ElectronSpec`, `ElectronTallySpec` and `ResolvedElectron` gain fields, so struct literals and exhaustive patterns need them; `ElectronAssemblyError` and `ElectronTallyError` gain variants.
+
 ## [0.1.0] - 2026-12-24
 
 ### Changed
 
-- **Breaking for library callers** (the bremsstrahlung channel): `PhotonTransportError::EnergyOutOfRange` gains `min_ev` and `max_ev`; `ElectronReport`, `ElectronEnergyBudget`, `ElectronTallyConfig`, `RunMetadata`, `SummaryTally`, `ElectronSpec`, `ElectronTallySpec` and `ResolvedElectron` gain fields, so struct literals and exhaustive patterns need them; `ElectronAssemblyError` and `ElectronTallyError` gain variants.
 - **Breaking for library callers**: `BcaTally::lattice` takes the generation of the particle whose collision left the energy in the lattice, after the kind and the energy (0 for the beam particle, the displacing particle's generation for the binding energy of a recoil). Every implementor of the public trait adds the parameter; the energy budget and every histogram of the built-in tallies are unchanged (#1048).
 
 ### Added

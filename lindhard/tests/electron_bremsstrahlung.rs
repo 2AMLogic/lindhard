@@ -964,6 +964,32 @@ fn a_material_no_voxel_uses_changes_no_photon() {
 }
 
 #[test]
+fn an_unused_material_keeps_its_cross_sections() {
+    let table = PhotonTable::standard();
+    let aluminium = Material::from_atom_fractions(&[(13, 1.0)], Some(2699.0)).unwrap();
+    let query = |cell: u32, table: &PhotonTable| {
+        let palette = vec![silicon(), aluminium.clone()];
+        let faces = [Boundary::Vacuum; 3];
+        let grid = VoxelGrid::new(palette, [1; 3], [1.0e-3; 3], vec![cell], faces).unwrap();
+        let tr = PhotonTransport::new(&grid, table).unwrap();
+        (
+            tr.attenuation_coefficient(1, 1.0e4),
+            tr.macroscopic_cross_sections(1, 1.0e4),
+        )
+    };
+    let used = query(1, &table);
+    assert!(used.0 > 0.0 && used.1.iter().all(|&v| v > 0.0));
+    assert_eq!(query(0, &table), used);
+    // Without data for the unused material, transport is set up but a query of
+    // that material panics instead of returning a partial sum.
+    let si_only = PhotonTable::new("Si", vec![table.atom(14).unwrap().clone()]).unwrap();
+    let message = std::panic::catch_unwind(|| query(0, &si_only)).unwrap_err();
+    assert!(message
+        .downcast_ref::<String>()
+        .is_some_and(|m| m.contains("no data for element Z = 13")));
+}
+
+#[test]
 fn an_element_of_zero_fraction_changes_no_photon() {
     let mut al = PhotonTable::standard().atom(13).unwrap().clone();
     let x = vec![1.0e4, 2.5e4];
