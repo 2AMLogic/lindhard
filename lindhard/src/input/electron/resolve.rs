@@ -31,6 +31,8 @@ use crate::tally::{
 use super::resolved::*;
 use super::schema::*;
 
+type FileReader<'a> = dyn Fn(&str, &str) -> Result<(String, super::DataFile), InputError> + 'a;
+
 const NM: f64 = 1e-9;
 
 /// XORed into the run seed for the exposure tally's landing-offset stream.
@@ -532,6 +534,24 @@ impl ElectronInput {
     /// `base_dir`, the input file's directory) and build the engine's
     /// inputs. Errors name the offending key.
     pub fn resolve_in(&self, base_dir: &Path) -> Result<ResolvedElectron, InputError> {
+        self.resolve_using(&|field, path| read_data_file(base_dir, field, path))
+    }
+
+    /// Resolve file references by their exact input names using supplied bytes.
+    /// Applies the same UTF-8, provenance and physics validation as disk inputs.
+    pub fn resolve_with_files(
+        &self,
+        files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<ResolvedElectron, InputError> {
+        self.resolve_using(&|field, path| {
+            let bytes = files
+                .get(path)
+                .ok_or_else(|| invalid(field, format!("missing data file {path:?}")))?;
+            crate::input::data_file::decode_data_file(field, path, path.into(), bytes.clone())
+        })
+    }
+
+    fn resolve_using(&self, read_file: &FileReader<'_>) -> Result<ResolvedElectron, InputError> {
         let mut warnings = Vec::new();
         let e = &self.electron;
         let mut echo = self.clone();
@@ -553,7 +573,7 @@ impl ElectronInput {
         let (target, layers, fields) = self.resolve_target()?;
 
         let (materials, layer_material) =
-            self.resolve_layer_materials(base_dir, &layers, &fields, needs_bands, &mut warnings)?;
+            self.resolve_layer_materials(read_file, &layers, &fields, needs_bands, &mut warnings)?;
 
         let elastic = resolve_elastic(&e.elastic, &layers)?;
 
@@ -651,7 +671,7 @@ impl ElectronInput {
     /// the materials and, for each layer, the index of its material.
     fn resolve_layer_materials(
         &self,
-        base_dir: &Path,
+        read_file: &FileReader<'_>,
         layers: &[ResolvedLayer],
         fields: &[String],
         needs_bands: bool,
@@ -685,7 +705,7 @@ impl ElectronInput {
                 )
             })?;
             materials.push(self.resolve_electron_material(
-                base_dir,
+                read_file,
                 &mfield,
                 name,
                 &l.material,
@@ -964,7 +984,7 @@ impl ElectronInput {
 
     fn resolve_electron_material(
         &self,
-        base_dir: &Path,
+        read_file: &FileReader<'_>,
         field: &str,
         name: &str,
         material: &Material,
@@ -972,7 +992,7 @@ impl ElectronInput {
         needs_bands: bool,
     ) -> Result<ResolvedElectronMaterial, InputError> {
         let ef = format!("{field}.optical_elf");
-        let (text, file) = read_data_file(base_dir, &ef, &spec.optical_elf)?;
+        let (text, file) = read_file(&ef, &spec.optical_elf)?;
         // The loader refuses a missing or blank provenance.
         let optical_elf = OpticalElf::from_toml_str(&text)
             .map_err(|err| invalid(&ef, format!("{}: {err}", spec.optical_elf)))?;
@@ -1092,7 +1112,7 @@ impl ElectronInput {
         let inner_shells = match &spec.inner_shells {
             None => None,
             Some(i) => Some(resolve_inner_shells(
-                base_dir,
+                read_file,
                 &format!("{field}.inner_shells"),
                 material,
                 i,
@@ -1139,7 +1159,7 @@ impl ElectronInput {
 /// `field` and the key. The table must hold every requested subshell of every
 /// element of `material`.
 fn resolve_inner_shells(
-    base_dir: &Path,
+    read_file: &FileReader<'_>,
     field: &str,
     material: &Material,
     spec: &InnerShellsSpec,
@@ -1172,7 +1192,7 @@ fn resolve_inner_shells(
         None => (SubshellBindingTable::eadl2017(), None),
         Some(path) => {
             let bf = format!("{field}.binding");
-            let (text, file) = read_data_file(base_dir, &bf, path)?;
+            let (text, file) = read_file(&bf, path)?;
             // The loader refuses a missing or blank provenance.
             let table = SubshellBindingTable::from_toml_str(&text)
                 .map_err(|err| invalid(&bf, format!("{path}: {err}")))?;

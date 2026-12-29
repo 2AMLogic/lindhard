@@ -108,9 +108,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use anyhow::{bail, Context, Result};
-use lindhard::electron::data::{CrossSectionTable, SamplingAxis, CACHE_FORMAT_VERSION};
-use lindhard::electron::elastic::table::{default_probability_grid, DEFAULT_REFINE_TOLERANCE};
-use lindhard::electron::inelastic::PennAlgorithm;
+use lindhard::electron::data::{CrossSectionTable, CACHE_FORMAT_VERSION};
+pub use lindhard::input::electron::table_inputs::TableKind;
+use lindhard::input::electron::table_inputs::{table_inputs, TableInputs};
 use lindhard::input::electron::{ResolvedElectron, ResolvedElectronMaterial};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -129,33 +129,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-/// The two tables of a material.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TableKind {
-    /// The elastic (polar-angle) table.
-    Elastic,
-    /// The inelastic (energy-loss) table.
-    Inelastic,
-}
-
-impl TableKind {
-    /// The stable label (also the file-name prefix).
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Elastic => "elastic",
-            Self::Inelastic => "inelastic",
-        }
-    }
-
-    fn axis(self) -> SamplingAxis {
-        match self {
-            Self::Elastic => SamplingAxis::ElasticPolarAngle,
-            Self::Inelastic => SamplingAxis::InelasticEnergyLoss,
-        }
-    }
 }
 
 /// Identity of the program that builds tables.
@@ -194,100 +167,26 @@ impl BuildId {
 }
 
 #[derive(Serialize)]
-struct ElasticKey {
-    /// `electron.elastic.model`.
-    model: &'static str,
-    potential: &'static str,
-    /// `Debug` of the resolved elastic choice: potential, exchange flag and
-    /// every per-element correlation-polarization input.
-    choice: String,
-    corrections: String,
-    /// The starting probability grid and the refinement tolerance of
-    /// `combine` (the stored grid is the refined one).
-    probability: Vec<f64>,
-    refine_tolerance: f64,
-}
-
-#[derive(Serialize)]
-struct InelasticKey {
-    algorithm: &'static str,
-    fermi_energy_ev: f64,
-    optical_elf_sha256: String,
-    optical_elf_provenance: String,
-    /// `Debug` of the material's band parameters (`None` without a band).
-    band: String,
-    /// `Debug` of the material's resolved
-    /// [`lindhard::electron::inelastic::MerminFitOptions`] with
-    /// `mermin-melf`; `null` with the other models, which do not fit.
-    mermin_fit: Option<String>,
-    /// `Debug` of the table's rate refinement
-    /// ([`crate::electron::rate_refinement`]; `null` without one): its
-    /// window, tolerance and row bound. The rows it adds are a deterministic
-    /// function of these, the model and the grid.
-    rate_refinement: Option<String>,
-}
-
-#[derive(Serialize)]
 struct Key<'a> {
     key_version: u32,
     table_format_version: u32,
     build: &'a BuildId,
-    kind: TableKind,
-    material_name: &'a str,
-    /// `Debug` of the [`lindhard::material::Material`]: every field, with
-    /// `f64` in shortest round-trip form.
-    material: String,
-    energy_ev: &'a [f64],
-    elastic: Option<ElasticKey>,
-    inelastic: Option<InelasticKey>,
+    #[serde(flatten)]
+    inputs: TableInputs<'a>,
 }
 
-/// The key document of one table, as compact JSON. Field order is fixed by
-/// the struct, and `serde_json` writes each `f64` in its shortest round-trip
-/// form, so equal inputs give equal text and different inputs different
-/// text.
+/// The key document of one table, as compact JSON in stable field order.
 pub fn key_text(
     build: &BuildId,
     r: &ResolvedElectron,
     m: &ResolvedElectronMaterial,
     kind: TableKind,
 ) -> String {
-    let (elastic, inelastic) = match kind {
-        TableKind::Elastic => (
-            Some(ElasticKey {
-                model: r.elastic.model.label(),
-                potential: r.elastic.potential.label(),
-                choice: format!("{:?}", r.elastic),
-                corrections: r.elastic.corrections_description(),
-                probability: default_probability_grid(),
-                refine_tolerance: DEFAULT_REFINE_TOLERANCE,
-            }),
-            None,
-        ),
-        TableKind::Inelastic => (
-            None,
-            Some(InelasticKey {
-                algorithm: r.inelastic.label(),
-                fermi_energy_ev: r.inelastic_fermi_ev,
-                optical_elf_sha256: m.optical_elf_file.sha256.clone(),
-                optical_elf_provenance: m.optical_elf.provenance().to_string(),
-                band: format!("{:?}", m.band),
-                mermin_fit: (r.inelastic == PennAlgorithm::Mermin)
-                    .then(|| format!("{:?}", m.mermin_fit)),
-                rate_refinement: crate::electron::rate_refinement(r, m).map(|x| format!("{x:?}")),
-            }),
-        ),
-    };
     let key = Key {
         key_version: KEY_VERSION,
         table_format_version: CACHE_FORMAT_VERSION,
         build,
-        kind,
-        material_name: &m.name,
-        material: format!("{:?}", m.material),
-        energy_ev: &r.table_energy_ev,
-        elastic,
-        inelastic,
+        inputs: table_inputs(r, m, kind),
     };
     serde_json::to_string(&key).expect("the key serializes")
 }

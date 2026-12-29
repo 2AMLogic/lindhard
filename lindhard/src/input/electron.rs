@@ -49,6 +49,7 @@ pub mod assemble;
 mod resolve;
 mod resolved;
 mod schema;
+pub mod table_inputs;
 #[cfg(test)]
 mod tests;
 

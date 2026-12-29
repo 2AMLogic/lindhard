@@ -244,6 +244,11 @@ use crate::geometry::Geometry;
 mod acc;
 mod charge;
 mod report;
+mod trajectory;
+
+use super::TrajectoryConfig;
+use trajectory::Recorder;
+pub use trajectory::{ElectronHistory, ElectronTrack};
 
 pub use charge::{
     net_mean_se, CartesianCharge, ChargeCells, ChargeCounts, ChargeReport, CylindricalCharge,
@@ -452,6 +457,7 @@ fn relative_to_axis([x, y, z]: [f64; 3], axis: [f64; 2]) -> [f64; 3] {
 /// loop. See the module docs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FullElectronTally {
+    recorder: Option<Box<Recorder>>,
     grouping: LayerGrouping,
     axis: [f64; 2],
     config: ElectronTallyConfig,
@@ -598,6 +604,7 @@ impl FullElectronTally {
             .collect();
         let charge = ChargeAcc::new(n_layers, axis, config.cartesian, config.cylindrical);
         Ok(Self {
+            recorder: None,
             grouping,
             axis,
             config,
@@ -642,6 +649,21 @@ impl FullElectronTally {
     /// Primary histories tallied so far.
     pub fn histories(&self) -> u64 {
         self.histories
+    }
+
+    /// Record the starts and flight endpoints of the first primary histories
+    /// and their secondaries, up to the point budget per history.
+    pub fn with_trajectories(mut self, config: TrajectoryConfig) -> Self {
+        self.recorder = (config.max_histories > 0).then(|| Box::new(Recorder::new(config)));
+        self
+    }
+
+    /// Drain completed histories in global index order.
+    pub fn take_trajectories(&mut self) -> Vec<ElectronHistory> {
+        self.recorder
+            .as_mut()
+            .map(|r| std::mem::take(&mut r.histories))
+            .unwrap_or_default()
     }
 
     /// Also tally the deposited energy per voxel of `grid`, for
@@ -831,6 +853,9 @@ impl FullElectronTally {
 
 impl ElectronTally for FullElectronTally {
     fn begin_history(&mut self, index: u64, start: &ElectronState) {
+        if let Some(r) = &mut self.recorder {
+            r.begin_history(index, start);
+        }
         if let Some(x) = &mut self.exposure {
             x.begin_history(index, [start.pos[1], start.pos[2]]);
         }
@@ -842,6 +867,9 @@ impl ElectronTally for FullElectronTally {
     }
 
     fn step(&mut self, _from: [f64; 3], end: &ElectronState, _length_m: f64) {
+        if let Some(r) = &mut self.recorder {
+            r.point(end);
+        }
         self.last = Some(*end);
     }
 
@@ -932,7 +960,10 @@ impl ElectronTally for FullElectronTally {
         self.last = Some(*at);
     }
 
-    fn begin_secondary(&mut self, start: &ElectronState, _generation: u32) {
+    fn begin_secondary(&mut self, start: &ElectronState, generation: u32) {
+        if let Some(r) = &mut self.recorder {
+            r.begin_track(generation, start);
+        }
         if !self.in_secondary {
             // The primary has ended; keep its last state for `end_history`.
             self.primary_last = self.last.take();
@@ -942,6 +973,9 @@ impl ElectronTally for FullElectronTally {
     }
 
     fn end_secondary(&mut self, fate: Fate) {
+        if let Some(r) = &mut self.recorder {
+            r.end_secondary(fate);
+        }
         if fate == Fate::EventCap {
             if let Some(s) = self.last {
                 self.budget.event_cap += s.energy_ev;
@@ -1027,6 +1061,9 @@ impl ElectronTally for FullElectronTally {
     }
 
     fn end_history(&mut self, _index: u64, fate: Fate) {
+        if let Some(r) = &mut self.recorder {
+            r.end_history(fate);
+        }
         self.histories += 1;
         if let Some(p) = &mut self.psf {
             p.end_history();
@@ -1078,6 +1115,8 @@ impl ElectronTally for FullElectronTally {
         assert!(
             self.grouping == o.grouping
                 && self.axis == o.axis
+                && self.recorder.as_ref().map(|r| r.config)
+                    == o.recorder.as_ref().map(|r| r.config)
                 && self.config == o.config
                 && self.cutoff_ev == o.cutoff_ev
                 && self.thresholds == o.thresholds
@@ -1085,6 +1124,9 @@ impl ElectronTally for FullElectronTally {
                 && self.layer_deposit_ev.len() == o.layer_deposit_ev.len(),
             "merging electron tallies built for different runs"
         );
+        if let (Some(r), Some(part)) = (&mut self.recorder, o.recorder) {
+            r.histories.extend(part.histories);
+        }
         self.histories += o.histories;
         self.fates.merge(&o.fates);
         self.event_caps.merge(&o.event_caps);

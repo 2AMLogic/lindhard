@@ -510,6 +510,7 @@ version = "0.1.0"
 dependencies = [
  "lindhard",
  "lindhard-cli",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]
