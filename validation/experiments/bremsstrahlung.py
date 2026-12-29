@@ -14,7 +14,8 @@ Standard library only.
                            [--output PATH]
                                      run `lindhard` (LINDHARD_BIN or a release
                                      build) and write the results. A partial
-                                     selection requires a separate --output.
+                                     selection or fewer than 10 million histories
+                                     per point requires a separate --output.
                                      The default for a full run is
                                      validation/experiments/bremsstrahlung_results.json.
     bremsstrahlung.py --markdown     print the table that validation/
@@ -55,6 +56,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -337,6 +339,7 @@ def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int) -> d
         "cutoff_ev": summary["input"]["electron"]["bremsstrahlung"]["cutoff_ev"],
         "brems_model": summary["physics"]["transport"]["bremsstrahlung"]["model"],
         "version": summary["software"]["git_describe"],
+        "binary_sha256": binary.sha256,
     }
 
 
@@ -367,9 +370,21 @@ def check(datasets: list[dict]) -> int:
         print(f"error: {RESULTS} is missing; run with --run", file=sys.stderr)
         return 1
     results = load_results()
-    have = {(r["target"], r["energy_ev"]): r for r in results["runs"]}
-    if len(have) != len(results["runs"]):
+    runs = results["runs"]
+    have = {(r["target"], r["energy_ev"]): r for r in runs}
+    if len(have) != len(runs):
         print("error: duplicate bremsstrahlung run", file=sys.stderr)
+        return 1
+    # A git description alone cannot distinguish two builds from a dirty tree.
+    first = runs[0] if runs else {}
+    version = first.get("version")
+    digest = first.get("binary_sha256")
+    if not (isinstance(version, str) and version.strip()
+            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
+        print("error: missing build version or invalid executable SHA-256", file=sys.stderr)
+        return 1
+    if any(r.get("version") != version or r.get("binary_sha256") != digest for r in runs):
+        print("error: the comparison requires one lindhard build", file=sys.stderr)
         return 1
     failed = False
     for p in runnable_points(datasets):
@@ -391,6 +406,9 @@ def check(datasets: list[dict]) -> int:
             failed = True
         if not consistent_yield(r, measured):
             print(f"error: {r['id']}: inconsistent simulated yield or ratio", file=sys.stderr)
+            failed = True
+        elif r["histories"] < DEFAULT_HISTORIES:
+            print(f"error: {r['id']}: expected at least {DEFAULT_HISTORIES:,} histories", file=sys.stderr)
             failed = True
         if r["window_kev"] != p["window_kev"]:
             print(f"error: {r['id']}: the stored window differs from the dataset", file=sys.stderr)
@@ -485,8 +503,9 @@ def main() -> int:
             ap.error("no runnable points match the selection")
         if a.histories < 1:
             ap.error("--histories must be positive")
-        if len(wanted) != len(points) and output.resolve() == RESULTS.resolve():
-            ap.error("a partial run requires --output separate from the committed results")
+        incomplete = len(wanted) != len(points) or a.histories < DEFAULT_HISTORIES
+        if incomplete and output.resolve() == RESULTS.resolve():
+            ap.error("a partial or reduced-statistics run requires --output separate from the committed results")
         if not output.parent.is_dir() or output.is_dir():
             ap.error(f"invalid results file: {output}")
     if a.datasets or a.check:

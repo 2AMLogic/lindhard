@@ -198,6 +198,7 @@ class DetectorEnergy(unittest.TestCase):
         self.assertEqual(run["escaped_energy_ev_in_window"], 2250)
         self.assertEqual(run["accepted_photons"], 1)
         self.assertEqual(run["counting_unc_rel"], 1.0)
+        self.assertEqual(run["binary_sha256"], binary.sha256)
 
     def test_concurrent_runs_use_private_inputs_and_their_own_summaries(self):
         point = bs.runnable_points(bs.load_datasets())[0]
@@ -348,7 +349,7 @@ class Results(unittest.TestCase):
             self.assertLess(r["simulated_energy_kev_per_sr_electron"] * 1000.0 * 2.0 * math.pi, r["radiated_ev_per_primary"])
             self.assertLess(r["escaped_ev_per_primary"], r["radiated_ev_per_primary"])
 
-    def test_empty_and_partial_runs_preserve_published_results(self):
+    def test_incomplete_runs_preserve_published_results(self):
         original = bs.RESULTS.read_bytes()
         with tempfile.TemporaryDirectory() as tmp:
             published = Path(tmp) / "results.json"
@@ -357,6 +358,7 @@ class Results(unittest.TestCase):
                 (["--targets", "Ti"], "no runnable points"),
                 (["--energies", "5000"], "requires --output"),
                 (["--energies", "5000", "--output", str(published)], "requires --output"),
+                (["--histories", "500000"], "requires --output"),
             ]
             for args, message in selections:
                 with self.subTest(args=args):
@@ -397,6 +399,26 @@ class Results(unittest.TestCase):
             with redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(bs.check(bs.load_datasets()), 1)
             self.assertIn("inconsistent simulated yield or ratio", err.getvalue())
+
+    def test_published_results_require_full_statistics_and_one_binary(self):
+        datasets = bs.load_datasets()
+        original = bs.RESULTS.read_text()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RESULTS", Path(tmp) / "results.json"):
+            for field, value in [
+                ("histories", 500_000),
+                ("binary_sha256", "a" * 64),
+                ("version", "different-build"),
+            ]:
+                with self.subTest(field=field):
+                    data = json.loads(original)
+                    row = data["runs"][1]
+                    if field == "histories":
+                        # Keep the yield and ratio consistent, as in a shorter run.
+                        row["escaped_energy_ev_in_window"] *= value / row["histories"]
+                    row[field] = value
+                    bs.RESULTS.write_text(json.dumps(data))
+                    with redirect_stderr(io.StringIO()):
+                        self.assertEqual(bs.check(datasets), 1)
 
     def test_inconsistent_results_fail_the_check(self):
         original = bs.RESULTS
