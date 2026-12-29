@@ -4,7 +4,6 @@ at any thread count, and `write()` follows the command's publication policy."""
 import csv
 import json
 import subprocess
-import warnings
 
 import lindhard as lh
 import numpy as np

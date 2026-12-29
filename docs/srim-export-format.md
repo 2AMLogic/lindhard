@@ -29,10 +29,10 @@ chapter's own. [`CONTRIBUTING.md`](../CONTRIBUTING.md) cites the 2015 printing
 for page numbers elsewhere in this tree; the pagination of this chapter in
 that printing was not checked.
 
-The columns headed “The chapter” quote lines from Tables 9-3, 9-4 and 9-9.
-The number-notation and banner tests also use examples from Table 9-9.
-The run fixtures are synthetic, and the abridged export listings below
-come from lindhard runs. The quoted data are listed in the
+The columns headed “The chapter” quote lines from Tables 9-3, 9-4, 9-9,
+9-14 and 9-16. The number-notation and banner tests also use examples from
+Table 9-9. The run fixtures are synthetic, and the abridged export listings
+below come from lindhard runs. The quoted data are listed in the
 [provenance record](data-provenance.md#srim-output-file-layouts-643).
 
 ## Files
@@ -43,9 +43,9 @@ come from lindhard runs. The quoted data are listed in the
 | `BACKSCAT.txt` | Table 9-9, p. 9-19 | with `tally.per_ion = true` | The kinetics of the ions that left through the front face |
 | `TRANSMIT.txt` | Table 9-10, p. 9-20 | with `tally.per_ion = true` | The kinetics of the ions that left through the back face |
 | `LATERAL.txt` | Table 9-7, p. 9-17 | with `tally.per_ion = true` | The lateral and radial range and their straggling by depth |
-| `VACANCY.txt` | Table 9-16, p. 9-30 | not today | Vacancies by depth, one column per target element, and the primary knock-ons caused by the ion |
-| `IONIZ.txt` | Table 9-14, p. 9-26 | not today | Energy lost to the target electrons, by depth, by ions and by recoils |
-| `PHONON.txt` | Table 9-15, p. 9-27 | not today | Energy lost to phonons, by depth, by ions and by recoils |
+| `VACANCY.txt` | Table 9-16, p. 9-30 | always, for a run that holds `damage_by_element_profile.csv` | Vacancies by depth, one column per target element, and the primary knock-ons caused by the ion |
+| `IONIZ.txt` | Table 9-14, p. 9-26 | always, for a run that holds `energy_split_profile.csv` | Energy lost to the target electrons, by depth, by ions and by recoils |
+| `PHONON.txt` | Table 9-15, p. 9-27 | not today | Energy lost to phonons, by depth, by ions and by recoils. Not a quantity the run holds: see [`PHONON.txt`](#phonontxt) |
 | `SPUTTER.txt` | Tables 9-11 and 9-12, pp. 9-22 and 9-23 | not today | The kinetics of the sputtered target atoms |
 
 The chapter is not consistent about the case of `txt`: its prose writes
@@ -144,10 +144,9 @@ Three things in the chapter's table are not in lindhard's:
   the note says how many stopped primaries it holds. The chapter's table has
   exactly 100 rows over its viewing window (p. 9-12); lindhard has the grid of
   the run (`tally.depth_bin_nm`, `tally.depth_bins`).
-- **The depth column's notation.** The chapter prints the first row of a 70 Å
-  grid as `700100.E-04`; lindhard prints the lower edge of the bin in the
-  notation below. That it is the lower edge is the chapter's rule for all its
-  tables (p. 9-26: "the depth of the bottom of each bin").
+- **The depth column.** On a 70 Å grid the chapter prints the first depth as
+  `700100.E-04` (70.01 Å). The `RANGE.TXT` export uses the shallow edge
+  from `depth_lo_nm`, so its first depth is zero.
 
 ## `LATERAL.txt`
 
@@ -232,12 +231,189 @@ Not in lindhard's files:
   `lateral`, on a voxel-grid or CSG target) are in neither file, and the note
   names them.
 
+## `IONIZ.txt`
+
+From `lindhard run examples/b_5keV_si.toml` (abridged):
+
+```text
+====== B into Si =======
+lindhard 0.0.1 (v0.0.1-245-g6375afee-dirty)
+===========================================================
+Total Ions calculated = 10000
+Ionization Units are >>>> eV / Angstrom / Ion <<<<
+===============================================================
+  TARGET       IONIZ.       IONIZ.
+  DEPTH         by           by
+  (Ang)        IONS         RECOILS
+----------- ----------- -----------
+ .50000E+01  .49260E+01  .74935E+00
+ .10000E+02  .50340E+01  .11843E+01
+ ...
+ .10000E+04  .00000E+00  .00000E+00
+```
+
+Line by line against Table 9-14 (p. 9-26). "Run" names the file of the run
+a value comes from.
+
+| The chapter | `lindhard export-srim` writes | Run |
+|---|---|---|
+| `---- Header Information omitted from Table ----` | The chapter does not print the header of this file (p. 9-26: it "indicates the version of TRIM used, the details of the ion and target structure, various collision parameters, and the final averages"). The two lines that open `RANGE.TXT` identify the run in its place: `====== <ion> into <layers joined by /> =======` and `lindhard <version> (<git describe>)` | `input.beam.ion`, `physics.target[].source`, `software` |
+| 59 `=` | verbatim | |
+| `Total Ions calculated =003859.69` | the same words, an integer. The chapter counts the ion it was stopped on as a fraction (p. 9-26); lindhard has no partial ion | `results.histories` |
+| `Ionization Units are >>>> eV / Angstrom / Ion <<<<` | verbatim | |
+| 63 `=` | verbatim | |
+| `  TARGET       IONIZ.       IONIZ.`, `  DEPTH         by           by`, `  (Ang)        IONS         RECOILS` | verbatim. The chapter sets these titles by hand rather than on the grid of the rows; the export keeps them as its table prints them | |
+| `----------- ----------- -----------` | verbatim | |
+| `700100.E-04 7770.18E-02 2116.60E-03` | one row per finite bin, with three eleven-column fields giving its deeper edge in Å and the ion and recoil contributions to electronic energy loss in eV per ion per Å | `energy_split_profile.csv` |
+
+- **The two data columns.** "IONIZ. by IONS" is the electronic loss of the
+  beam particles and "by RECOILS" that of the recoil atoms of every
+  generation: the nonlocal loss spread along each flight and the local loss
+  at the collisions, the chapter's "Energy Loss to the Target Electrons"
+  (p. 9-25). The two add up to `electronic_ev` of `energy_profile.csv` in
+  every bin.
+- **Units.** The run writes nm and eV per ion per nm; the file has Å and eV
+  per ion per Å: Å = nm × 10 and per Å = per nm ÷ 10.
+  Before writing, the export checks each of the four densities in every
+  depth bin against its energy in eV divided by the history count and bin
+  width in nm, allowing for floating-point rounding.
+- **The rows.** The chapter collects the loss for its viewing window in
+  100 channels (p. 9-25); lindhard writes the depth grid of the run
+  (`tally.depth_bin_nm`, `tally.depth_bins`), every bin including the last.
+  The ionization in the underflow and overflow rows of the CSV has no row,
+  and the note gives those two energies per ion.
+- **The depth column.** Table 9-14 gives "the depth of the bottom of each
+  bin" (p. 9-26). For a 70 Å bin the chapter prints `700100.E-04`
+  (70.01 Å) in its first row. The export takes `depth_hi_nm` from each
+  finite CSV row and multiplies it by ten.
+
+## `VACANCY.txt`
+
+From `lindhard run examples/as_50keV_si_sio2.toml` (abridged):
+
+```text
+====== As into SiO2/Si =======
+lindhard 0.0.1 (v0.0.1-271-ga7f182be-dirty)
+  Ion and Target VACANCY production
+ See file :  summary.json for calculation data
+ Ion    = As   Energy = 50   keV
+===========================================
+ Total Ions calculated = 200
+ Total Target Vacancies     = 1219.6 /Ion
+ Total Target Displacements = 1300.4 /Ion
+ Total Target Replacement Collisions = 80.805 /Ion
+!! NOTE : 2nd Column below is number of Primary Knock-Ons !!
+  ( PKO are number of Target Atoms Recoiling from the Ion.)
+==========================================================
+  Table Units are  >>>> Vacancies / (Angstrom – Ion)  <<<<
+==========================================================
+   DEPTH          As           Si           O
+   (Ang.)     Knock-Ons    Vacancies    Vacancies
+-----------  -----------  -----------  -----------
+ .10000E+02   .10750E+00   .25100E+00   .34750E+00
+ .20000E+02   .10550E+00   .39300E+00   .54800E+00
+ ...
+ .15000E+04   .00000E+00   .00000E+00   .00000E+00
+```
+
+Line by line against Table 9-16 (p. 9-30). "Run" names the key of
+`summary.json` a value comes from. Unlike `IONIZ.txt`, the chapter prints
+this file's header, and the export writes its lines with the run's values.
+
+| The chapter | `lindhard export-srim` writes | Run |
+|---|---|---|
+| `  Ion and Target VACANCY production` | verbatim | |
+| ` See file :  SRIM Outputs\TDATA.txt for calculation data` | ` See file :  summary.json for calculation data`: there is no `TDATA.txt` | |
+| ` Ion    =  B   Energy = 200 keV` | the ion symbol and the energy in keV, as in `RANGE.TXT` | `input.beam.ion`, `input.beam.energy_ev` |
+| 43 `=` | verbatim | |
+| ` Total Ions calculated =13081.00` | the same words, an integer. The chapter counts the ion it was stopped on as a fraction (p. 9-26); lindhard has no partial ion | `results.histories` |
+| ` Total Target Vacancies     = 940 /Ion` | the vacancies of the whole run per ion, in the grid and beyond it, with five significant digits in plain decimal notation | `results.damage.cascade.vacancies`, `results.histories` |
+| ` Total Target Displacements = 1077 /Ion` | likewise, the displaced atoms | `results.damage.cascade.displacements` |
+| ` Total Target Replacement Collisions = 137 /Ion` | likewise, the replacement collisions | `results.damage.cascade.replacements` |
+| `!! NOTE : 2nd Column below is number of Primary Knock-Ons !!`, `  ( PKO are number of Target Atoms Recoiling from the Ion.)` | verbatim | |
+| 58 `=` | verbatim | |
+| `  Table Units are  >>>> Vacancies / (Angstrom – Ion)  <<<<` | verbatim | |
+| 58 `=` | verbatim | |
+| `   DEPTH          B            W           Si            O` | `DEPTH`, the ion symbol over the second column, then the symbol of each target element of the run, each centred over its column | `input.beam.ion`, `results.escapes.species` |
+| `   (Ang.)     Knock-Ons    Vacancies    Vacancies    Vacancies` | `(Ang.)`, `Knock-Ons` under the ion, `Vacancies` under each element | |
+| `-----------  -----------  -----------  -----------  -----------` | one 11-dash group per column, two spaces apart | |
+| `700100.E-04  1198.08E-05  1744.28E-04  0000.00E+00  0000.00E+00` | one row per depth bin: the deeper edge in Å, then the primary knock-on atoms of the beam per ion per Å, then the vacancies of each element per ion per Å, each in an eleven-column field | `damage_by_element_profile.csv` |
+
+- **The second column.** "The 2nd column of the datafile VACANCY.txt, Table
+  9-16, “B Knock-Ons” refer to vacancies directly caused by the incoming
+  boron ion. All the other columns include both ion and recoil cascade
+  induced vacancies." (p. 9-30). lindhard counts one primary knock-on atom
+  for every target atom displaced by a beam particle, a recoil of
+  generation 1, where it was displaced. Summed over every row of
+  `damage_by_element_profile.csv`, the column is
+  `results.damage.nrt.pka_count`.
+- **The element columns.** The vacancies of that element, displacements
+  minus replacements, of every generation; a replacement is attributed to
+  the element of the atom whose site was filled. Summed over the elements,
+  they are the `vacancies` of `damage_profile.csv` in the same row.
+- **Units.** The run writes nm and per ion per nm; the file has Å and per
+  ion per Å: Å = nm × 10 and per Å = per nm ÷ 10. Before writing, the export
+  checks each density against its count divided by the history count and
+  the bin width, allowing for floating-point rounding, and each defect,
+  summed over the elements and every row, against the summary.
+- **The rows.** One row per depth bin of the run
+  (`tally.depth_bin_nm`, `tally.depth_bins`), every bin including the last,
+  as in `IONIZ.txt`. The knock-ons and vacancies in the underflow and
+  overflow rows of the CSV have no row, and the note counts them.
+- **The depth column.** The chapter prints the depth of the bottom of each
+  bin with an offset of 0.01 Å, `700100.E-04` for 70.01 Å on its 70 Å grid,
+  as in Tables 9-4 and 9-14. The export takes `depth_hi_nm` from each finite
+  CSV row and multiplies it by ten.
+- **The numbers.** The chapter's rows here have six digits with the
+  mantissa in `[1000, 10000)` (`1198.08E-05`); the export keeps the notation
+  of the other files, `.10750E+00`. Its header totals are not rounded to
+  the chapter's integers, so a small count keeps its digits: a run with
+  three vacancies in a thousand ions writes `0.003`, not `0`.
+
+## `PHONON.txt`
+
+Not written. The phonons of the chapter are not the lattice energy of a
+lindhard run, so the run holds nothing the file could be reshaped from, and
+nothing is zero-filled.
+
+The chapter defines its phonons on p. 9-26: "If the transferred energy is
+less than the Displacement Energy, then it is assumed that the atom returns
+to its lattice site and its recoil energy is transferred into target
+phonons." The same rule is restated on p. 9-27, and p. 9-34 spells out the
+cases with `Ed` the displacement energy (lindhard's `E_d`), `Eb` the binding
+energy of a lattice atom to its site (`E_b`) and `Ef` the energy below which
+a moving atom is taken as stopped. A struck atom with `E2 < Ed` "will
+vibrate back to its original site, releasing E2 as phonons"; a moving atom
+with `E1 < Ed` left after a collision releases what it has left, `E1` or
+`E1 + E2`, as phonons; and the energy of a displaced atom "is reduced by Eb
+before it has another collision". No sentence of the chapter sends `Eb` to
+the phonons.
+
+The lattice energy of a run (`lattice_ev` of `energy_profile.csv`, the
+`lattice` and `rest` terms of the energy budget) holds four kinds of term:
+
+| Term of the run | In the chapter's phonons |
+|---|---|
+| The transfer of a collision that displaces no atom (`LatticeDeposit::Subthreshold`) | Yes: `E2 < Ed` released as phonons (p. 9-34) |
+| The binding energy `E_b` of every displaced atom (`LatticeDeposit::Binding`) | No: the chapter subtracts `Eb` from the recoil and does not name it a phonon (pp. 9-27 and 9-34) |
+| The transfer of weak collisions (`LatticeDeposit::Weak`), which a run has only with `weak_collisions > 0` | Not in the chapter's calculation at all |
+| The kinetic energy of every particle where it stops (`rest`): a beam particle below `primary_cutoff_ev`, a recoil below `recoil_cutoff_ev`, or any recoil when `follow_recoils = false`, whose whole energy then enters at the depth where it was created | In kind only: the chapter's moving atom stops below `Ed` and carries its energy on until then, so the amount and its place follow another rule |
+
+So the channel holds two terms the chapter does not count as phonons, and a
+third whose amount depends on lindhard's cutoffs and on `follow_recoils`
+rather than on `Ed`. The run records the channel as one sum per depth,
+split by the particle that lost the energy but not by term, so the export
+cannot reduce it to the chapter's phonons. Table 9-15 (p. 9-27) is left out
+and the note says why.
+
 ## Numbers
 
 - Data values are printed with five significant digits in the notation of the
   chapter's rows, a mantissa in `[0.1, 1)` and a signed two-digit exponent:
   `.33890E+03`, `-.44030E-07`, and `.00000E+00` for zero. The chapter's own
-  rows show four or five.
+  rows show four or five, and Table 9-14 shows six with the mantissa in
+  `[0.1, 10)` (`7770.18E-02`); `IONIZ.txt` keeps the notation of the other
+  files.
 - Direction cosines have four decimals and no leading zero, `-.7723`.
 - The range, straggling and radial range in the header of `RANGE.TXT` have
   two decimals; its skewness and kurtosis four.
@@ -251,7 +427,6 @@ whenever it is left out.
 
 | File | What is missing |
 |---|---|
-| `VACANCY.txt` | Vacancies by depth and by target element, and the primary knock-ons caused by the ion by depth. `damage_profile.csv` sums the elements; `nrt_profile.csv` holds displacement estimates at the primary knock-on's depth, not their count |
-| `IONIZ.txt`, `PHONON.txt` | The electronic loss and the lattice energy by depth, split into the ion's part and the recoils' part. `energy_profile.csv` holds one column for all particles. Whether lindhard's lattice-energy channel is the same bookkeeping as the chapter's phonons (p. 9-26: the recoil energy of an atom that stays at its site) has not been established either |
+| `PHONON.txt` | The chapter's phonon energy, which is not the lattice energy of a run: see [`PHONON.txt`](#phonontxt) |
 | `SPUTTER.txt` | One line per sputtered atom. A run has the energy and angle spectra (`escape_spectra.csv`) and the yield by element (`results.sputtering`) |
 | the `Tgt.Atoms` columns of `RANGE.TXT` | A depth profile of the target atoms at rest |

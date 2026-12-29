@@ -26,6 +26,7 @@ on:
       - "Cargo.lock"
       - "examples/**"
       - ".github/workflows/wheels.yml"
+      - ".github/scripts/workspace_version.py"
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -56,11 +57,11 @@ jobs:
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            platforms='[{"name":"linux-x86_64","os":"ubuntu-latest","target":"x86_64"}]'
-            tests='[{"name":"linux-x86_64","os":"ubuntu-latest","py":"3.12"}]'
+            platforms='[{"name":"linux-x86_64","os":"ubuntu-24.04","target":"x86_64"}]'
+            tests='[{"name":"linux-x86_64","os":"ubuntu-24.04","py":"3.12"}]'
           else
             platforms='[
-              {"name":"linux-x86_64","os":"ubuntu-latest","target":"x86_64"},
+              {"name":"linux-x86_64","os":"ubuntu-24.04","target":"x86_64"},
               {"name":"linux-aarch64","os":"ubuntu-24.04-arm","target":"aarch64"},
               {"name":"macos-x86_64","os":"macos-15-intel","target":"x86_64"},
               {"name":"macos-arm64","os":"macos-latest","target":"aarch64"},
@@ -92,15 +93,8 @@ jobs:
           python-version: "3.12"
       - name: v<tag> == [workspace.package] version in Cargo.toml
         run: |
-          python -I - "$GITHUB_REF_NAME" <<'PY'
-          import sys, tomllib
-          tag = sys.argv[1]
-          with open("Cargo.toml", "rb") as f:
-              version = tomllib.load(f)["workspace"]["package"]["version"]
-          if tag != f"v{version}":
-              sys.exit(f"::error::tag {tag} does not match Cargo.toml version {version} (expected v{version})")
-          print(f"tag {tag} matches version {version}")
-          PY
+          version="$(python3 -I .github/scripts/workspace_version.py "$GITHUB_REF_NAME")"
+          echo "tag $GITHUB_REF_NAME matches version $version"
 
   wheel:
     name: Wheel and CLI (${{ matrix.name }})

@@ -102,7 +102,8 @@ use super::mermin_fit::{fit_mermin_oscillators, MerminFit, MerminFitOptions};
 use super::penn::InelasticPoint;
 use super::quadrature::{integrate_segments, GaussLegendre};
 use super::shared::{
-    check_energy, check_relative_tolerance, fermi_energy_hartree, inelastic_point_from_au,
+    check_energy, check_loss, check_relative_tolerance, diimfp_q_range, fermi_energy_hartree,
+    inelastic_point_from_au,
 };
 use crate::constants::BOHR_RADIUS;
 use crate::electron::data::{ElectronDataError, OpticalElf};
@@ -430,12 +431,7 @@ impl MerminPenn {
     /// Zero for `ω <= 0` or `ω > T`.
     pub fn diimfp_per_m_ev(&self, energy_ev: f64, loss_ev: f64) -> Result<f64> {
         check_energy("electron energy", energy_ev)?;
-        if !loss_ev.is_finite() {
-            return Err(ElectronDataError::Invalid {
-                what: "energy loss",
-                reason: format!("must be finite, got {loss_ev} eV"),
-            });
-        }
+        check_loss(loss_ev)?;
         let h = HARTREE_EV;
         Ok(self.diimfp_au(energy_ev / h, loss_ev / h) / (BOHR_RADIUS * h))
     }
@@ -445,12 +441,9 @@ impl MerminPenn {
             return 0.0;
         }
         let tp = t + self.fermi;
-        let k = (2.0 * tp).sqrt();
-        let s = (2.0 * (tp - w)).max(0.0).sqrt();
-        let (q_minus, q_plus) = (2.0 * w / (k + s), k + s);
-        if q_plus.is_nan() || q_plus <= q_minus {
+        let Some((q_minus, q_plus)) = diimfp_q_range(tp, w) else {
             return 0.0;
-        }
+        };
         let (lo, hi) = (q_minus.ln(), q_plus.ln());
         let mut breaks: Vec<f64> = (0..=8).map(|i| lo + (hi - lo) * i as f64 / 8.0).collect();
         // the edges of each gas's electron-hole continuum, q = ω/k_F ± ...

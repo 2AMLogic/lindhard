@@ -4,14 +4,14 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use lindhard::input::{Input, Resolved, RunSpec, StoppingSpec};
+use lindhard::input::{CrystalSpec, Input, Resolved, RunSpec, StoppingSpec};
 use pyo3::exceptions::PyUserWarning;
 use pyo3::prelude::*;
 
 use crate::dynamic_result::DynamicRunResult;
 use crate::errors;
 use crate::result::RunResult;
-use crate::spec::{Beam, Material, Physics, Tally, Target};
+use crate::spec::{Beam, Crystal, Material, Physics, Tally, Target};
 
 /// A complete run description: beam, target, physics, tally options, run size
 /// and seed; the whole input document of the `lindhard` command.
@@ -19,8 +19,9 @@ use crate::spec::{Beam, Material, Physics, Tally, Target};
 /// `materials` names inline materials that layers may refer to by name;
 /// `stopping_tables` lists user stopping-table files (relative paths resolve
 /// against `base_dir`, which `Run.from_toml_file` sets to the file's
-/// directory). `beam`, `target`, `physics` and `tally` return copies: assign a
-/// modified copy back to change the run.
+/// directory); `crystal` lists the `[[crystal]]` assignments (empty: an
+/// amorphous target). `beam`, `target`, `physics`, `tally` and `crystal`
+/// return copies: assign a modified copy back to change the run.
 ///
 /// `Run.from_toml(text)` and `run.to_toml()` use the same schema as the
 /// command line, so a configuration can go either way.
@@ -30,6 +31,14 @@ pub struct Run {
     input: Input,
     #[pyo3(get, set)]
     base_dir: Option<PathBuf>,
+}
+
+fn crystal_specs(crystal: &[PyRef<'_, Crystal>]) -> PyResult<Vec<CrystalSpec>> {
+    crystal
+        .iter()
+        .enumerate()
+        .map(|(i, c)| c.to_spec(i))
+        .collect()
 }
 
 pub(crate) fn io_err(path: &std::path::Path, e: std::io::Error) -> PyErr {
@@ -46,7 +55,7 @@ impl Run {
     #[new]
     #[pyo3(signature = (
         beam, target, physics, ions, seed, *, threads=None, tally=None,
-        materials=None, stopping_tables=None, base_dir=None
+        materials=None, stopping_tables=None, base_dir=None, crystal=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -60,6 +69,7 @@ impl Run {
         materials: Option<BTreeMap<String, PyRef<'_, Material>>>,
         stopping_tables: Option<Vec<String>>,
         base_dir: Option<PathBuf>,
+        crystal: Option<Vec<PyRef<'_, Crystal>>>,
     ) -> PyResult<Self> {
         let input = Input {
             beam: beam.to_spec()?,
@@ -81,7 +91,7 @@ impl Run {
             },
             tally: tally.map(|t| t.to_spec()).unwrap_or_default(),
             dynamic: None,
-            crystal: Vec::new(),
+            crystal: crystal_specs(&crystal.unwrap_or_default())?,
         };
         Ok(Self { input, base_dir })
     }
@@ -206,6 +216,18 @@ impl Run {
     #[setter]
     fn set_physics(&mut self, physics: PyRef<'_, Physics>) -> PyResult<()> {
         self.input.physics = physics.to_spec()?;
+        Ok(())
+    }
+
+    /// The `[[crystal]]` assignments (copies; empty: an amorphous target).
+    #[getter]
+    fn crystal(&self) -> Vec<Crystal> {
+        self.input.crystal.iter().map(Crystal::from_spec).collect()
+    }
+
+    #[setter]
+    fn set_crystal(&mut self, crystal: Vec<PyRef<'_, Crystal>>) -> PyResult<()> {
+        self.input.crystal = crystal_specs(&crystal)?;
         Ok(())
     }
 

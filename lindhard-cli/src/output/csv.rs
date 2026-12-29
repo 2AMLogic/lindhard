@@ -104,6 +104,79 @@ pub fn damage_csv(r: &IonReport) -> String {
     out
 }
 
+/// `damage_by_element_profile.csv`: the cascade defect counts of
+/// `damage_profile.csv` kept apart per target element, by depth, and the
+/// primary knock-on atoms by depth, on the same depth grid. One column group
+/// per target element, named `<count>_<species>_<symbol>` as the voxel
+/// tally's per-species columns are (`vacancies_1_Si`), with the species
+/// index of `results.escapes.species`; the beam species has no columns, as a
+/// beam particle is never a displaced target atom. The counts are summed over
+/// all histories, the `*_per_ion_per_nm` columns divide by the histories and
+/// the bin width. The body is followed by an `underflow` row
+/// (`depth_lo_nm = -inf`) and an `overflow` row (`depth_hi_nm = inf`) with
+/// empty densities. In every row the columns of a count, summed over the
+/// elements, are that count of `damage_profile.csv` (`vacancies`,
+/// `interstitials`, `replacements`) or `results.damage.cascade`
+/// (`displacements`), and the sum of `primary_knock_ons` over all rows is
+/// `results.damage.nrt.pka_count`. Returns `None` for saved reports that
+/// predate the per-element tally.
+pub fn damage_by_element_csv(r: &IonReport) -> Option<String> {
+    let e = r.damage.by_element.as_ref()?;
+    let n = r.histories;
+    let b = &e.knock_on_histogram.binning;
+    let w = b.width() / NM;
+    let mut columns: Vec<(String, &Histogram)> = Vec::new();
+    for s in e.species.iter().filter(|s| !s.beam) {
+        let tag = format!("{}_{}", s.species, symbol(s.z));
+        for (kind, h) in [
+            ("displacements", &s.displacements),
+            ("vacancies", &s.vacancies),
+            ("interstitials", &s.interstitials),
+            ("replacements", &s.replacements),
+        ] {
+            columns.push((format!("{kind}_{tag}"), h));
+        }
+    }
+    columns.push(("primary_knock_ons".to_string(), &e.knock_on_histogram));
+    let names: Vec<&str> = columns.iter().map(|(name, _)| name.as_str()).collect();
+    let densities: Vec<String> = names
+        .iter()
+        .map(|c| format!("{c}_per_ion_per_nm"))
+        .collect();
+    let mut out = String::from("depth_lo_nm,depth_hi_nm,");
+    out.push_str(&names.join(","));
+    out.push(',');
+    out.push_str(&densities.join(","));
+    out.push('\n');
+    for i in 0..b.bins {
+        write!(out, "{:?},{:?}", b.edge(i) / NM, b.edge(i + 1) / NM).unwrap();
+        for (_, h) in &columns {
+            write!(out, ",{}", h.counts[i]).unwrap();
+        }
+        for (_, h) in &columns {
+            write!(out, ",{:?}", density(h.counts[i], n, w)).unwrap();
+        }
+        out.push('\n');
+    }
+    write!(out, "-inf,{:?}", b.lo / NM).unwrap();
+    for (_, h) in &columns {
+        write!(out, ",{}", h.underflow).unwrap();
+    }
+    for _ in &columns {
+        out.push(',');
+    }
+    out.push('\n');
+    write!(out, "{:?},inf", b.hi / NM).unwrap();
+    for (_, h) in &columns {
+        write!(out, ",{}", h.overflow).unwrap();
+    }
+    for _ in &columns {
+        out.push(',');
+    }
+    out.push('\n');
+    Some(out)
+}
+
 /// `energy_profile.csv`: where the beam's energy went, by depth, on the depth
 /// grid of `damage_profile.csv`. `*_ev` columns are summed over all
 /// histories, eV; the `*_ev_per_ion_per_nm` columns divide by the histories
@@ -158,6 +231,79 @@ pub fn energy_csv(r: &IonReport) -> String {
     )
     .unwrap();
     out
+}
+
+/// `energy_split_profile.csv`: the electronic and the lattice profile of
+/// `energy_profile.csv` each split into the part lost by the beam particles
+/// (`*_by_ions_ev`) and the part lost by the recoils (`*_by_recoils_ev`), on
+/// the same depth grid and in the same layout: the `*_ev` columns are summed
+/// over all histories, eV, the `*_ev_per_ion_per_nm` columns divide by the
+/// histories and the bin width, and the body is followed by an `underflow`
+/// row (`depth_lo_nm = -inf`) and an `overflow` row (`depth_hi_nm = inf`)
+/// with empty densities. In every row the two parts of a profile add up to
+/// its all-particle column in `energy_profile.csv` (`electronic_ev`,
+/// `lattice_ev`) up to floating-point rounding. `*_by_recoils_ev` is energy
+/// lost by recoil atoms, not the transfer to primary knock-on atoms
+/// (`recoil_ev` in `energy_profile.csv`). Returns `None` for saved reports
+/// that predate the split.
+pub fn energy_split_csv(r: &IonReport) -> Option<String> {
+    let s = r.energy.split.as_ref()?;
+    let n = r.histories;
+    let b = &s.electronic_by_ions.binning;
+    let w = b.width() / NM;
+    let mut out = String::from(
+        "depth_lo_nm,depth_hi_nm,electronic_by_ions_ev,electronic_by_recoils_ev,\
+         lattice_by_ions_ev,lattice_by_recoils_ev,electronic_by_ions_ev_per_ion_per_nm,\
+         electronic_by_recoils_ev_per_ion_per_nm,lattice_by_ions_ev_per_ion_per_nm,\
+         lattice_by_recoils_ev_per_ion_per_nm\n",
+    );
+    let p = [
+        &s.electronic_by_ions,
+        &s.electronic_by_recoils,
+        &s.lattice_by_ions,
+        &s.lattice_by_recoils,
+    ];
+    for i in 0..b.bins {
+        let e: Vec<f64> = p.iter().map(|h| h.sums[i]).collect();
+        let d: Vec<f64> = e.iter().map(|&x| energy_density(x, n, w)).collect();
+        writeln!(
+            out,
+            "{:?},{:?},{:?},{:?},{:?},{:?},{:?},{:?},{:?},{:?}",
+            b.edge(i) / NM,
+            b.edge(i + 1) / NM,
+            e[0],
+            e[1],
+            e[2],
+            e[3],
+            d[0],
+            d[1],
+            d[2],
+            d[3]
+        )
+        .unwrap();
+    }
+    let (u, o): (Vec<f64>, Vec<f64>) = p.iter().map(|h| (h.underflow, h.overflow)).unzip();
+    writeln!(
+        out,
+        "-inf,{:?},{:?},{:?},{:?},{:?},,,,",
+        b.lo / NM,
+        u[0],
+        u[1],
+        u[2],
+        u[3]
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "{:?},inf,{:?},{:?},{:?},{:?},,,,",
+        b.hi / NM,
+        o[0],
+        o[1],
+        o[2],
+        o[3]
+    )
+    .unwrap();
+    Some(out)
 }
 
 /// `nrt_profile.csv`: NRT and Kinchin-Pease displacement estimates by depth of

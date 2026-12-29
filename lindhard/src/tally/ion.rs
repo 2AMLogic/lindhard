@@ -154,6 +154,48 @@ struct LayerAcc {
     defects: DefectCounts,
 }
 
+/// The raw per-species defect tallies of [`IonTally`]: the counts of
+/// [`DefectCounts`] by depth, for one species index. The vacancies are
+/// formed at report time, as [`DefectCounts::report`] forms them.
+#[derive(Debug, Clone, PartialEq)]
+struct SpeciesHists {
+    displacements: Histogram,
+    replacements: Histogram,
+    interstitials: Histogram,
+}
+
+impl SpeciesHists {
+    fn new(c: &IonTallyConfig) -> Self {
+        Self {
+            displacements: Histogram::new(c.depth),
+            replacements: Histogram::new(c.depth),
+            interstitials: Histogram::new(c.depth),
+        }
+    }
+
+    fn merge(&mut self, o: &Self) {
+        self.displacements.merge(&o.displacements);
+        self.replacements.merge(&o.replacements);
+        self.interstitials.merge(&o.interstitials);
+    }
+}
+
+/// Vacancies from a displacement and a replacement histogram on the same
+/// binning: the difference, bin by bin and in the underflow and overflow.
+fn vacancies(displacements: &Histogram, replacements: &Histogram) -> Histogram {
+    assert_eq!(
+        displacements.binning, replacements.binning,
+        "vacancies need two histograms on one binning"
+    );
+    let mut vacancies = displacements.clone();
+    for (v, r) in vacancies.counts.iter_mut().zip(&replacements.counts) {
+        *v -= r;
+    }
+    vacancies.underflow -= replacements.underflow;
+    vacancies.overflow -= replacements.overflow;
+    vacancies
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct FaceAcc {
     count: u64,
@@ -274,9 +316,22 @@ pub struct IonTally {
     displacement_hist: Histogram,
     replacement_hist: Histogram,
     interstitial_hist: Histogram,
+    /// `[species] -> defect histograms` of that species of the run, as
+    /// [`SpeciesEscape::species`] indexes it. Index 0, the beam, is kept but
+    /// stays empty: a beam particle is never a displaced target atom, and a
+    /// replacement is attributed to the displaced atom's species.
+    species_defects: Vec<SpeciesHists>,
+    /// Primary knock-on atoms (generation 1 recoils) by depth, all elements.
+    knock_on_hist: Histogram,
     electronic_energy: WeightedHistogram,
     lattice_energy: WeightedHistogram,
     recoil_energy: WeightedHistogram,
+    /// The electronic and the lattice profile by who lost the energy: the
+    /// beam particles or the recoils.
+    electronic_by_ions: WeightedHistogram,
+    electronic_by_recoils: WeightedHistogram,
+    lattice_by_ions: WeightedHistogram,
+    lattice_by_recoils: WeightedHistogram,
     /// NRT displacements by PKA depth.
     nrt_hist: WeightedHistogram,
     /// Kinchin-Pease displacements by PKA depth.
@@ -351,9 +406,18 @@ impl IonTally {
             displacement_hist: Histogram::new(config.depth),
             replacement_hist: Histogram::new(config.depth),
             interstitial_hist: Histogram::new(config.depth),
+            species_defects: species_z
+                .iter()
+                .map(|_| SpeciesHists::new(&config))
+                .collect(),
+            knock_on_hist: Histogram::new(config.depth),
             electronic_energy: WeightedHistogram::new(config.depth),
             lattice_energy: WeightedHistogram::new(config.depth),
             recoil_energy: WeightedHistogram::new(config.depth),
+            electronic_by_ions: WeightedHistogram::new(config.depth),
+            electronic_by_recoils: WeightedHistogram::new(config.depth),
+            lattice_by_ions: WeightedHistogram::new(config.depth),
+            lattice_by_recoils: WeightedHistogram::new(config.depth),
             nrt_hist: WeightedHistogram::new(config.depth),
             kp_hist: WeightedHistogram::new(config.depth),
             escapes: species_z
@@ -432,16 +496,24 @@ impl IonTally {
             nrt.merge(&l.nrt);
             defects.merge(&l.defects);
         }
-        let mut vacancy_hist = self.displacement_hist.clone();
-        for (v, r) in vacancy_hist
-            .counts
-            .iter_mut()
-            .zip(&self.replacement_hist.counts)
-        {
-            *v -= r;
-        }
-        vacancy_hist.underflow -= self.replacement_hist.underflow;
-        vacancy_hist.overflow -= self.replacement_hist.overflow;
+        let vacancy_hist = vacancies(&self.displacement_hist, &self.replacement_hist);
+        let by_element = ElementDamageReport {
+            species: self
+                .species_defects
+                .iter()
+                .enumerate()
+                .map(|(i, s)| SpeciesDefectProfile {
+                    species: i,
+                    z: self.species_z[i],
+                    beam: i == 0,
+                    displacements: s.displacements.clone(),
+                    vacancies: vacancies(&s.displacements, &s.replacements),
+                    interstitials: s.interstitials.clone(),
+                    replacements: s.replacements.clone(),
+                })
+                .collect(),
+            knock_on_histogram: self.knock_on_hist.clone(),
+        };
         let damage = DamageReport {
             nrt,
             cascade: defects.report(),
@@ -460,6 +532,7 @@ impl IonTally {
             replacement_histogram: self.replacement_hist.clone(),
             nrt_histogram: self.nrt_hist.clone(),
             kinchin_pease_histogram: self.kp_hist.clone(),
+            by_element: Some(by_element),
         };
         let species: Vec<SpeciesEscape> = self
             .escapes
@@ -489,6 +562,12 @@ impl IonTally {
             electronic: self.electronic_energy.clone(),
             lattice: self.lattice_energy.clone(),
             recoil: self.recoil_energy.clone(),
+            split: Some(EnergySplitReport {
+                electronic_by_ions: self.electronic_by_ions.clone(),
+                electronic_by_recoils: self.electronic_by_recoils.clone(),
+                lattice_by_ions: self.lattice_by_ions.clone(),
+                lattice_by_recoils: self.lattice_by_recoils.clone(),
+            }),
         };
         IonReport {
             histories: h,
@@ -514,17 +593,39 @@ impl BcaTally for IonTally {
         channel: ElectronicChannel,
         energy_ev: f64,
     ) {
+        let (all, part) = if p.is_primary() {
+            (&mut self.electronic_energy, &mut self.electronic_by_ions)
+        } else {
+            (&mut self.electronic_energy, &mut self.electronic_by_recoils)
+        };
         match channel {
             ElectronicChannel::NonLocal => {
-                self.electronic_energy
-                    .fill_segment(from[0], p.pos[0], energy_ev);
+                let x0 = from[0];
+                let x1 = p.pos[0];
+                all.fill_segment(x0, x1, energy_ev);
+                part.fill_segment(x0, x1, energy_ev);
             }
-            ElectronicChannel::Local => self.electronic_energy.fill(p.pos[0], energy_ev),
+            ElectronicChannel::Local => {
+                all.fill(p.pos[0], energy_ev);
+                part.fill(p.pos[0], energy_ev);
+            }
         }
     }
 
-    fn lattice(&mut self, at: [f64; 3], _layer: usize, kind: LatticeDeposit, energy_ev: f64) {
+    fn lattice(
+        &mut self,
+        at: [f64; 3],
+        _layer: usize,
+        kind: LatticeDeposit,
+        energy_ev: f64,
+        generation: u32,
+    ) {
         self.lattice_energy.fill(at[0], energy_ev);
+        if generation == 0 {
+            self.lattice_by_ions.fill(at[0], energy_ev);
+        } else {
+            self.lattice_by_recoils.fill(at[0], energy_ev);
+        }
         if kind == LatticeDeposit::Subthreshold {
             self.last_site.clear();
         }
@@ -536,9 +637,11 @@ impl BcaTally for IonTally {
         let acc = &mut self.layers[layer];
         acc.defects.displacements += 1;
         self.displacement_hist.fill(r.pos[0]);
+        self.species_defects[r.species].displacements.fill(r.pos[0]);
         if r.generation == 1 {
             // A PKA: the transfer T is the recoil energy plus the binding
             // energy the engine left in the lattice.
+            self.knock_on_hist.fill(r.pos[0]);
             let c = &self.consts[layer];
             let t = r.energy_ev + e_b;
             let t_dam = damage_energy_ev(t, f64::from(r.z), r.mass_amu, c.mean_z, c.mean_a);
@@ -557,17 +660,26 @@ impl BcaTally for IonTally {
     }
 
     fn stopped(&mut self, p: &Particle) {
-        let replaced = self.last_site.stopped(p).is_some();
+        // A replacement is attributed to the species of the displaced atom
+        // whose site was filled, as the voxel tally attributes it.
+        let replaced = self.last_site.stopped(p);
         let x = p.pos[0];
         // The rest energy of every stopped particle is lattice energy, so the
         // profile integrates to `budget.lattice + budget.rest`.
         self.lattice_energy.fill(x, p.energy_ev);
-        if replaced {
+        if p.is_primary() {
+            self.lattice_by_ions.fill(x, p.energy_ev);
+        } else {
+            self.lattice_by_recoils.fill(x, p.energy_ev);
+        }
+        if let Some(species) = replaced {
             self.layers[p.layer].defects.replacements += 1;
             self.replacement_hist.fill(x);
+            self.species_defects[species].replacements.fill(x);
         } else if !p.is_primary() {
             self.layers[p.layer].defects.interstitials += 1;
             self.interstitial_hist.fill(x);
+            self.species_defects[p.species].interstitials.fill(x);
         }
         if p.is_primary() {
             let (y, z) = (p.pos[1], p.pos[2]);
@@ -640,9 +752,17 @@ impl BcaTally for IonTally {
         self.displacement_hist.merge(&o.displacement_hist);
         self.replacement_hist.merge(&o.replacement_hist);
         self.interstitial_hist.merge(&o.interstitial_hist);
+        for (a, b) in self.species_defects.iter_mut().zip(&o.species_defects) {
+            a.merge(b);
+        }
+        self.knock_on_hist.merge(&o.knock_on_hist);
         self.electronic_energy.merge(&o.electronic_energy);
         self.lattice_energy.merge(&o.lattice_energy);
         self.recoil_energy.merge(&o.recoil_energy);
+        self.electronic_by_ions.merge(&o.electronic_by_ions);
+        self.electronic_by_recoils.merge(&o.electronic_by_recoils);
+        self.lattice_by_ions.merge(&o.lattice_by_ions);
+        self.lattice_by_recoils.merge(&o.lattice_by_recoils);
         self.nrt_hist.merge(&o.nrt_hist);
         self.kp_hist.merge(&o.kp_hist);
         for (a, b) in self.escapes.iter_mut().zip(&o.escapes) {
@@ -739,6 +859,36 @@ pub struct EnergyProfileReport {
     /// share of the other two profiles in a later stage, not an extra
     /// channel: do not add it to them.
     pub recoil: WeightedHistogram,
+    /// The electronic and the lattice profile again, each split into the
+    /// part lost by the beam particles and the part lost by the recoils.
+    /// Present for every new run. Older saved reports lack this breakdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split: Option<EnergySplitReport>,
+}
+
+/// Who lost the energy of [`EnergyProfileReport`]: the beam particle of a
+/// history (generation 0, "ions") or a recoil of any generation. Each pair
+/// sums to the all-particle profile of the same name, bin by bin and in the
+/// underflow and overflow, up to floating-point rounding (the three sums are
+/// accumulated separately).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnergySplitReport {
+    /// Electronic loss of the beam particles. With
+    /// [`Self::electronic_by_recoils`] it sums to
+    /// [`EnergyProfileReport::electronic`].
+    pub electronic_by_ions: WeightedHistogram,
+    /// Electronic loss of the recoils.
+    pub electronic_by_recoils: WeightedHistogram,
+    /// Energy left in the lattice by the beam particles: its subthreshold
+    /// and weak-collision transfers, the binding energy of the recoils it
+    /// displaces, and its rest energy. With [`Self::lattice_by_recoils`] it
+    /// sums to [`EnergyProfileReport::lattice`].
+    pub lattice_by_ions: WeightedHistogram,
+    /// Energy left in the lattice by the recoils: their subthreshold and
+    /// weak-collision transfers, the binding energy of the recoils they
+    /// displace, and their rest energy where they stop, including a recoil
+    /// that is not followed.
+    pub lattice_by_recoils: WeightedHistogram,
 }
 
 /// Damage, as two separate kinds of result. See [`crate::ion::damage`].
@@ -763,6 +913,59 @@ pub struct DamageReport {
     /// Kinchin-Pease displacement estimate by PKA depth, m; sums to
     /// `nrt.kinchin_pease_displacements`.
     pub kinchin_pease_histogram: WeightedHistogram,
+    /// The cascade defect depth histograms again, one set per target
+    /// element, and the primary knock-on atoms by depth. Present for every
+    /// new run. Older saved reports lack them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_element: Option<ElementDamageReport>,
+}
+
+/// The cascade defects of [`DamageReport`] per target element, and the
+/// primary knock-on atoms by depth. The histograms above are sums over the
+/// elements; these keep the elements apart, so a compound target has one
+/// vacancy profile per element. They are always on: no input key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ElementDamageReport {
+    /// One entry per species index of the run ([`IonReport::species_z`]),
+    /// the target elements in order of first appearance after index 0, the
+    /// beam. The beam's entry is always empty: a beam particle is never a
+    /// displaced target atom, and a replacement is attributed to the
+    /// displaced atom's species.
+    pub species: Vec<SpeciesDefectProfile>,
+    /// Primary knock-on atoms by depth, m: one count for every target atom
+    /// displaced by a beam particle (a recoil of generation 1), of every
+    /// element. Its sum over the bins, the underflow and the overflow is
+    /// [`NrtDamage::pka_count`].
+    pub knock_on_histogram: Histogram,
+}
+
+/// The cascade defect depth profiles of one species, as [`CascadeDefects`]
+/// counts them. Summed over the species, each profile is the all-element
+/// histogram of the same name in [`DamageReport`], bin by bin and in the
+/// underflow and overflow. With
+/// [`BcaConfig::follow_recoils`](crate::ion::bca::BcaConfig::follow_recoils)
+/// `= false` nothing replaces a displaced atom, so the vacancies are the
+/// primary knock-ons of the species and the interstitials the same atoms
+/// resting where they were created, as for the all-element counts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeciesDefectProfile {
+    /// Species index.
+    pub species: usize,
+    /// Atomic number.
+    pub z: u8,
+    /// True for the beam species (index 0), false for a target element.
+    pub beam: bool,
+    /// Depth histogram of the atoms of this species that were displaced, m.
+    pub displacements: Histogram,
+    /// Depth histogram of the vacancies of this species, m: `displacements`
+    /// minus `replacements`.
+    pub vacancies: Histogram,
+    /// Depth histogram of the interstitials of this species, m: recoils of
+    /// this species that came to rest in the target without filling a site.
+    pub interstitials: Histogram,
+    /// Depth histogram of the replacements of this species, m, at the site
+    /// of the displaced atom, which is an atom of this species.
+    pub replacements: Histogram,
 }
 
 /// Damage in one layer.

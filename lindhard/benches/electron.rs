@@ -25,8 +25,8 @@ use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use std::cell::OnceCell;
 use std::hint::black_box;
 
-use lindhard::electron::transport::Transport;
-use lindhard::input::electron::{assemble, ResolvedElectron};
+use lindhard::input::electron::assemble::{self, Engine};
+use lindhard::input::electron::ResolvedElectron;
 use lindhard::tally::FullElectronTally;
 
 use electron_common as ec;
@@ -78,14 +78,14 @@ fn bench_transport(c: &mut Criterion) {
     for p in &ec::PROBLEMS {
         // Built on first use, so a filtered run (`-- e_1keV_si`) only pays
         // for the tables of the problems it measures.
-        let state: OnceCell<(ResolvedElectron, Transport, FullElectronTally)> = OnceCell::new();
+        let state: OnceCell<(ResolvedElectron, Engine, FullElectronTally)> = OnceCell::new();
         let setup = || {
             let (r, _) = ec::problem_input(p, p.bench_histories).expect("electron input");
             let tables = one
                 .install(|| assemble::material_tables(&r))
                 .expect("tables");
             let t = assemble::transport(&r, &tables).expect("transport");
-            let proto = FullElectronTally::new(&t, r.tally.clone()).expect("tally");
+            let proto = t.tally(r.tally.clone()).expect("tally");
             (r, t, proto)
         };
         let n = p.bench_histories;

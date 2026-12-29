@@ -525,7 +525,14 @@ impl BcaTally for VoxelTally {
         self.tracker.clear();
     }
 
-    fn lattice(&mut self, at: [f64; 3], _layer: usize, kind: LatticeDeposit, energy_ev: f64) {
+    fn lattice(
+        &mut self,
+        at: [f64; 3],
+        _layer: usize,
+        kind: LatticeDeposit,
+        energy_ev: f64,
+        _generation: u32,
+    ) {
         if kind == LatticeDeposit::Subthreshold {
             self.tracker.clear();
         }

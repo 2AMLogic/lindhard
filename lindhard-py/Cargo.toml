@@ -21,7 +21,7 @@ workspace = true
 
 [dependencies]
 lindhard = { workspace = true }
-lindhard-cli = { path = "../lindhard-cli", version = "0.0.1" }
+lindhard-cli = { path = "../lindhard-cli" }
 pyo3 = { version = "0.29", features = ["abi3-py39"] }
 numpy = "0.29"
 serde = { version = "1.0.229", features = ["derive"] }

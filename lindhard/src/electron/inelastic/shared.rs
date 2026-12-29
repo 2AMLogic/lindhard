@@ -1,12 +1,15 @@
-//! Argument checks and unit conversions shared by the inelastic models.
+//! Argument checks, unit conversions and the kinematic limits of the DIIMFP
+//! shared by the inelastic models.
 //!
 //! The single-pole Penn model ([`super::penn`]), the full Penn algorithm
 //! ([`super::full_penn`]) and the Mermin-ELF model ([`super::mermin`]) take
-//! the same arguments — an electron energy, a Fermi energy, a relative
-//! integration tolerance — and all return the inverse IMFP and the stopping
-//! power as an [`InelasticPoint`] built from atomic units. One definition of
-//! each check and each conversion lives here, so the three cannot drift apart
-//! in their validity rules or in the wording of the errors they return (#745).
+//! the same arguments — an electron energy, an energy loss, a Fermi energy, a
+//! relative integration tolerance — integrate the same DIIMFP, and all
+//! return the inverse IMFP and the stopping power as an [`InelasticPoint`]
+//! built from atomic units. One definition of each check, each conversion
+//! and of the DIIMFP's momentum-transfer limits lives here, so the three
+//! cannot drift apart in their validity rules or in the wording of the
+//! errors they return (#745, #1020).
 //!
 //! Nothing here is public: the models keep their own public methods and doc
 //! comments, and the errors are the same `ElectronDataError::Invalid` values
@@ -36,6 +39,33 @@ pub(super) fn check_energy(what: &'static str, v: f64) -> Result<()> {
             reason: format!("must be finite and positive, got {v} eV"),
         })
     }
+}
+
+/// `loss_ev`, an energy loss in eV, must be finite.
+pub(super) fn check_loss(loss_ev: f64) -> Result<()> {
+    if loss_ev.is_finite() {
+        Ok(())
+    } else {
+        Err(ElectronDataError::Invalid {
+            what: "energy loss",
+            reason: format!("must be finite, got {loss_ev} eV"),
+        })
+    }
+}
+
+/// The kinematic momentum-transfer limits `q±` of the DIIMFP (S2017 eq. (2),
+/// nonrelativistic; see the single-pole module docs) at `T' = tp` and loss
+/// `w`, atomic units: `k = sqrt(2T')`, `s = sqrt(2(T' - w))`, `q+ = k + s`
+/// and `q- = 2w / (k + s)`, which is `k - s` written without cancellation
+/// (`k² - s² = 2w`). `None` for an empty or non-finite window.
+pub(super) fn diimfp_q_range(tp: f64, w: f64) -> Option<(f64, f64)> {
+    let k = (2.0 * tp).sqrt();
+    let s = (2.0 * (tp - w)).max(0.0).sqrt();
+    let (q_minus, q_plus) = (2.0 * w / (k + s), k + s);
+    if q_plus.is_nan() || q_plus <= q_minus {
+        return None;
+    }
+    Some((q_minus, q_plus))
 }
 
 /// `fermi_ev` must be finite and non-negative; returns it in Hartree, the
@@ -125,6 +155,28 @@ mod tests {
                 ("single-pole", single.imfp_and_stopping(bad).unwrap_err()),
                 ("full", full.imfp_and_stopping(bad).unwrap_err()),
                 ("mermin", mermin.imfp_and_stopping(bad).unwrap_err()),
+            ] {
+                assert_eq!(reason(got), want, "{name} at {bad}");
+            }
+        }
+    }
+
+    /// The three models reject a non-finite energy loss with the same `what`
+    /// and the same wording (#1020).
+    #[test]
+    fn the_three_models_reject_a_bad_loss_alike() {
+        let single = SinglePolePenn::new(elf());
+        let full = FullPenn::new(elf());
+        let mermin = mermin();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let want = ("energy loss", format!("must be finite, got {bad} eV"));
+            for (name, got) in [
+                (
+                    "single-pole",
+                    single.diimfp_per_m_ev(100.0, bad).unwrap_err(),
+                ),
+                ("full", full.diimfp_per_m_ev(100.0, bad).unwrap_err()),
+                ("mermin", mermin.diimfp_per_m_ev(100.0, bad).unwrap_err()),
             ] {
                 assert_eq!(reason(got), want, "{name} at {bad}");
             }

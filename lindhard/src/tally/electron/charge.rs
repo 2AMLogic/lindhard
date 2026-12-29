@@ -6,8 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{CartesianGrid, CylindricalGrid};
-use crate::electron::transport::{ElectronState, Face};
+use super::{relative_to_axis, CartesianGrid, CylindricalGrid};
+use crate::electron::transport::Face;
 
 /// Electron counts at one place, split by the generation of the electron:
 /// charge in units of the electron's, per [`ChargeReport`]'s convention.
@@ -150,6 +150,7 @@ impl ChargeGrid {
 /// nothing but the transport events.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ChargeAcc {
+    axis: [f64; 2],
     layers: ChargeGrid,
     cartesian: Option<(CartesianGrid, ChargeGrid)>,
     cylindrical: Option<(CylindricalGrid, ChargeGrid)>,
@@ -164,10 +165,12 @@ impl ChargeAcc {
     /// deposition grids of the tally's configuration.
     pub(super) fn new(
         n_layers: usize,
+        axis: [f64; 2],
         cartesian: Option<CartesianGrid>,
         cylindrical: Option<CylindricalGrid>,
     ) -> Self {
         Self {
+            axis,
             layers: ChargeGrid::new(n_layers),
             // The grids were size-validated before this (a `GridTooLarge`
             // configuration never reaches a tally), so the fallback count is
@@ -181,25 +184,25 @@ impl ChargeAcc {
     }
 
     /// An electron of the given generation terminated at `at`.
-    pub(super) fn stop(&mut self, at: &ElectronState, secondary: bool) {
-        self.layers.stop(Some(at.layer), secondary);
+    pub(super) fn stop(&mut self, layer: usize, pos: [f64; 3], secondary: bool) {
+        self.layers.stop(Some(layer), secondary);
         if let Some((g, a)) = &mut self.cartesian {
-            a.stop(g.locate(at.pos), secondary);
+            a.stop(g.locate(pos), secondary);
         }
         if let Some((g, a)) = &mut self.cylindrical {
-            a.stop(g.locate(at.pos), secondary);
+            a.stop(g.locate(relative_to_axis(pos, self.axis)), secondary);
         }
     }
 
     /// A hole was left at `at` by a collision of an electron of the given
     /// generation.
-    pub(super) fn create(&mut self, at: &ElectronState, by_secondary: bool) {
-        self.layers.create(Some(at.layer), by_secondary);
+    pub(super) fn create(&mut self, layer: usize, pos: [f64; 3], by_secondary: bool) {
+        self.layers.create(Some(layer), by_secondary);
         if let Some((g, a)) = &mut self.cartesian {
-            a.create(g.locate(at.pos), by_secondary);
+            a.create(g.locate(pos), by_secondary);
         }
         if let Some((g, a)) = &mut self.cylindrical {
-            a.create(g.locate(at.pos), by_secondary);
+            a.create(g.locate(relative_to_axis(pos, self.axis)), by_secondary);
         }
     }
 

@@ -16,18 +16,19 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use lindhard::electron::data::{CrossSectionTable, ShellChannelTable};
 use lindhard::electron::inelastic::table::mean_loss_ev;
-use lindhard::electron::transport::{LayerTables, RunMetadata, Transport};
+use lindhard::electron::transport::{LayerTables, Primary, RunMetadata};
+use lindhard::exposure::{
+    direct_dose as dose_on_geometry, DirectConfig, DirectDose, ExposureError, Grid, Shot,
+};
 use lindhard::input::electron::{
     assemble, DataFile, ElectronInput, ResolvedElectron, ResolvedElectronMaterial,
 };
-use lindhard::input::ModelInfo;
-use lindhard::tally::{
-    fit_psf, ChargeCells, ElectronReport, FullElectronTally, PsfFitOptions, PsfModel, PsfReport,
-};
+use lindhard::input::{ModelInfo, Target};
+use lindhard::tally::{ChargeCells, ElectronReport};
 use serde::Serialize;
 
 use crate::output::{
-    csv_field, hist_rows, software, target_layers, Format, LayerOut, Software, NM,
+    csv_field, hist_rows, software, target_layers, target_solids, Format, LayerOut, Software, NM,
 };
 use crate::table_cache::{CacheFile, TableCache, TableKind, TableSource};
 
@@ -51,12 +52,7 @@ pub const EXPOSURE_FILE: &str = "electron_exposure_histogram.csv";
 pub const TABLES_FILE: &str = "electron_tables.csv";
 pub use crate::output::DAMAGE_EXPORT_FILE;
 
-/// Histories per work chunk of the parallel driver. Fixed, so the summation
-/// order, and therefore every output bit, does not depend on the thread
-/// count; recorded in `physics.transport.chunk_size`. Electron histories
-/// (with their secondaries) are long, so chunks are smaller than the ion
-/// engine's.
-pub const CHUNK_SIZE: u64 = 16;
+pub use assemble::{PsfOutcome, CHUNK_SIZE};
 
 /// The two tables of one material.
 #[derive(Debug)]
@@ -151,54 +147,23 @@ pub struct ElectronSimulation {
     pub info: ElectronRunInfo,
 }
 
-/// The radial profile of `tally.psf` with the fits that succeeded, and the
-/// error of each fit that did not.
-#[derive(Debug)]
-pub struct PsfOutcome {
-    /// The profile and the successful fits, in input order.
-    pub report: PsfReport,
-    /// The models whose fit failed, with the error.
-    pub errors: Vec<(PsfModel, String)>,
-}
-
-/// Fits each requested model to the profile. A failing fit is recorded and
-/// does not stop the others or the run.
-fn psf_outcome(r: &ResolvedElectron, report: &ElectronReport) -> Option<PsfOutcome> {
-    let profile = report.deposition.psf.clone()?;
-    let options = PsfFitOptions {
-        normalization: r.psf_normalization,
-        ..Default::default()
-    };
-    let mut fits = Vec::new();
-    let mut errors = Vec::new();
-    for &m in &r.psf_fits {
-        match fit_psf(&profile, m, &options) {
-            Ok(f) => fits.push(f),
-            Err(e) => errors.push((m, e.to_string())),
-        }
-    }
-    Some(PsfOutcome {
-        report: PsfReport { profile, fits },
-        errors,
-    })
-}
-
 /// The pure parts of the assembly live in the library
 /// ([`lindhard::input::electron::assemble`], #750) so that the library's own
 /// benches, examples and tests build the tables `lindhard run` builds. These
 /// two are part of the table cache key and are used by `lindhard-py` and the
 /// CLI examples, so they keep their `lindhard_cli::electron` path.
-pub use lindhard::input::electron::assemble::{inelastic_axis, rate_refinement};
+pub use lindhard::input::electron::assemble::{inelastic_axis, rate_refinement, Engine};
 
 /// The cross-section tables of every material of `r` (or read from `cache`)
 /// and the transport engine built on them, with the insulator and inner-shell
 /// channels the input asks for, plus the seconds the tables took. The tables
-/// are built on `pool`.
+/// are built on `pool`. The engine is on the input's layer stack, or on its
+/// `[[target.solids]]` scene.
 pub fn build_transport(
     r: &ResolvedElectron,
     pool: &rayon::ThreadPool,
     cache: Option<&TableCache>,
-) -> Result<(Transport, Vec<MaterialTables>, f64)> {
+) -> Result<(Engine, Vec<MaterialTables>, f64)> {
     let t0 = Instant::now();
     // The table cache and the per-material `anyhow` context are the CLI's; the
     // builds themselves are the library's.
@@ -265,7 +230,8 @@ pub fn simulate_electron(
     let pool = crate::pool::build(threads)?;
 
     let (transport, tables, table_build_s) = build_transport(r, &pool, cache)?;
-    let mut proto = FullElectronTally::new(&transport, r.tally.clone())
+    let mut proto = transport
+        .tally(r.tally.clone())
         .context("setting up the electron tally")?;
     if let Some(g) = r.voxel_grid {
         proto = proto.with_voxel_grid(g);
@@ -286,7 +252,7 @@ pub fn simulate_electron(
         .context("electron transport failed")?;
     let transport_s = t1.elapsed().as_secs_f64();
     let report = run.tally.report();
-    let psf = psf_outcome(r, &report);
+    let psf = assemble::psf_outcome(r, &report);
     let voxel = run.tally.voxel_report();
     Ok(ElectronSimulation {
         tables,
@@ -301,6 +267,24 @@ pub fn simulate_electron(
             histories_per_s: r.input.run.histories as f64 / transport_s.max(f64::MIN_POSITIVE),
         },
     })
+}
+
+/// The direct exposure dose of `shots`
+/// ([`lindhard::exposure::direct_dose`]) on the target of `engine`: a layer
+/// stack, or the `[[target.solids]]` scene the convolution of a laterally
+/// uniform film cannot describe. Arguments as there.
+pub fn direct_dose(
+    engine: &Engine,
+    primary: &Primary,
+    shots: &[Shot],
+    global_blur_m: f64,
+    grid: &Grid,
+    cfg: &DirectConfig,
+) -> Result<DirectDose, ExposureError> {
+    match engine {
+        Engine::Stack(t) => dose_on_geometry(t, primary, shots, global_blur_m, grid, cfg),
+        Engine::Csg(t) => dose_on_geometry(t, primary, shots, global_blur_m, grid, cfg),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -435,8 +419,8 @@ fn results_json(
             }
         }
     }
-    for face in ["front", "back"] {
-        let f = &mut v[face];
+    for face in ["front", "back", "side"] {
+        let Some(f) = v.get_mut(face) else { continue };
         if let Some(o) = f.as_object_mut() {
             o.remove("energy_histogram");
         }
@@ -531,8 +515,8 @@ fn damage_json(r: &ResolvedElectron, report: &ElectronReport) -> serde_json::Val
     let mut pairs_total = Some(0.0);
     for (i, &mi) in r.layer_material.iter().enumerate() {
         let m = &r.materials[mi];
-        let ion = d.per_layer_ionisation_ev.get(i).copied().unwrap_or(0.0);
-        let lat = d.per_layer_lattice_ev.get(i).copied().unwrap_or(0.0);
+        let ion = d.per_layer_ionisation_ev[i];
+        let lat = d.per_layer_lattice_ev[i];
         let mut o = json!({
             "layer": i,
             "material": m.name,
@@ -558,7 +542,7 @@ fn damage_json(r: &ResolvedElectron, report: &ElectronReport) -> serde_json::Val
                 }
             }
         }
-        let k = lindhard::electron::knock_on::layer_report(i, r.stack.layers()[i].material(), beam);
+        let k = lindhard::electron::knock_on::layer_report(i, &r.layers[i].material, beam);
         o["knock_on"] = json!(k
             .elements
             .iter()
@@ -646,7 +630,10 @@ pub fn psf_parameters_csv(sim: &ElectronSimulation) -> Option<String> {
 
 /// The `electron_summary.json` text (pretty-printed, trailing newline).
 pub fn summary_json(r: &ResolvedElectron, sim: &ElectronSimulation) -> Result<String> {
-    let target = target_layers(&r.stack, &r.layers);
+    let target = match &r.target {
+        Target::Stack(stack) => target_layers(stack, &r.layers),
+        Target::Csg(g) => target_solids(g, &r.layers),
+    };
     let materials = r
         .materials
         .iter()
@@ -746,7 +733,7 @@ pub fn damage_export_parts(
     let report = sim.voxel.clone()?;
     Some(crate::output::prepare_export(
         report,
-        &r.stack,
+        r.target.geometry(),
         "electron",
         r.input.run.seed,
         &r.input,

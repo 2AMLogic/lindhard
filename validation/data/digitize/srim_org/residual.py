@@ -26,10 +26,6 @@ def ratio(y):
     return 1 + (ONE_ROW - y) * 0.05 / ROWS_PER_005
 
 
-def ratio_per_px():
-    return 0.05 / ROWS_PER_005
-
-
 def black_runs(r, x, y0, y1):
     """(start, end) of each vertical run of black in column x, inside the
     panel (frame rows excluded)."""

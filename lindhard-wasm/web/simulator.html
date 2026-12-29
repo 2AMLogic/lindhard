@@ -16,7 +16,7 @@
   #app { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 1.5rem; }
   #runbar { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); padding: .5rem 0; margin-bottom: .75rem; }
   #runbar .tools { align-items: center; margin: 0 0 .3rem; }
-  #runbar button#btn-run { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; padding: .4rem 1.4rem; }
+  #runbar button#btn-run { background: var(--lh-accent, var(--accent)); color: var(--bg); border-color: var(--lh-accent, var(--accent)); font-weight: 700; padding: .4rem 1.4rem; }
   #runbar button#btn-run:disabled { opacity: .5; }
   #runbar progress { flex: 1 1 8rem; width: auto; min-width: 6rem; }
   #runbar #status { margin: 0; min-height: 1.4rem; font-size: .9rem; }
@@ -145,8 +145,8 @@
 <!--SITE_HEADER-->
 <main>
 <h1 id="title">lindhard simulator</h1>
-<p id="intro">Set up a beam and a layered target — amorphous, or crystalline on
-the lattice — then run it. The
+<p id="intro">Set up a beam and a layered target (amorphous, or crystalline on
+the lattice), then run it. The
 <a href="https://github.com/2AMLogic/lindhard">lindhard</a> binary-collision engine
 runs in your browser (WebAssembly, in a Web Worker); nothing is sent to a server.
 The page opens with an example run. <a href="index.html">Quick range</a> is the

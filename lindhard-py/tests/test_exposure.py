@@ -67,3 +67,26 @@ def test_exposure_direct_shapes_threads_and_errors():
     assert r1["flagged"].dtype == np.bool_
     with pytest.raises(lh.InputError):
         lh.exposure_direct(*args, **{**kw, "replicas": 1})
+
+
+def test_finite_target_misses_raise_python_exceptions():
+    from pathlib import Path
+
+    case = Path(__file__).resolve().parents[2] / "examples" / "electron" / "e_10keV_si_masked.toml"
+    text = case.read_text().replace("points_per_decade = 8.0", "points_per_decade = 2.0")
+    for beam in [
+        "landing_nm = [2000.0, 0.0]",
+        'profile = { model = "rectangle", width_y_nm = 20000.0, width_z_nm = 20000.0 }',
+    ]:
+        run = lh.ElectronRun.from_toml(
+            text.replace("[electron.beam]", "[electron.beam]\n" + beam), base_dir=case.parent
+        )
+        with pytest.raises(lh.RunError, match="beam landing point"):
+            run.run(histories=32, threads=2)
+
+    run = lh.ElectronRun.from_toml(text, base_dir=case.parent)
+    with pytest.raises(lh.InputError, match="beam landing point"):
+        lh.exposure_direct(
+            np.array([[2e-6, 0.0, 1.0]]), run, 0.0, 0.0, 2e-8, 2e-8, 1, 1,
+            **PSF, slab_hi_m=5e-8, histories_per_shot=2, replicas=2, threads=2,
+        )

@@ -199,6 +199,19 @@ fn same_seed_gives_the_same_histories_on_stack_and_uniform_voxels() {
         (rs.budget.deposited_ev - rv.budget.deposited_ev).abs() <= 1e-9 * rs.budget.deposited_ev
     );
     assert_eq!(vs.voxels.len(), vv.voxels.len());
+
+    // Fixed-seed baseline from main before solids support (#1049). Voxel
+    // radii are measured from the frame origin, about 1.4 µm from the entry.
+    let generation = rv.generation_volume.unwrap();
+    for (actual, expected) in [
+        (generation.mean_radius_m, 1.4150811507666642e-6),
+        (generation.rms_radius_m, 1.415268234695611e-6),
+    ] {
+        assert!(
+            (actual - expected).abs() <= 1e-9 * expected,
+            "{actual} vs {expected}"
+        );
+    }
 }
 
 #[test]
@@ -287,6 +300,10 @@ fn voxel_results_are_bit_identical_across_thread_counts() {
         one.voxel_report().unwrap().to_csv(),
         two.voxel_report().unwrap().to_csv()
     );
+
+    // The existing voxel spectrum bins lateral escapes by the depth axis.
+    let side = one.report().side.unwrap();
+    assert_eq!(side.fast.polar_histogram.counts, [4, 29, 97, 257, 380, 534]);
 }
 
 #[test]

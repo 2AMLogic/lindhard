@@ -1,58 +1,51 @@
-/* Shared design tokens for every page of the site: landing page, book,
-   range calculator and simulator. One source; scripts/deploy-site.sh (via
-   validation/assemble_site.py) copies it next to each surface.
+/* Shared 2AM Logic dark-neon design tokens for every surface of the site:
+   landing page, physics manual (mdBook), range calculator, and simulator.
+   One source; scripts/deploy-site.sh (via validation/assemble_site.py) copies
+   it next to each surface. Dark #0b0e13 by default so navigating between the
+   game, manual, and simulator never flashes white. */
+:root,
+:root.coal,
+:root.navy,
+:root.ayu,
+:root.light,
+:root.rust {
+  color-scheme: dark;
+  --night-950: #0b0e13;
+  --night-900: #10141b;
+  --night-800: #161b24;
+  --night-700: #232a36;
+  --fog-400: #8d97a5;
+  --fog-200: #c6cdd6;
+  --neon-orange: #ffa028;
+  --neon-orange-dim: #cc7d1a;
+  --neon-cyan: #3ee0e8;
+  --neon-cyan-dim: #2aa8b0;
+  --neon-red: #ff4d4d;
 
-   Light by default, dark when the reader's system asks for it. mdBook picks
-   its own theme class on <html>; the book's theme choice wins over the system
-   setting, so the explicit classes are listed too. */
-:root {
-  color-scheme: light dark;
-  --lh-bg: #ffffff;
-  --lh-surface: #f3f5f7;
-  --lh-fg: #1b1f24;
-  --lh-muted: #4b5563;
-  --lh-rule: #d0d7de;
-  --lh-link: #0b5cad;
-  --lh-caution: #b00020;
+  --lh-bg: var(--night-950);
+  --lh-surface: var(--night-800);
+  --lh-surface-deep: var(--night-900);
+  --lh-fg: var(--fog-200);
+  --lh-white: #ffffff;
+  --lh-muted: var(--fog-400);
+  --lh-rule: var(--night-700);
+  --lh-link: var(--neon-cyan);
+  --lh-accent: var(--neon-orange);
+  --lh-accent-dim: var(--neon-orange-dim);
+  --lh-caution: var(--neon-red);
 
-  /* Plot colours (Okabe-Ito: distinguishable under the common colour-vision
-     deficiencies; plots add a second cue such as dashes or markers). */
-  --lh-plot-1: #0072b2;
-  --lh-plot-2: #d55e00;
-  --lh-plot-3: #009e73;
-  --lh-plot-4: #cc79a7;
-  --lh-plot-5: #e69f00;
-  --lh-plot-6: #56b4e9;
-  --lh-plot-bar: #1f5fbf;
-  --lh-plot-mark: #d9534f;
+  /* Plot series tokens (distinguishable alongside dash/marker cues). */
+  --lh-plot-1: #ffa028;
+  --lh-plot-2: #3ee0e8;
+  --lh-plot-3: #c6cdd6;
+  --lh-plot-4: #cc7d1a;
+  --lh-plot-5: #2aa8b0;
+  --lh-plot-6: #8d97a5;
+  --lh-plot-bar: #3ee0e8;
+  --lh-plot-mark: #ff4d4d;
 
-  --lh-font: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --lh-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --lh-radius: 6px;
+  --lh-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --lh-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --lh-radius: 4px;
   --lh-bar-h: 2.75rem;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not(.light):not(.rust) {
-    color-scheme: dark;
-    --lh-bg: #12161b;
-    --lh-surface: #1c232b;
-    --lh-fg: #e6e9ed;
-    --lh-muted: #a3acb8;
-    --lh-rule: #2f3740;
-    --lh-link: #7ab7ff;
-    --lh-caution: #ff8a80;
-    --lh-plot-bar: #6fa8ff;
-  }
-}
-:root.coal, :root.navy, :root.ayu {
-  color-scheme: dark;
-  --lh-bg: #12161b;
-  --lh-surface: #1c232b;
-  --lh-fg: #e6e9ed;
-  --lh-muted: #a3acb8;
-  --lh-rule: #2f3740;
-  --lh-link: #7ab7ff;
-  --lh-caution: #ff8a80;
-  --lh-plot-bar: #6fa8ff;
-}
-:root.light, :root.rust { color-scheme: light; }

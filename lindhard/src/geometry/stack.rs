@@ -182,6 +182,7 @@ impl Geometry for Stack {
             }
         };
         Some(Exit {
+            from_region: region,
             distance: d,
             at,
             outcome,

@@ -1,5 +1,6 @@
 //! WebAssembly front end for `lindhard`: the steppable [`Simulation`] session
-//! behind the static simulator page in `web/`, plus the element table
+//! behind the static simulator page in `web/`, the [`DynamicSimulation`]
+//! session for fluence-dependent `[dynamic]` runs, [`ElectronSimulation`] for electron beams, plus the element table
 //! ([`elements_json`]) and the library version.
 //!
 //! [`Simulation`] is plain Rust (it resolves an ordinary `lindhard` input and
@@ -12,9 +13,12 @@
 //! It does not use `lindhard-cli`, whose run driver times itself with
 //! `std::time::Instant`, which is unavailable on `wasm32-unknown-unknown`.
 
+mod electron;
 mod session;
 
-pub use session::{elements_json, Simulation, MAX_IONS};
+pub use electron::ElectronSimulation;
+
+pub use session::{elements_json, DynamicSimulation, Simulation, MAX_IONS};
 
 use wasm_bindgen::prelude::*;
 
@@ -47,6 +51,22 @@ impl WasmSimulation {
             .map_err(|e| JsError::new(&e))
     }
 
+    /// Resolve `input_toml` and start primaries at `(x_nm, y_nm, z_nm)` inside
+    /// a target solid.
+    #[wasm_bindgen(js_name = withEntryNm)]
+    pub fn with_entry_nm(
+        input_toml: &str,
+        x_nm: f64,
+        y_nm: f64,
+        z_nm: f64,
+        record_histories: u32,
+        max_points: u32,
+    ) -> Result<WasmSimulation, JsError> {
+        Simulation::new_at_entry_nm(input_toml, [x_nm, y_nm, z_nm], record_histories, max_points)
+            .map(WasmSimulation)
+            .map_err(|e| JsError::new(&e))
+    }
+
     /// Run the next `count` histories; returns the histories done so far.
     pub fn step(&mut self, count: u32) -> Result<u32, JsError> {
         self.0.step(count).map_err(|e| JsError::new(&e))
@@ -70,6 +90,106 @@ impl WasmSimulation {
     /// The resolver's warnings.
     pub fn warnings(&self) -> Vec<String> {
         self.0.warnings()
+    }
+}
+
+/// A steppable simulation session for the in-browser simulator: the full
+/// engine behind a handle that a Web Worker drives in small chunks. The
+/// methods marshal to [`ElectronSimulation`], where the behaviour is documented.
+#[wasm_bindgen(js_name = ElectronSimulation)]
+#[derive(Debug)]
+pub struct WasmElectronSimulation(ElectronSimulation);
+
+#[wasm_bindgen(js_class = ElectronSimulation)]
+impl WasmElectronSimulation {
+    /// Resolve the TOML run description `input_toml` and prepare the run.
+    /// Throws a JavaScript `Error` with the library's message on invalid
+    /// input.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        input_toml: &str,
+        record_histories: u32,
+        max_points: u32,
+    ) -> Result<WasmElectronSimulation, JsError> {
+        ElectronSimulation::new(input_toml, record_histories, max_points)
+            .map(WasmElectronSimulation)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Supply the bytes of a data file referenced by electron TOML.
+    #[wasm_bindgen(js_name = setDataFile)]
+    pub fn set_data_file(path: &str, bytes: &[u8]) {
+        ElectronSimulation::set_data_file(path, bytes);
+    }
+
+    /// Release the registered file bytes after constructing sessions.
+    #[wasm_bindgen(js_name = clearDataFiles)]
+    pub fn clear_data_files() {
+        ElectronSimulation::clear_data_files();
+    }
+
+    /// Run the next `count` histories; returns the histories done so far.
+    pub fn step(&mut self, count: u32) -> Result<u32, JsError> {
+        self.0.step(count).map_err(|e| JsError::new(&e))
+    }
+
+    /// True once all `run.histories` histories have run.
+    pub fn done(&self) -> bool {
+        self.0.done()
+    }
+
+    /// The electron tally's report of everything run so far, as JSON.
+    pub fn report_json(&self) -> Result<String, JsError> {
+        self.0.report_json().map_err(|e| JsError::new(&e))
+    }
+
+    /// The trajectories recorded since the last call, as JSON; forgets them.
+    pub fn take_trajectories_json(&mut self) -> String {
+        self.0.take_trajectories_json()
+    }
+
+    /// The resolver's warnings.
+    pub fn warnings(&self) -> Vec<String> {
+        self.0.warnings()
+    }
+}
+
+/// A steppable fluence-dependent (`[dynamic]`) run for a Web Worker. The
+/// methods marshal to [`DynamicSimulation`], where the behaviour is
+/// documented.
+#[wasm_bindgen(js_name = DynamicSimulation)]
+#[derive(Debug)]
+pub struct WasmDynamicSimulation(DynamicSimulation);
+
+#[wasm_bindgen(js_class = DynamicSimulation)]
+impl WasmDynamicSimulation {
+    /// Resolve the TOML run description `input_toml`, which must have a
+    /// `[dynamic]` section. Throws a JavaScript `Error` on invalid input.
+    #[wasm_bindgen(constructor)]
+    pub fn new(input_toml: &str) -> Result<WasmDynamicSimulation, JsError> {
+        DynamicSimulation::new(input_toml)
+            .map(WasmDynamicSimulation)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Run one accepted fluence step; returns the steps accepted so far.
+    pub fn step(&mut self) -> Result<u32, JsError> {
+        self.0.step().map_err(|e| JsError::new(&e))
+    }
+
+    /// True once all `run.ions` primaries have been used.
+    pub fn done(&self) -> bool {
+        self.0.done()
+    }
+
+    /// The resolver's warnings.
+    pub fn warnings(&self) -> Vec<String> {
+        self.0.warnings()
+    }
+
+    /// The per-step and per-slab tables of everything run so far, as JSON.
+    pub fn snapshot_json(&self) -> Result<String, JsError> {
+        self.0.snapshot_json().map_err(|e| JsError::new(&e))
     }
 }
 

@@ -101,6 +101,7 @@ validation/oracle-runs/
 .loom/account-health.json
 .loom/account-health.lock
 .loom/account-ranking.codex
+.loom/codex-quota-releases.json
 .loom/CANARY
 .loom/*.log
 .loom/*.sock
@@ -125,6 +126,7 @@ validation/oracle-runs/
 .claude/skills/repo/.install-local.json
 
 # Python bindings: local maturin build output
+lindhard-py/dist/
 lindhard-py/python/**/*.so
 lindhard-py/python/**/*.pyd
 lindhard-py/python/**/*.dylib

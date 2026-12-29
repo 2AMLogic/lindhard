@@ -236,9 +236,11 @@
 //! model approaches it.
 
 use super::bethe;
+use super::lindhard_gas::fermi_wavenumber_au;
 use super::quadrature::{integrate_segments, GaussLegendre};
 use super::shared::{
-    check_energy, check_relative_tolerance, fermi_energy_hartree, inelastic_point_from_au,
+    check_energy, check_loss, check_relative_tolerance, diimfp_q_range, fermi_energy_hartree,
+    inelastic_point_from_au,
 };
 use super::sum_rules::SumRuleReport;
 use crate::constants::BOHR_RADIUS;
@@ -263,19 +265,11 @@ const EXCHANGE_OUTER_TOLERANCE_FACTOR: f64 = 100.0;
 /// Gauss-Legendre order of the adaptive integrals.
 const GL_ORDER: usize = 5;
 
-/// `(3π/4)^(1/3)`: `k_F(ω_p) = KF · ω_p^(2/3)` (S2017, below eq. (8)).
-fn kf_coefficient() -> f64 {
-    (0.75 * PI).cbrt()
-}
-
-/// `k_F(ω_p)` in atomic units.
-fn fermi_wavenumber(wp: f64) -> f64 {
-    kf_coefficient() * wp.cbrt() * wp.cbrt()
-}
-
-/// `c = k_F(ω_p)² / 3`, the coefficient of `q²` in S2017 eq. (8).
+/// `c = k_F(ω_p)² / 3`, the coefficient of `q²` in S2017 eq. (8), with
+/// `k_F(ω_p) = (3π/4)^(1/3) ω_p^(2/3)` (S2017, below eq. (8); the electron
+/// gas's [`fermi_wavenumber_au`]).
 fn dispersion_c(wp: f64) -> f64 {
-    let kf = fermi_wavenumber(wp);
+    let kf = fermi_wavenumber_au(wp);
     kf * kf / 3.0
 }
 
@@ -583,7 +577,7 @@ impl SinglePolePenn {
             return self.elf_au(w);
         }
         match pole_plasma_frequency(q, w) {
-            Some(w0) => self.elf_au(w0) / (1.0 + PI * q * q / (6.0 * fermi_wavenumber(w0))),
+            Some(w0) => self.elf_au(w0) / (1.0 + PI * q * q / (6.0 * fermi_wavenumber_au(w0))),
             None => 0.0,
         }
     }
@@ -613,12 +607,7 @@ impl SinglePolePenn {
         binding_ev: f64,
     ) -> Result<f64> {
         check_energy("electron energy", energy_ev)?;
-        if !loss_ev.is_finite() {
-            return Err(ElectronDataError::Invalid {
-                what: "energy loss",
-                reason: format!("must be finite, got {loss_ev} eV"),
-            });
-        }
+        check_loss(loss_ev)?;
         check_binding(binding_ev)?;
         let h = HARTREE_EV;
         let p_au = self.diimfp_au(energy_ev / h, loss_ev / h, binding_ev / h);
@@ -674,7 +663,7 @@ impl SinglePolePenn {
     pub(super) fn q_integrand_au(&self, w: f64, u: f64) -> f64 {
         let q = u.exp();
         match pole_plasma_frequency(q, w) {
-            Some(w0) => self.elf_au(w0) / (1.0 + PI * q * q / (6.0 * fermi_wavenumber(w0))),
+            Some(w0) => self.elf_au(w0) / (1.0 + PI * q * q / (6.0 * fermi_wavenumber_au(w0))),
             None => 0.0,
         }
     }
@@ -696,9 +685,7 @@ impl SinglePolePenn {
             return None; // ω₀ < ω for q > 0, and ω₀ must be in the table
         }
         let tp = t + self.fermi;
-        let k = (2.0 * tp).sqrt();
-        let s = (2.0 * (tp - w)).max(0.0).sqrt();
-        let (q_minus, q_plus) = (2.0 * w / (k + s), k + s);
+        let (q_minus, q_plus) = diimfp_q_range(tp, w)?;
         // q where ω₀ = table knot w_j (decreasing in w_j). Knots below ω
         // only; ω₀ <= ω always.
         let q_of = |wj: f64| q2_at_pole_energy(wj, dispersion_c(wj), w).sqrt();

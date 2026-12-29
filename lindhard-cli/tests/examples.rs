@@ -137,6 +137,8 @@ fn check_tally_outputs(out: &Path, s: &serde_json::Value, stem: &str) {
         "lateral_profile",
         "damage_profile",
         "energy_profile",
+        "energy_split_profile",
+        "damage_by_element",
         "escape_spectra",
     ] {
         let name = s["files"][f].as_str().unwrap();
@@ -210,6 +212,116 @@ fn check_tally_outputs(out: &Path, s: &serde_json::Value, stem: &str) {
     assert_eq!(col_sum(&dmg, 2), c["vacancies"].as_u64().unwrap(), "{stem}");
     assert_eq!(col_sum(&dmg, 3), c["interstitials"].as_u64().unwrap());
     assert_eq!(col_sum(&dmg, 4), c["replacements"].as_u64().unwrap());
+    // The per-element defect profile keeps the elements apart: its header
+    // names the four defects of each target element and the primary
+    // knock-ons, its columns add up to `damage_profile.csv` row by row,
+    // and summed over the elements and every row they are the cascade
+    // counts and the `pka_count` of the summary. The beam species has no
+    // columns.
+    let by_element = csv("damage_by_element");
+    let mut lines = by_element.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    assert_eq!(
+        (&header[0], &header[1]),
+        (&"depth_lo_nm", &"depth_hi_nm"),
+        "{stem}"
+    );
+    let species = &e["species"];
+    let mut expected = Vec::new();
+    for sp in species
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|sp| sp["beam"] == false)
+    {
+        for kind in [
+            "displacements",
+            "vacancies",
+            "interstitials",
+            "replacements",
+        ] {
+            expected.push(format!(
+                "{kind}_{}_{}",
+                sp["species"].as_u64().unwrap(),
+                sp["symbol"].as_str().unwrap()
+            ));
+        }
+    }
+    expected.push("primary_knock_ons".to_string());
+    let columns = expected.len();
+    let bins = s["input"]["tally"]["depth_bins"].as_u64().unwrap() as usize;
+    let names: Vec<&str> = header[..2 + 2 * columns].to_vec();
+    let densities: Vec<String> = expected
+        .iter()
+        .map(|c| format!("{c}_per_ion_per_nm"))
+        .collect();
+    assert_eq!(names[2..2 + columns], expected, "{stem}: count columns");
+    assert_eq!(names[2 + columns..], densities, "{stem}: density columns");
+    assert_eq!(header.len(), 2 + 2 * columns, "{stem}");
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
+    assert_eq!(rows.len(), bins + 2, "{stem}: bins, underflow and overflow");
+    assert_eq!(rows[bins][0], "-inf", "{stem}");
+    assert_eq!(rows[bins + 1][1], "inf", "{stem}");
+    for row in &rows[bins..] {
+        assert!(
+            row[2 + columns..].iter().all(|f| f.is_empty()),
+            "{stem}: {row:?}"
+        );
+    }
+    // The body bins against `damage_profile.csv`, whose rows are the same
+    // bins followed by its overflow row; then every row against the summary.
+    let dmg_rows: Vec<Vec<&str>> = dmg
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').collect())
+        .collect();
+    assert_eq!(
+        dmg_rows.len(),
+        bins + 1,
+        "{stem}: bins and the overflow row"
+    );
+    let elements = species.as_array().unwrap().len() - 1;
+    let over = |row: &[&str], kind: usize| -> u64 {
+        (0..elements)
+            .map(|el| row[2 + 4 * el + kind].parse::<u64>().unwrap())
+            .sum()
+    };
+    for (row, all) in rows[..bins].iter().zip(&dmg_rows[..bins]) {
+        assert_eq!((row[0], row[1]), (all[0], all[1]), "{stem}: {row:?}");
+        for (kind, col) in [(1, 2), (2, 3), (3, 4)] {
+            assert_eq!(
+                over(row, kind),
+                all[col].parse::<u64>().unwrap(),
+                "{stem}: {row:?}"
+            );
+        }
+    }
+    for (kind, col) in [(1, 2), (2, 3), (3, 4)] {
+        assert_eq!(
+            over(&rows[bins + 1], kind),
+            dmg_rows[bins][col].parse::<u64>().unwrap(),
+            "{stem}: the overflow row"
+        );
+    }
+    let all_rows: u64 = rows.iter().map(|row| over(row, 1)).sum();
+    assert_eq!(all_rows, c["vacancies"].as_u64().unwrap(), "{stem}");
+    let knock_ons: u64 = rows
+        .iter()
+        .map(|row| row[1 + columns].parse::<u64>().unwrap())
+        .sum();
+    assert_eq!(knock_ons, d["nrt"]["pka_count"].as_u64().unwrap(), "{stem}");
+    // Densities are per ion per nm in the body rows.
+    let w = s["input"]["tally"]["depth_bin_nm"].as_f64().unwrap();
+    for row in &rows[..bins] {
+        for k in 0..columns {
+            let count: f64 = row[2 + k].parse().unwrap();
+            let density: f64 = row[2 + columns + k].parse().unwrap();
+            assert!(
+                (density - count / (n as f64 * w)).abs() <= 1e-12 * density.max(1e-9),
+                "{stem}: {row:?}"
+            );
+        }
+    }
     // The energy profiles are listed in the summary and sum to the budget.
     let en = csv("energy_profile");
     let f_sum = |col: usize| -> f64 {
@@ -235,6 +347,54 @@ fn check_tally_outputs(out: &Path, s: &serde_json::Value, stem: &str) {
         r["damage"]["nrt"]["pka_energy_ev"].as_f64().unwrap(),
         "recoil",
     );
+    // The ion and recoil parts of the split profile add up to the
+    // all-particle columns of `energy_profile.csv` in every row, including
+    // the underflow and the overflow, and their densities are per ion per nm.
+    let sp = csv("energy_split_profile");
+    assert_eq!(
+        sp.lines().next().unwrap(),
+        "depth_lo_nm,depth_hi_nm,electronic_by_ions_ev,electronic_by_recoils_ev,\
+         lattice_by_ions_ev,lattice_by_recoils_ev,electronic_by_ions_ev_per_ion_per_nm,\
+         electronic_by_recoils_ev_per_ion_per_nm,lattice_by_ions_ev_per_ion_per_nm,\
+         lattice_by_recoils_ev_per_ion_per_nm",
+        "{stem}: header"
+    );
+    let cols = |text: &str| -> Vec<Vec<f64>> {
+        text.lines()
+            .skip(1)
+            .map(|l| {
+                l.split(',')
+                    .map(|f| {
+                        if f.is_empty() {
+                            f64::NAN
+                        } else {
+                            f.parse().unwrap()
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let split = cols(&sp);
+    let whole = cols(&en);
+    assert_eq!(split.len(), whole.len(), "{stem}");
+    for (row, all) in split.iter().zip(&whole) {
+        assert_eq!((&row[0], &row[1]), (&all[0], &all[1]), "{stem}: {row:?}");
+        close(row[2] + row[3], all[2], "electronic split");
+        close(row[4] + row[5], all[3], "lattice split");
+        if row[0].is_finite() && row[1].is_finite() {
+            let w = row[1] - row[0];
+            for part in 0..4 {
+                close(
+                    row[6 + part],
+                    row[2 + part] / (n as f64 * w),
+                    "split density",
+                );
+            }
+        } else {
+            assert!(row[6..].iter().all(|d| d.is_nan()), "{stem}: {row:?}");
+        }
+    }
     let lat = csv("lateral_profile");
     for q in ["y", "z", "radial"] {
         let rows: Vec<_> = lat
@@ -324,6 +484,8 @@ fn output_is_byte_identical_across_thread_counts() {
                 "lateral_profile.csv",
                 "damage_profile.csv",
                 "energy_profile.csv",
+                "energy_split_profile.csv",
+                "damage_by_element_profile.csv",
                 "escape_spectra.csv",
             ],
         );
@@ -341,6 +503,74 @@ fn seed_override_changes_results() {
     let ions = |d: &Path| std::fs::read_to_string(d.join("ions.csv")).unwrap();
     assert_ne!(ions(&a), ions(&b));
     assert_eq!(json(&b.join("summary.json"))["input"]["run"]["seed"], 2);
+}
+
+/// A primary that leaves a `[[target.solids]]` target through a side face
+/// is `lateral` in `ions.csv`, the fourth fate (#121). The masked example
+/// with the y and z bounds of both solids narrowed from ±500 nm to ±5 nm
+/// sends nearly every primary out of a side face: each such row sits on one
+/// of the side faces, with the energy and the direction it has outside the
+/// target, and the primaries in none of the summary's three counts are
+/// exactly the `lateral` rows.
+#[test]
+fn side_escapes_of_a_solids_target_are_lateral_in_ions_csv() {
+    let dir = scratch("lateral-fate");
+    let example = std::fs::read_to_string(examples_dir().join("b_5keV_si_masked.toml")).unwrap();
+    let mut narrow = example.clone();
+    for (wide, thin) in [
+        ("[0.0, 0.0, -500.0]", "[0.0, 0.0, -5.0]"),
+        ("[40.0, 500.0, 500.0]", "[40.0, 5.0, 5.0]"),
+        ("[0.0, -500.0, -500.0]", "[0.0, -5.0, -5.0]"),
+        ("[500.0, 500.0, 500.0]", "[500.0, 5.0, 5.0]"),
+    ] {
+        assert!(example.contains(wide), "the example's bounds moved: {wide}");
+        narrow = narrow.replace(wide, thin);
+    }
+    let input = dir.join("input.toml");
+    std::fs::write(&input, narrow).unwrap();
+    ok(&lindhard(&["check", input.to_str().unwrap()]));
+    const N: u64 = 100;
+    let out = dir.join("out");
+    run(&input, &out, &["--ions", &N.to_string()]);
+
+    let ions = std::fs::read_to_string(out.join("ions.csv")).unwrap();
+    assert_eq!(
+        ions.lines().next(),
+        Some("index,fate,x_nm,y_nm,z_nm,energy_ev,dir_x,dir_y,dir_z,layer")
+    );
+    let rows: Vec<Vec<&str>> = ions
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').collect())
+        .collect();
+    assert_eq!(rows.len() as u64, N, "one row per primary");
+    let lateral: Vec<&Vec<&str>> = rows.iter().filter(|r| r[1] == "lateral").collect();
+    assert!(!lateral.is_empty(), "a side escape is `lateral`");
+
+    // Side escapes are in none of the three counts of the summary, so those
+    // counts and the `lateral` rows share the primaries between them.
+    let p = &json(&out.join("summary.json"))["results"]["primaries"];
+    let counted: u64 = ["stopped", "backscattered", "transmitted"]
+        .iter()
+        .map(|k| p[k].as_u64().unwrap())
+        .sum();
+    assert_eq!(counted + lateral.len() as u64, N);
+
+    // The side faces of the narrowed scene are y = ±5 nm and z = ±5 nm: a
+    // `lateral` row is on one of them and points out of the target, with
+    // the energy it carries away.
+    for r in &lateral {
+        let f: Vec<f64> = r[2..9].iter().map(|x| x.parse().unwrap()).collect();
+        let (_, y, z, e, _, dy, dz) = (f[0], f[1], f[2], f[3], f[4], f[5], f[6]);
+        let on_y = (y.abs() - 5.0).abs() < 1e-9;
+        let on_z = (z.abs() - 5.0).abs() < 1e-9;
+        assert!(on_y || on_z, "{r:?}: not on a side face");
+        assert!(
+            !(on_y && dy * y <= 0.0) && !(on_z && dz * z <= 0.0),
+            "{r:?}: inward"
+        );
+        assert!(e > 0.0 && e < 5000.0, "{r:?}: energy outside the target");
+    }
 }
 
 /// Write `text` as an input file and return the failing command's stderr.
@@ -1242,6 +1472,151 @@ fn electron_resist_on_si_example_checks_and_runs() {
     for m in mats {
         let prov = m["optical_elf"]["provenance"].as_str().unwrap();
         assert!(prov.contains("not physical data"), "{prov}");
+    }
+}
+
+/// The `[[target.solids]]` electron example (a patterned resist on Si,
+/// #1049) checks, naming its regions, runs on the CSG scene with the energy
+/// balance closed and the regions where a stack has layers, and is
+/// byte-identical at 1, 2 and 8 threads.
+#[test]
+fn electron_solids_example_checks_runs_and_is_byte_identical_across_thread_counts() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let o = lindhard(&["check", ex.to_str().unwrap()]);
+    ok(&o);
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert!(stdout.contains("electron run"));
+    assert!(stdout.contains("solid 0: Resist, x 0 to 40 nm"), "{stdout}");
+    assert!(stdout.contains("solid 1: Si, x 0 to 3000 nm"), "{stdout}");
+
+    let mut outs = Vec::new();
+    for threads in ["1", "2", "8"] {
+        let out = scratch(&format!("electron-solids-det-{threads}"));
+        run(&ex, &out, &["--histories", "96", "--threads", threads]);
+        outs.push(out);
+    }
+    for o in &outs[1..] {
+        assert_runs_match(
+            &outs[0],
+            o,
+            "electron_summary.json",
+            &[
+                "electron_escape_spectra.csv",
+                "electron_deposition_cartesian.csv",
+                "electron_charge_cartesian.csv",
+                "electron_tables.csv",
+            ],
+        );
+    }
+    assert_eq!(
+        json(&outs[0].join("electron_summary.json"))["run"]["threads"],
+        1
+    );
+    assert_eq!(
+        json(&outs[2].join("electron_summary.json"))["run"]["threads"],
+        8
+    );
+
+    let s = json(&outs[0].join("electron_summary.json"));
+    assert_eq!(s["results"]["histories"], 96);
+    let echo: lindhard::input::electron::ElectronInput =
+        serde_json::from_value(s["input"].clone()).unwrap();
+    echo.resolve_in(&examples_dir().join("electron")).unwrap();
+
+    // The target names the two regions (the solids, in listing order) where
+    // a stack names its layers; the per-layer reports are per region.
+    let target = s["physics"]["target"].as_array().unwrap();
+    assert_eq!(target.len(), 2);
+    assert_eq!(target[0]["source"], "Resist");
+    assert_eq!(target[0]["front_nm"], 0.0);
+    assert_eq!(target[0]["back_nm"], 40.0);
+    assert_eq!(target[1]["source"], "Si");
+    let r = &s["results"];
+    assert_eq!(r["deposition"]["per_layer_ev"].as_array().unwrap().len(), 2);
+    let damage = r["damage"]["layers"].as_array().unwrap();
+    assert_eq!(damage.len(), 2);
+    assert_eq!(damage[0]["material"], "Resist");
+    assert_eq!(damage[1]["material"], "Si");
+    assert_eq!(r["table_coverage"].as_array().unwrap().len(), 2);
+
+    // The scene is wide enough: no side escape, and the budget closes.
+    assert_eq!(r["fates"]["escaped_side"], 0);
+    assert_eq!(r["budget"]["escaped_side_ev"], 0.0);
+    assert!(r["budget"]["relative_imbalance"].as_f64().unwrap().abs() < 1e-9);
+    // Both regions hold energy, and the cells of the Cartesian grid sum to
+    // its `inside_ev`.
+    for e in r["deposition"]["per_layer_ev"].as_array().unwrap() {
+        assert!(e.as_f64().unwrap() > 0.0);
+    }
+    let cart =
+        std::fs::read_to_string(outs[0].join(s["files"]["deposition_cartesian"].as_str().unwrap()))
+            .unwrap();
+    let inside = r["deposition"]["cartesian"]["inside_ev"].as_f64().unwrap();
+    assert!((csv_sum(&cart, "", 9) / inside - 1.0).abs() < 1e-9);
+    // 20 depth, 40 lateral and 1 bin along z.
+    assert_eq!(cart.lines().count(), 1 + 20 * 40);
+    assert!(s["files"]["deposition_cylindrical"].is_null());
+    assert!(s["files"]["depth_dose"].is_null());
+    assert!(s["files"]["interface_transmission"].is_null());
+}
+
+/// `[[target.solids]]` together with a substrate, or with the step barrier,
+/// is refused at `check` naming the key, and `run` writes nothing.
+#[test]
+fn electron_solids_refuse_a_substrate_and_the_step_barrier_naming_the_key() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let text = std::fs::read_to_string(&ex).unwrap();
+    let dir = scratch("electron-solids-refused");
+    std::fs::copy(
+        examples_dir().join("electron/synthetic_plasmon_elf.toml"),
+        dir.join("synthetic_plasmon_elf.toml"),
+    )
+    .unwrap();
+    let resist = "[[target.solids]]\nshape = \"cuboid\"\nmaterial = \"Resist\"";
+    let cases = [
+        (
+            "substrate",
+            text.replace(resist, &format!("[target]\nsubstrate = \"Si\"\n\n{resist}")),
+            "target.solids",
+        ),
+        (
+            "barrier",
+            text.replace("boundary = \"transparent\"", "boundary = \"step-barrier\""),
+            "electron.transport.boundary",
+        ),
+        (
+            "dose",
+            text.replace(
+                "[electron.tally.cartesian]",
+                "[electron.tally.dose]\ntransmission = true\n\n[electron.tally.cartesian]",
+            ),
+            "electron.tally.dose",
+        ),
+        (
+            "exposure",
+            format!(
+                r#"{text}
+[electron.tally.exposure]
+lambda = 5.0
+beam = {{ model = "rectangle", width_y_nm = 240.0, width_z_nm = 240.0 }}
+[[electron.tally.exposure.volumes]]
+name = "offset"
+shape = "box"
+offset_y_nm = 100.0
+half_y_nm = 40.0
+half_z_nm = 40.0
+depth_lo_nm = 0.0
+depth_hi_nm = 5.0
+"#
+            ),
+            "electron.tally.exposure",
+        ),
+    ];
+    for (name, text, key) in cases {
+        let input = dir.join(format!("{name}.toml"));
+        std::fs::write(&input, text).unwrap();
+        let e = refused(&dir, &input);
+        assert!(e.contains(key), "{name}: {e}");
     }
 }
 
@@ -2155,4 +2530,100 @@ fn successful_rerun_publishes_summary_without_temp_files() {
             "dynamic_summary.json"
         ]
     );
+}
+
+#[test]
+fn electron_solids_score_separate_regions_with_shared_tables_and_named_bands() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let dir = scratch("electron-solids-shared-material");
+    std::fs::copy(
+        ex.with_file_name("synthetic_plasmon_elf.toml"),
+        dir.join("synthetic_plasmon_elf.toml"),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&ex).unwrap();
+    let (head, _) = text.split_once("[materials.Resist]").unwrap();
+    let mut input = head.to_owned();
+    // The same chemical material and display name, with the two example bands.
+    for key in ["Si", "Resist"] {
+        input.push_str(&format!(
+            r#"
+[materials.{key}]
+name = "silicon"
+elements = [{{ symbol = "Si", atom_fraction = 1.0 }}]
+"#
+        ));
+    }
+    // The two edge strips share tables. Only the middle solid is irradiated.
+    for (key, lo, hi) in [
+        ("Si", -5000, -4000),
+        ("Si", 4000, 5000),
+        ("Resist", -4000, 4000),
+    ] {
+        input.push_str(&format!(
+            r#"
+[[target.solids]]
+shape = "cuboid"
+material = "{key}"
+lo_nm = [0, {lo}, -5000]
+hi_nm = [3000, {hi}, 5000]
+"#
+        ));
+    }
+    input.push_str("\n[run]\nhistories = 16\nseed = 1\n");
+    let path = dir.join("regions.toml");
+    std::fs::write(&path, input).unwrap();
+    run(&path, &dir, &[]);
+    let summary = json(&dir.join("electron_summary.json"));
+    let results = &summary["results"];
+    let energy = results["budget"]["deposited_ev"].as_f64().unwrap();
+    assert!(energy > 0.0);
+    let deposits = results["deposition"]["per_layer_ev"].as_array().unwrap();
+    assert_eq!(deposits.len(), 3);
+    assert_eq!(
+        (deposits[0].as_f64(), deposits[1].as_f64()),
+        (Some(0.0), Some(0.0))
+    );
+    assert!((deposits[2].as_f64().unwrap() / energy - 1.0).abs() < 1e-10);
+    assert_eq!(
+        results["damage"]["layers"][2]["ionisation_ev"],
+        results["deposition"]["per_layer_ionisation_ev"][2]
+    );
+    assert_eq!(results["damage"]["layers"][2]["material"], "Resist");
+    let coverage = results["table_coverage"].as_array().unwrap();
+    let charge = results["charge"]["per_layer"]["counts"].as_array().unwrap();
+    assert_eq!((coverage.len(), charge.len()), (3, 3));
+    for i in [0, 1] {
+        assert_eq!(coverage[i]["elastic"]["within"], 0);
+        assert_eq!(charge[i]["stopped_primary"], 0);
+    }
+    assert!(coverage[2]["elastic"]["within"].as_u64().unwrap() > 0);
+    assert!(charge[2]["stopped_primary"].as_u64().unwrap() > 0);
+    let layers = summary["physics"]["transport"]["layers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(layers.len(), 3);
+    assert_eq!(layers[0]["band_structure"], layers[1]["band_structure"]);
+    assert_ne!(layers[1]["band_structure"], layers[2]["band_structure"]);
+}
+
+#[test]
+fn electron_solids_report_a_missed_landing_as_a_run_error() {
+    let ex = examples_dir().join("electron/e_10keV_si_masked.toml");
+    let dir = scratch("electron-solids-miss");
+    std::fs::copy(
+        ex.with_file_name("synthetic_plasmon_elf.toml"),
+        dir.join("synthetic_plasmon_elf.toml"),
+    )
+    .unwrap();
+    let path = dir.join("miss.toml");
+    let text = std::fs::read_to_string(ex).unwrap().replace(
+        "[electron.beam]",
+        "[electron.beam]\nlanding_nm = [2000.0, 0.0]",
+    );
+    std::fs::write(&path, text).unwrap();
+    let o = run_raw(&path, &dir, &["--histories", "1"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("beam landing point"));
+    assert!(!dir.join("electron_summary.json").exists());
 }

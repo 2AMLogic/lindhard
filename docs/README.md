@@ -17,6 +17,7 @@ from this directory rather than copying them, so edit them here.
 | [`stopping-models.md`](stopping-models.md) | Electronic stopping models, their validity ranges, sources, and the terms declined or deferred |
 | [`stopping-data-format.md`](stopping-data-format.md) | The CSV format for measured stopping points (per-point citation and uncertainty), its validation rules, and the model comparison |
 | [`crystal-orientation.md`](crystal-orientation.md) | Crystal targets: the cubic lattice model, the tilt/twist/wafer-rotation conventions (with a figure) and beam divergence sampling |
+| [`structure-file.md`](structure-file.md) | What a reader of a shared layer-structure file needs to build a `Stack`: entry face, open layer, lateral extent, and the material's density, formula and phase. lindhard's answers to four questions (#1073), not a reader |
 | [`muffin-tin-deferral.md`](muffin-tin-deferral.md) | Why the muffin-tin potential for condensed targets is deferred, and what lifts the deferral |
 | [`screen-oxide.md`](screen-oxide.md) | Screen-oxide characterization of the substrate channeling tail: command, setup, measured baselines, what is and is not supported |
 | [`validation.md`](validation.md) | The three validation levels (analytic, oracle, experiment), current results and known deviations |

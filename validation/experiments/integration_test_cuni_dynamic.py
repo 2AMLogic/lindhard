@@ -10,13 +10,16 @@ Standard library only. The reduced run needs the `lindhard` binary
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -263,6 +266,41 @@ class Attribution(unittest.TestCase):
         d = json.loads(cd.RESULTS.read_text())["diagnostics"]
         self.assertAlmostEqual(base["Cu"]["value"], d["pure_elements"]["Cu_0deg"]["y_total"]["value"])
         self.assertAlmostEqual(base["Ni"]["value"], d["pure_elements"]["Ni_0deg"]["y_total"]["value"])
+
+
+class ResumeCache(unittest.TestCase):
+    def test_reuse_requires_the_same_input_and_binary_in_both_drivers(self):
+        import sb_si_dynamic as sd
+
+        binary = cd.lindhard_cli.lindhard_binary()
+        binary_id = cd.lindhard_cli.binary_sha256(binary)
+        cases = [
+            (cd, (0.384, 20.0, "ideal-mixing", "ar-re-emitted", 100), {"fluence_cm2": 1e13, "ions_per_step": 5}),
+            (sd, ("ideal-mixing", 100), {}),
+        ]
+        for driver, args, overrides in cases:
+            with self.subTest(driver=driver.__name__), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.assertEqual(driver.Runner(binary, 1).root, driver.RUNDIR)
+                runner = driver.Runner(binary, 1, root=root, reuse=True)
+                with patch("subprocess.run", wraps=subprocess.run) as launch:
+                    result = runner.one("case", *args, seed=1, **overrides)
+                    text = (root / "case" / "input.toml").read_text().encode()
+                    key = hashlib.sha256(binary_id.encode() + text).hexdigest()
+                    cache = json.loads((root / "case" / "analysis.json").read_text())
+                    self.assertEqual(cache, {"key": key, "result": result})
+                    self.assertEqual(result["input_sha256"], hashlib.sha256(text).hexdigest())
+                    for name in ("dynamic_composition.csv", "dynamic_steps.csv"):
+                        self.assertFalse((root / "case" / "out" / name).exists())
+                    self.assertEqual(runner.one("case", *args, seed=1, **overrides), result)
+                    self.assertEqual(launch.call_count, 1)
+
+                    runner.one("case", *args, seed=2, **overrides)
+                    self.assertEqual(launch.call_count, 2)
+                    with patch.object(driver.lindhard_cli, "binary_sha256", return_value="a" * 64):
+                        rebuilt = driver.Runner(binary, 1, root=root, reuse=True)
+                    rebuilt.one("case", *args, seed=2, **overrides)
+                    self.assertEqual(launch.call_count, 3)
 
 
 class StaticRun(unittest.TestCase):

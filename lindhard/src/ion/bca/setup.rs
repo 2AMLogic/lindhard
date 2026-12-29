@@ -454,32 +454,11 @@ mod tests {
 
     use crate::geometry::Stack;
     use crate::ion::bca::Bca;
-    use crate::ion::potential::Screening;
-    use crate::ion::scattering::TableSpec;
     use crate::ion::stopping::straggling::variance_per_atom_material;
     use crate::material::Material;
 
     use super::*;
-
-    fn si() -> Material {
-        let mut m = Material::from_atom_fractions(&[(14, 1.0)], None).unwrap();
-        m.set_displacement_energy_ev(14, 15.0).unwrap();
-        m
-    }
-
-    fn small_table() -> ScatteringTable {
-        let pot = Potential::new(Screening::ZblUniversal, 14.0, 14.0);
-        ScatteringTable::build(
-            &pot,
-            &TableSpec {
-                eps_min: 1e-6,
-                eps_max: 1e3,
-                beta_min: 1e-5,
-                beta_max: 1e2,
-                per_decade: 8,
-            },
-        )
-    }
+    use crate::ion::bca::test_support::{si, small_table, straggling_bca};
 
     #[test]
     fn constant_convention_sweeps_one_atom_per_flight() {
@@ -566,24 +545,6 @@ mod tests {
         m.set_surface_binding_energy_ev(14, 4.7).unwrap();
         m.set_surface_binding_energy_ev(8, 3.0).unwrap();
         m
-    }
-
-    fn straggling_bca<'a>(
-        model: Option<StragglingModel>,
-        stack: &'a Stack,
-        table: &'a ScatteringTable,
-        stopping: &'a (dyn ElectronicStopping + Sync),
-    ) -> Bca<'a> {
-        let mut cfg = BcaConfig::new(5.0, 2.0);
-        cfg.straggling = model;
-        Bca::new(
-            Beam::normal(Ion::proton(), 1e6, 1),
-            stack,
-            cfg,
-            stopping,
-            table,
-        )
-        .unwrap()
     }
 
     #[test]

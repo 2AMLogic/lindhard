@@ -41,7 +41,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use lindhard::electron::inelastic::{DrudeLorentz, DrudeLorentzOscillator};
-use lindhard::electron::transport::Transport;
+use lindhard::input::electron::assemble::Engine;
 use lindhard::input::electron::{ElectronInput, ResolvedElectron};
 use lindhard::tally::{ElectronReport, FullElectronTally};
 use sha2::{Digest, Sha256};
@@ -243,7 +243,7 @@ pub(crate) fn problem_input(
 /// Run `histories` primaries on the current rayon pool and report.
 pub(crate) fn run(
     r: &ResolvedElectron,
-    t: &Transport,
+    t: &Engine,
     proto: &FullElectronTally,
     histories: u64,
 ) -> Result<ElectronReport> {

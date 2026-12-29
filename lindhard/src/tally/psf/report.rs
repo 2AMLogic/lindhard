@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{PsfFit, PsfModel, RadialProfile};
+use super::{PsfFit, RadialProfile};
 
 /// A radial profile and its fits, for export.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -27,7 +27,7 @@ impl PsfReport {
             "r_lo_m,r_hi_m,r_center_m,area_m2,energy_ev,std_err_ev,density_ev_per_m2,density_std_err_ev_per_m2",
         );
         for f in &self.fits {
-            s.push_str(&format!(",model_{}_ev", model_tag(f.model)));
+            s.push_str(&format!(",model_{}_ev", f.model.tag()));
         }
         s.push('\n');
         let d = p.density_ev_per_m2();
@@ -60,7 +60,7 @@ impl PsfReport {
     pub fn parameters_csv(&self) -> String {
         let mut s = String::from("model,parameter,value,std_error\n");
         for f in &self.fits {
-            let tag = model_tag(f.model);
+            let tag = f.model.tag();
             for ((n, v), e) in f.parameter_names.iter().zip(&f.values).zip(&f.std_errors) {
                 s.push_str(&format!("{tag},{n},{v},{e}\n"));
             }
@@ -71,12 +71,5 @@ impl PsfReport {
             s.push_str(&format!("{tag},iterations,{},\n", f.iterations));
         }
         s
-    }
-}
-
-fn model_tag(m: PsfModel) -> &'static str {
-    match m {
-        PsfModel::DoubleGaussian => "double_gaussian",
-        PsfModel::TripleGaussian => "triple_gaussian",
     }
 }

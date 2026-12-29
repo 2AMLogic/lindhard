@@ -345,7 +345,14 @@ impl BcaTally for ShareTally {
     fn recoil(&mut self, r: &Particle) {
         self.last_recoil = Some((r.energy_ev, r.pos));
     }
-    fn lattice(&mut self, at: [f64; 3], _layer: usize, kind: LatticeDeposit, energy_ev: f64) {
+    fn lattice(
+        &mut self,
+        at: [f64; 3],
+        _layer: usize,
+        kind: LatticeDeposit,
+        energy_ev: f64,
+        _g: u32,
+    ) {
         if kind == LatticeDeposit::Weak && at[0] < self.near_depth_m {
             self.near_weak += energy_ev;
         }

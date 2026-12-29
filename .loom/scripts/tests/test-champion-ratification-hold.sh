@@ -77,6 +77,7 @@ S="$T"
 case "\$1 \$2" in
   "champion-hold ratification")
     cat "\$S/verb_out"; exit "\$(cat "\$S/verb_rc")" ;;
+  "--version "*) echo "loom-daemon 0.20.92 (commit bea01cc)" ;;
   "forge trusted-comments")
     [ -e "\$S/read_fail" ] && exit 1
     [ -e "\$S/read_silent" ] && exit 0
@@ -129,16 +130,19 @@ PARK='PARK:park-record apply --reason champion ratification hold --by champion'
 
 # The dispatch regression feeds these forge states directly to the Rust classifier.
 # Apply the tick's successful writes to the labels and comments it started with.
+# `stale` says the tick stopped on `CHAMPION-RATIFICATION-UNREAD` (#17032).
 dispatch_fixture() {
-    local labels='["loom:pr"]' held=false prior="" market="" ee=""
+    local labels='["loom:pr"]' held=false prior="" market="" ee="" bare="" outage="" unread=no
     case "$1" in
-      held-outage|refresh-race)
+      held-outage|refresh-race|ee-after-hold|ee-after-hold-stale)
         labels='["loom:pr","loom:blocked"]'; held=true
         REVIEWS=$2 tick hold 0
         prior=$(cat "$T/last_body") || return 1 ;;
     esac
     case "$1" in
-      first-outage|held-outage) ee=$EE_REJECTION ;;
+      first-outage|held-outage) ee=$EE_REJECTION; outage=1 ;;
+      ee-before-hold|ee-after-hold) ee=$EE_REJECTION ;;
+      ee-before-hold-stale|ee-after-hold-stale) ee=$EE_REJECTION; bare=1 ;;
       first-race|refresh-race)
         # post-comment.sh inserts the EE review after the verb read its status.
         echo "$EE_REJECTION" >"$T/late_review"
@@ -147,24 +151,32 @@ dispatch_fixture() {
     esac
     jq -cn --arg h "$HEAD_SHA" --arg prior "$prior" --arg market "$market" --arg ee "$ee" \
         '{headRefOid:$h, comments: ([$prior, $market, $ee] | map(select(length > 0) | {body:.}))}' >"$T/pr_json"
-    if [[ -n $ee ]]; then
+    if [[ -n $outage ]]; then
         HELD=$held COMMENT_FAIL=all EE=request-changes tick doctor 0 - fixture
+    elif [[ -n $bare ]]; then
+        # A daemon older than the handoff prints no key columns: `hold` at a
+        # never-held PR, `stands` at a held one, whatever the ee key said.
+        HELD=$held BARE=1 tick "$([[ $held = true ]] && echo stands || echo hold)" 0 - fixture
+    elif [[ -n $ee ]]; then
+        HELD=$held EE=request-changes EE_URL=https://github.com/example-org/tool-repo/pull/5#issuecomment-31 tick "${4:-doctor}" 0 - fixture
     elif [[ -n $market ]]; then
         HELD=$held REVIEWS=$3 MARKET=escalate tick hold 0 - fixture
     else
         HELD=$held REVIEWS=$2 tick hold 0 - fixture
     fi
+    grep -q '^CHAMPION-RATIFICATION-UNREAD ' <<<"$OUT" && unread=yes
     local body=""
     if [[ -f "$T/last_body" ]]; then body=$(cat "$T/last_body"); fi
-    jq -c --argjson labels "$labels" --rawfile ops "$T/writes" --arg body "$body" '
+    jq -c --argjson labels "$labels" --rawfile ops "$T/writes" --arg body "$body" --arg unread "$unread" '
       {labels: (reduce ($ops | split("\n")[]) as $op ($labels;
         if $op | startswith("LABEL+:") then . + [$op | ltrimstr("LABEL+:")]
         elif $op | startswith("LABEL-:") then . - [$op | ltrimstr("LABEL-:")]
         elif $op | startswith("PARK:") then . + ["loom:blocked"]
         else . end) | unique),
+       stale: ($unread == "yes"),
        comments: ([.comments[].body] + (if $body == "" then [] else [$body] end))}' "$T/pr_json"
 }
-if [[ ${1:-} == --dispatch-fixture ]]; then dispatch_fixture "$2" "$3" "$4"; exit $?; fi
+if [[ ${1:-} == --dispatch-fixture ]]; then dispatch_fixture "$2" "$3" "$4" "${5:-doctor}"; exit $?; fi
 
 echo "--- every action's forge writes ---"
 tick none 0;    check "" "$WRITES" "none: no writes";                       check false "$SKIP" "none: the other criteria run"
@@ -213,6 +225,9 @@ check "<!-- champion:hold-state head=$HEAD_SHA -->" "$(sed -n 2p "$T/last_body")
 check "<!-- champion:ratification-keys-pass head=$HEAD_SHA -->" "$(sed -n 3p "$T/last_body")" "keys: the keys line tells this release from a person's"
 check 1 "$(grep -c 'within 24 hours of the merge' "$T/last_body" || true)" "keys: notice names the post-merge veto window"
 check 0 "$(grep -c 'clear the hold' "$T/last_body" || true)" "keys: no operator release is asked for"
+EE=approve MARKET=not-applicable KEYS=pass tick keys 0
+check "$KEYS_W" "$WRITES" "keys: a market not-applicable releases the hold"
+check 1 "$(grep -Fc 'the market verdict was `not-applicable`' "$T/last_body" || true)" "keys: the release records the actual market verdict"
 # An already-held PR (standing ratification hold) is released the same way.
 KEYS=pass tick keys 0 - "ratification-hold";  check "$KEYS_W" "$WRITES" "keys: an already-held PR is released too"
 # Overlapping holds: the keys release only the ratification hold.
@@ -239,6 +254,7 @@ EE=approve EE_URL=$EE_URL MARKET=escalate MARKET_URL=$MARKET_URL tick hold 0
 check 1 "$(grep -c "^| EE | \`approve\` | $EE_URL |\$" "$T/last_body" || true)" "hold: the ee key's verdict and review link are shown"
 check 1 "$(grep -c "^| Market | \`escalate\` | $MARKET_URL |\$" "$T/last_body" || true)" "hold: the market key's verdict and review link are shown"
 check 1 "$(grep -c 'the EE key said `approve` and the market key said `escalate`' "$T/last_body" || true)" "hold: ee approve + market escalate leaves the decision with the operator"
+check 1 "$(grep -Fc 'report `not-applicable`' "$T/last_body" || true)" "hold: the notice explains when the market verdict can clear the gate"
 check "COMMENT:ratification-hold;$PARK" "$WRITES" "operator: ee approve + market escalate is held — nothing routed"
 EE=approve EE_URL=$EE_URL MARKET=uncompetitive MARKET_URL=- tick hold 0
 check "COMMENT:ratification-hold;$PARK" "$WRITES" "operator: ee approve + market uncompetitive is held — nothing routed"
@@ -253,14 +269,35 @@ check 1 "$(grep -Fc 'the EE key requested changes and a reviewer is an author of
 EE=request-changes EE_URL=$EE_URL GATE=same-session tick hold 0
 check "COMMENT:ratification-hold;$PARK" "$WRITES" "gate: two keys from one session do not route — held for the operator"
 check 1 "$(grep -c 'both keys name one session (2am#378), so Champion does not route it to Doctor' "$T/last_body" || true)" "gate: the notice names the same-session gate"
-# An unreadable key status is shown as that, never as "not posted"; a daemon
-# older than the columns prints none, which reads the same.
+# An unreadable key status is shown as that, never as "not posted".
 EE=unreadable MARKET=unreadable GATE=- tick hold 0
 check "COMMENT:ratification-hold;$PARK" "$WRITES" "unreadable keys: the PR is held as today, nothing routed"
 check 1 "$(grep -c '^| EE | unreadable | - |$' "$T/last_body" || true)" "unreadable keys: the notice says the ee status is unreadable"
 check 1 "$(grep -c 'the key status at this head is unreadable' "$T/last_body" || true)" "unreadable keys: the decision line says so"
-BARE=1 EE=approve MARKET=competitive tick hold 0; unset BARE
-check 1 "$(grep -c '^| Market | unreadable | - |$' "$T/last_body" || true)" "old daemon: a line without the key columns reads as unreadable, not as not posted"
+# #17032: a daemon older than the handoff prints no key columns. Its `hold`
+# and `stands` are no verdict on the keys: it cannot see an ee rejection
+# (loom-daemon 0.20.92 answered `stands` for four ticks on one PR),
+# so the tick writes nothing and names the stop the step outcome reads.
+STALE_OUT="CHAMPION-RATIFICATION-UNREAD pr=$PR"
+BARE=1 tick stands 0 - "ratification-hold"
+check "" "$WRITES" "stale daemon: a bare 'stands' at a held head writes nothing — no park, no comment"
+check true "$SKIP" "stale daemon: the pass still ends (no merge)"
+check "$STALE_OUT" "$(grep -Fx "$STALE_OUT" <<<"$OUT")" "stale daemon: the tick names the stop the step outcome reads"
+check 1 "$(grep -c 'loom-daemon 0.20.92 (commit bea01cc) predates the ee request-changes handoff' <<<"$OUT" || true)" "stale daemon: the line names this host's daemon"
+BARE=1 tick hold 0 - "ratification-hold"
+check "" "$WRITES" "stale daemon: a bare 'hold' at a held head writes nothing"
+BARE=1 tick hold 0
+check "" "$WRITES" "stale daemon: a bare 'hold' at a never-held head posts no notice and no park"
+check "$STALE_OUT" "$(grep -Fx "$STALE_OUT" <<<"$OUT")" "stale daemon: a never-held PR names the stop too"
+# `none`, `clear` and `release` read no key column: an old daemon's answer stands.
+BARE=1 tick none 0
+check "" "$WRITES" "old daemon: 'none' stands"; check false "$SKIP" "old daemon: 'none' continues to the other criteria"
+BARE=1 tick clear 0 - ""
+check "$CLR" "$WRITES" "old daemon: 'clear' stands"
+BARE=1 tick release 0 - ""
+check "COMMENT:ratification-release-respected;LABEL-:loom:blocked" "$WRITES" "old daemon: a person's 'release' stands"
+BARE=1 tick - 3; unset BARE
+check "" "$WRITES" "old daemon: exit 3 is still 'defer'"; check true "$SKIP" "old daemon: exit 3 still ends the pass"
 EE=request-changes EE_URL=$EE_URL tick - 3
 check "" "$WRITES" "defer: an unreadable verb routes nothing (exit 3)"; check true "$SKIP" "defer: still ends the pass"
 check 1 "$(grep -c 'key status unreadable' <<<"$OUT" || true)" "defer: the tick names the key status as unreadable"
@@ -357,6 +394,10 @@ check "$DOCTOR_W" "$WRITES" "doctor: a cleared critical-file hold no longer keep
 unset EE MARKET EE_URL MARKET_URL GATE
 
 echo "--- a failed verb fails closed ---"
+# #17032: an action this tick does not know ends the pass. The v0.20.92 tick
+# met `doctor` from a newer verb, matched no branch and kept SKIP unset.
+tick future 0;  check "" "$WRITES" "unknown action: no writes"; check true "$SKIP" "unknown action: ends the pass, never the merge path"
+check 1 "$(grep -c 'answered action=future, which this tick does not know' <<<"$OUT" || true)" "unknown action: the tick names what it could not read"
 tick - 3;  check "" "$WRITES" "exit 3: no writes";  check true "$SKIP" "exit 3: no merge this pass"
 tick - 0;  check "" "$WRITES" "empty stdout: no writes"; check true "$SKIP" "empty stdout: no merge this pass"
 tick - 2;  check "" "$WRITES" "exit 2 (old daemon): no writes"; check false "$SKIP" "exit 2: merge-pr.sh still refuses a held PR"
@@ -371,6 +412,9 @@ check 1 "$(grep -c 'standing_auth_eval' "$HOLD_MD" | awk '$1>=1{print 1}')" "the
 check 1 "$(grep -c 'At any other head the verb answers .hold.' "$HOLD_MD" | awk '$1>=1{print 1}')" "the prompt states stands is same-head only (#14833)"
 check 1 "$(grep -c '### `ratification`: Ratification Hold' "$MERGE_MD")" "champion-pr-merge.md wires the hold in as ratification"
 check 1 "$(grep -c 'champion-ratification-hold.md' "$MERGE_MD" | awk '$1>=1{print 1}')" "champion-pr-merge.md points at the hold prompt"
+# #17032: the verb answers `doctor` only to a tick that carries this line; a
+# tick without it has no branch for `doctor` and would run on toward the merge.
+check 1 "$(grep -Fxc '<!-- loom:capability ratification-doctor-handoff -->' "$HOLD_MD" || true)" "the tick declares the handoff capability the verb reads before answering doctor"
 # merge-risk/critical-files run standing_auth_eval before ratification; it sits after critical-files and before mergeable.
 a=$(grep -n '^### `critical-files`: Critical File' "$MERGE_MD" | cut -d: -f1); b=$(grep -n '^### `ratification`: Ratification' "$MERGE_MD" | cut -d: -f1); c=$(grep -n '^### `mergeable`: Merge Conflict' "$MERGE_MD" | cut -d: -f1)
 check yes "$([[ -n "$a" && "$a" -lt "$b" && "$b" -lt "$c" ]] && echo yes || echo no)" "ratification sits between critical-files and mergeable"

@@ -6,8 +6,8 @@
 
 use lindhard::contour::{contours_of, Contour};
 use lindhard::exposure::{
-    compare_with_convolution, direct_dose, parse_shots_csv, uniform_area_dose, DirectConfig,
-    Exposure, Grid, Shot, DEFAULT_SUBSAMPLES,
+    compare_with_convolution, parse_shots_csv, uniform_area_dose, DirectConfig, Exposure, Grid,
+    Shot, DEFAULT_SUBSAMPLES,
 };
 use lindhard::tally::GaussianPsf;
 use numpy::{IntoPyArray, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2};
@@ -161,7 +161,7 @@ pub(crate) fn exposure_dose_grid<'py>(
 }
 
 /// Direct Monte Carlo exposure of `shots` on the target of `run` (an
-/// `ElectronRun`: its layers, tables and beam energy; the shot list sets where
+/// `ElectronRun`: its target, tables and beam energy; the shot list sets where
 /// the primaries land), compared with the Gaussian-sum superposition of the
 /// given PSF on the grid `(x0_m, y0_m, dx_m, dy_m, nx, ny)`. Returns a dict of
 /// `(ny, nx)` arrays: `dose_ev_per_m2` and `std_err_ev_per_m2` (transport),
@@ -238,7 +238,16 @@ pub(crate) fn exposure_direct<'py>(
             lindhard_cli::electron::build_transport(&resolved, &pool, None)
                 .map_err(|e| errors::run(&e))?;
         let direct = pool
-            .install(|| direct_dose(&transport, &resolved.primary, &shots, blur_m, &grid, &cfg))
+            .install(|| {
+                lindhard_cli::electron::direct_dose(
+                    &transport,
+                    &resolved.primary,
+                    &shots,
+                    blur_m,
+                    &grid,
+                    &cfg,
+                )
+            })
             .map_err(errors::input)?;
         let cmp =
             compare_with_convolution(&direct, &e, conv_rel_err, tolerance_sigmas, floor_fraction)

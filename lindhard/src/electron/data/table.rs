@@ -92,7 +92,9 @@ pub struct CrossSectionTableParts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RawCacheIn", into = "RawCacheOut")]
 pub struct CrossSectionTable {
-    parts: CrossSectionTableParts,
+    // Tables are immutable after validation. Engines, layers and the session
+    // cache can share their large inverse-CDF grids.
+    parts: std::sync::Arc<CrossSectionTableParts>,
 }
 
 /// Deserialization form. Every field is optional so that the format version
@@ -175,7 +177,7 @@ impl TryFrom<RawCacheIn> for CrossSectionTable {
 
 impl From<CrossSectionTable> for RawCacheOut {
     fn from(t: CrossSectionTable) -> Self {
-        let p = t.parts;
+        let p = std::sync::Arc::unwrap_or_clone(t.parts);
         Self {
             format_version: CACHE_FORMAT_VERSION,
             ordinate_unit: p.axis.unit().to_string(),
@@ -296,7 +298,8 @@ impl CrossSectionTable {
                 material,
                 provenance,
                 ..parts
-            },
+            }
+            .into(),
         })
     }
 

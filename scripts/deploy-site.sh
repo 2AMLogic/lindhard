@@ -59,8 +59,62 @@ build() {
   sed "s/__BUILD_ID__/$build_id/" "$web/sw.js" > "$calc/sw.js"
   mdbook build book
   cargo doc -p lindhard --no-deps
+  local target_dir
+  target_dir="$(cargo metadata --format-version 1 --no-deps |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
   mkdir -p book/book/api
-  cp -r target/doc/. book/book/api/
+  cp -r "$target_dir/doc/." book/book/api/
+  rm -rf book/book/game
+  mkdir -p book/book/game
+  cp -r site/game/. book/book/game/
+  if [ -f site/_headers ]; then
+    cp site/_headers book/book/_headers
+  fi
+  # Stamp a content hash onto unhashed game JS/CSS/WASM imports so browsers do
+  # not pair a fresh max-age=0 game/index.html with a cached app.js or wasm glue.
+  python3 - <<'PY'
+import hashlib
+import posixpath
+from pathlib import Path
+
+root = Path("book/book")
+ASSETS = {
+    "game/index.html": ("./style.css", "./app.js"),
+    "game/app.js": (
+        "../calculator/pkg/lindhard_wasm.js",
+        "../calculator/pkg/lindhard_wasm_bg.wasm",
+        "./audio.js",
+        "./scorecard.js",
+    ),
+}
+
+
+def staged(referrer: str, url: str) -> Path:
+    return root / posixpath.normpath(posixpath.join(posixpath.dirname(referrer), url))
+
+
+def read(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError as e:
+        raise SystemExit(f"error: cannot read {path}: {e.strerror}") from e
+
+
+files = {}
+for referrer, urls in ASSETS.items():
+    for path in (root / referrer, *(staged(referrer, url) for url in urls)):
+        if path not in files:
+            files[path] = read(path)
+vid = hashlib.sha256(b"".join(files.values())).hexdigest()[:16]
+
+for referrer, urls in ASSETS.items():
+    text = files[root / referrer].decode("utf-8")
+    for url in urls:
+        if f'"{url}"' not in text:
+            raise SystemExit(f"error: expected {url} in {referrer}")
+        text = text.replace(f'"{url}"', f'"{url}?v={vid}"')
+    (root / referrer).write_bytes(text.encode("utf-8"))
+PY
   python3 validation/assemble_site.py book/book
   python3 validation/check_site_links.py book/book
   rm -rf "$dist"

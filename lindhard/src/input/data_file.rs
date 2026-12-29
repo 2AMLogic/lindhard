@@ -45,18 +45,26 @@ pub(crate) fn read_data_file(
     let joined = base_dir.join(path);
     let bytes = std::fs::read(&joined)
         .map_err(|e| invalid(field, format!("cannot read {}: {e}", joined.display())))?;
-    let text = String::from_utf8(bytes.clone()).map_err(|_| {
+    let resolved = std::fs::canonicalize(&joined).unwrap_or(joined);
+    decode_data_file(field, path, resolved, bytes)
+}
+
+pub(super) fn decode_data_file(
+    field: &str,
+    path: &str,
+    resolved_path: PathBuf,
+    bytes: Vec<u8>,
+) -> Result<(String, DataFile), InputError> {
+    let text = String::from_utf8(bytes).map_err(|_| {
         invalid(
             field,
-            format!("{} is not valid UTF-8 text", joined.display()),
+            format!("{} is not valid UTF-8 text", resolved_path.display()),
         )
     })?;
-    Ok((
-        text,
-        DataFile {
-            path: path.to_string(),
-            resolved_path: std::fs::canonicalize(&joined).unwrap_or(joined),
-            sha256: sha256_hex(&bytes),
-        },
-    ))
+    let file = DataFile {
+        path: path.to_string(),
+        resolved_path,
+        sha256: sha256_hex(text.as_bytes()),
+    };
+    Ok((text, file))
 }

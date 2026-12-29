@@ -138,8 +138,19 @@ pub trait BcaTally: Send {
 
     /// Nuclear energy `energy_ev` left in the lattice at `at` in region
     /// `layer` (the layer index of a stack, the flat voxel index of a voxel
-    /// grid).
-    fn lattice(&mut self, _at: [f64; 3], _layer: usize, _kind: LatticeDeposit, _energy_ev: f64) {}
+    /// grid). `generation` is that of the particle whose collision left it:
+    /// the beam particle's for its own subthreshold and weak-collision
+    /// transfers, and the displacing particle's for the binding energy of a
+    /// recoil.
+    fn lattice(
+        &mut self,
+        _at: [f64; 3],
+        _layer: usize,
+        _kind: LatticeDeposit,
+        _energy_ev: f64,
+        _generation: u32,
+    ) {
+    }
 
     /// A target atom was displaced (transfer above `E_d`); `recoil` is its
     /// state at creation, before it is followed (or stopped, if below the

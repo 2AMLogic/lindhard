@@ -25,6 +25,7 @@ module-name = "lindhard._lindhard"
 # Build the compiled module for the Python package only; `cargo test` and
 # `cargo clippy` on the workspace never link against libpython.
 features = ["pyo3/extension-module"]
+exclude = ["lindhard-py/dist/**", "dist/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

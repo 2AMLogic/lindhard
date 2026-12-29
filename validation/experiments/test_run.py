@@ -11,16 +11,82 @@ validation/run.sh, or directly:
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import math
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import run  # noqa: E402
+
+
+class IonSummarySnapshot(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.binary = self.root / "lindhard"
+        self.lc = run.lindhard_cli
+        self.summary = {
+            "software": {"git_describe": "build-a"},
+            "results": {
+                "histories": 10, "recoils": {"sputtered": 4},
+                "primaries": {"stopped_depth_mean_nm": 1.0, "stopped_depth_std_nm": 0.1},
+                "yields": {"backscattered_per_ion": 0.1, "sputtered_per_ion": 0.4},
+                "range": {"depth": None},
+            },
+            "physics": {
+                "target": [{
+                    "material": {"name": "Si", "density_g_cm3": 2.33,
+                                 "elements": [{"symbol": "Si", "atom_fraction": 1.0, "e_s_ev": 4.7}]},
+                    "atom_density_per_cm3": 2.33 * run.AVOGADRO / 28.085,
+                }],
+                "engine": {**run.SPUTTER_PHYSICS, "primary_surface_binding_ev": 0.0,
+                           "electronic_loss": "nonlocal"},
+            },
+            "run": {"ions_per_s": 1.0, "threads": 1},
+        }
+        real_run = self.lc.run
+
+        def fake_cli(argv, **kwargs):
+            out = Path(argv[argv.index("--out") + 1])
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "summary.json").write_text(json.dumps(self.summary))
+            return mock.Mock(returncode=0)
+
+        def run_then_unlink(problem, workdir, binary, **kwargs):
+            result = real_run(problem, workdir, binary, **kwargs)
+            # A competing driver starts a rerun immediately after the lock is released.
+            (workdir / "out" / "summary.json").unlink()
+            return result
+
+        for patch in (mock.patch.object(self.lc, "RUNS", self.root),
+                      mock.patch.object(self.lc.subprocess, "run", fake_cli),
+                      mock.patch.object(self.lc, "run", run_then_unlink)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_probe_target_uses_its_completed_summary(self):
+        self.assertEqual(run.probe_target("Ar", "Si", self.binary), (4.7, 28.085))
+
+    def test_oracle_runner_uses_its_completed_summary(self):
+        spec = importlib.util.spec_from_file_location("oracles_run", HERE.parent / "oracles" / "run.py")
+        orc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(orc)
+        argv = ["run.py", "--lindhard-only", "--problem", "b_5keV_si", "--timing-factor", "1"]
+        with (
+            mock.patch.object(orc, "SUMMARIES", self.root / "summaries"),
+            mock.patch.object(self.lc, "lindhard_binary", return_value=self.binary),
+            mock.patch.object(self.lc, "version", return_value="build-a"),
+            mock.patch.object(sys, "argv", argv),
+        ):
+            self.assertEqual(orc.main(), 0)
 
 
 class SputterDatasetChecks(unittest.TestCase):
@@ -594,8 +660,13 @@ class BackscatterGroups(unittest.TestCase):
         self.assertAlmostEqual(g["median"], 0.16)
         self.assertEqual((g["min"], g["max"]), (0.15, 0.17))
 
-    def test_reuse_needs_identical_input_and_version(self):
+    def test_reuse_needs_the_same_executable_input_and_data(self):
+        # A run is reused through the contract of validation/lib/lindhard_cli.py
+        # (validation/README.md, "Resuming a sweep"): the executable is
+        # identified by the SHA-256 of its bytes, never by the git description
+        # its summary names (#1046).
         import tempfile
+        import lindhard_cli
 
         with tempfile.TemporaryDirectory() as tmp:
             elf = Path(tmp) / "elf.dat"
@@ -603,21 +674,44 @@ class BackscatterGroups(unittest.TestCase):
             text = f"optical_elf = {json.dumps(str(elf))}\nx = 1\n"
             other = f"optical_elf = {json.dumps(str(elf))}\nx = 2\n"
             w = Path(tmp) / "Al_10keV_both"
-            v = "lindhard 0.0.1 (abc1234)"
-            self.assertFalse(self.b.reusable(w, text, v))  # nothing there
-            (w / "out").mkdir(parents=True)
-            (w / "input.toml").write_text(text)
-            self.assertFalse(self.b.reusable(w, text, v))  # no summary (interrupted run)
-            (w / "out" / "electron_summary.json").write_text(
-                json.dumps({"software": {"git_describe": "abc1234"}}))
-            self.assertFalse(self.b.reusable(w, text, v))  # no manifest (run from before manifests)
-            self.b.write_manifest(w, text)
-            self.assertTrue(self.b.reusable(w, text, v))
-            self.assertFalse(self.b.reusable(w, other, v))  # input differs
-            self.assertFalse(self.b.reusable(w, text, "lindhard 0.0.1 (def5678)"))  # other binary
-            self.assertFalse(self.b.reusable(w, text, "lindhard 0.0.1 (xabc1234)"))
-            (w / "out" / "electron_summary.json").write_text("{")
-            self.assertFalse(self.b.reusable(w, text, v))  # truncated summary
+            binary = Path(tmp) / "lindhard"
+            binary.write_bytes(b"build-a")
+            summary = w / "out" / self.b.SUMMARY
+            summary_text = json.dumps({
+                "software": {"git_describe": "abc1234"},
+                "results": {"histories": 100, "yields": {"backscatter_eta": 0.2, "secondary_delta": 0.0},
+                            "front": {"fast": {"count": 1}}, "budget": {"relative_imbalance": 0.0}},
+                "physics": {"transport": {"layers": [{"elastic_model": "m"}]}},
+                "run": {"table_build_s": 0.0},
+            })
+            launches = []
+
+            def launch(inp, out):
+                launches.append(1)
+                out.mkdir(parents=True, exist_ok=True)
+                (out / self.b.SUMMARY).write_text(summary_text)
+
+            def reused(t=text):
+                binary_id = lindhard_cli.binary_sha256(binary)
+                return lindhard_cli.run_dir(w, t, launch, self.b.SUMMARY, self.b.read_summary, w.name,
+                                            binary_id=binary_id, data_files=[elf])[1]
+
+            self.assertFalse(reused())  # nothing there
+            self.assertTrue(reused())
+            (w / lindhard_cli.MANIFEST_NAME).unlink()
+            self.assertFalse(reused())  # no manifest, as in runs from before manifests
+            summary.unlink()
+            self.assertFalse(reused())  # no summary (interrupted run)
+            self.assertTrue(reused())
+            self.assertFalse(reused(other))  # input differs
+            self.assertTrue(reused(other))
+            binary.write_bytes(b"build-b")
+            self.assertFalse(reused(other))  # other executable bytes; its results name the same git describe
+            self.assertTrue(reused(other))
+            elf.write_text("3 4\n")
+            self.assertFalse(reused(other))  # data differs
+            self.assertTrue(reused(other))
+            self.assertEqual(len(launches), 6)
 
     def test_empty_group(self):
         g = self.b.measured_group([self.ds("a", "Al", [(5000.0, 0.15)])], "Al", 10.0)

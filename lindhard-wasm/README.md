@@ -4,8 +4,8 @@ WebAssembly front end for [lindhard](../README.md): the steppable `Simulation`
 session behind the static simulator page in [`web/`](web/simulator.html) — the
 page's Web Worker drives the session in small steps, and the range calculator
 is the same page in its Quick range state. The library crate stays
-front-end agnostic; this crate is a thin layer over it (`wasm-bindgen` and
-`serde_json` are its only extra dependencies) and is never published to
+front-end agnostic; this crate is a thin layer over it (using `wasm-bindgen` and
+Serde) and is never published to
 crates.io. The page ships with the book (see
 [the user-guide chapter](../book/src/guide/range-calculator.md)).
 
@@ -35,8 +35,8 @@ elements_json();                       // the element table, from lindhard::elem
 - Targets may be amorphous or crystalline: `[[crystal]]` is accepted and
   applied, so a session transports the lattice (channeling under the beam's
   tilt and twist) exactly as the CLI does for the same input.
-- `[dynamic]` composition is rejected with an error: the session transports a
-  static target.
+- `[dynamic]` composition is rejected with an error: `Simulation` transports a
+  static target. Use [`DynamicSimulation`](#dynamic-session).
 - `step(count)` runs at least `count` more histories, **rounded up to a whole
   engine chunk** (`chunk_size`, 64 by default; the last chunk may be shorter)
   and returns the total done. This is what makes the result independent of the
@@ -55,11 +55,108 @@ elements_json();                       // the element table, from lindhard::elem
   `default_surface_binding_ev` (`null` where the table records none). The
   table has no element names, isotope masses or default binding energies.
 
+## Dynamic session
+
+`DynamicSimulation` runs a fluence-dependent `[dynamic]` input (sputter
+erosion, retention, composition against depth) with the same setup and fluence
+loop as `lindhard run`:
+
+```js
+const sim = new DynamicSimulation(inputToml); // throws Error on bad input
+while (!sim.done()) {
+  sim.step();                                 // one accepted fluence step; returns the steps so far
+  const snapshot = JSON.parse(sim.snapshot_json());
+}
+sim.warnings();                               // the resolver's warnings
+```
+
+- The input must have a `[dynamic]` table (`docs/cli.md`); `run.ions` is at
+  most 1,000,000.
+- One `step()` runs a whole fluence step (`dynamic.ions_per_step` primaries, or
+  fewer with adaptive steps, plus any rejected attempts), so choose
+  `ions_per_step` for the responsiveness the worker needs. After `done()` it
+  runs nothing.
+- A failed step throws with the library's message and changes nothing: the
+  earlier steps are still in `snapshot_json()`.
+- `snapshot_json()` returns everything so far as
+  `{"rejected_attempts", "steps": T, "composition": T}`, with
+  `T = {"columns": [...], "rows": [[...], ...]}`. The columns and values are
+  those of `dynamic_steps.csv` and `dynamic_composition.csv`; an empty CSV
+  field is `null`. Natively they equal the command line's bit for bit
+  (`tests/dynamic.rs`).
+
+The simulator page does not use this session yet.
+
+## Electron session
+
+`ElectronSimulation` runs electron TOML on a layer stack or a
+`[[target.solids]]` scene. It accepts the electron models, beam profiles,
+landing offsets, divergence and tallies described in [the CLI guide](../docs/cli.md#electron-runs).
+Use it directly in a Web Worker. For example, with the two gallery files
+served from the same directory as the worker:
+
+```js
+const path = "synthetic_plasmon_elf.toml";
+const toml = await (await fetch("e_10keV_resist_on_si.toml")).text();
+const bytes = new Uint8Array(await (await fetch(path)).arrayBuffer());
+ElectronSimulation.setDataFile(path, bytes);
+const sim = new ElectronSimulation(toml, 10, 200);
+try {
+  ElectronSimulation.clearDataFiles();
+  const warnings = sim.warnings();
+  while (!sim.done()) {
+    const completed = sim.step(17);
+    const report = JSON.parse(sim.report_json());
+    const { histories } = JSON.parse(sim.take_trajectories_json());
+    postMessage({ completed, report, histories, warnings });
+  }
+} finally {
+  sim.free();
+}
+```
+
+Register each optical ELF and each external inner-shell binding table under
+the exact path string used in the TOML. The constructor reads the registered
+bytes synchronously, checks UTF-8 and provenance with the CLI loaders, and
+throws an `Error` naming the field for missing or invalid data. The registry
+belongs to the module in that worker. Replacing a name affects subsequent
+constructors. A live session owns its resolved data. Elastic and inelastic
+tables are cached separately for the module lifetime using the CLI's resolved
+table inputs, including the optical-file digest for inelastic tables.
+
+- `run.histories` must be 1 through 1,000,000. `step(count)` takes a
+  nonnegative 32-bit integer and returns cumulative completed histories.
+  Positive counts round up to whole 16-history chunks, with a shorter last
+  chunk. For a fresh 257-history run, `step(17)` returns 32 and `step(250)`
+  returns 256. A zero count or a call after completion returns current progress.
+  On a transport error, the step throws and the previous results remain available.
+- `report_json()` returns the cumulative library `ElectronReport`, including
+  primary fates, energy budget (eV), deposition, charge, escape spectra and
+  configured layer and depth dose. The additional `psf` field contains
+  `{report: {profile, fits}, errors: [[model, message], ...]}` when a PSF is
+  requested. `voxel` contains the configured voxel tally. Both fields default
+  to `null`. Undefined statistics (for example a standard error with one
+  history) serialize as `null`.
+- `take_trajectories_json()` drains completed histories in index order as
+  `{"histories":[{"index":0,"truncated":false,"tracks":[…]}]}`. It records
+  indices below `recordHistories`. Zero disables recording. Each track has
+  `generation` (0 for the primary), `points` and `end`. Points are the start
+  and successive flight endpoints as `[x, y, z, energy_ev]`, in metres and
+  eV, with x along depth. Secondaries appear in transport order. The total
+  point budget per history is `maxPoints`, shared across all tracks. Dropping
+  any point or track sets `truncated`. With `maxPoints = 0`, each recorded
+  history has an empty track list. Each retained track reports its actual
+  fate as `stopped`, `front`, `back`, `side`, `absorbed`, `trapped`,
+  `polaron_trapped` or `event_cap`. A second drain before stepping returns
+  `{"histories":[]}`.
+- `warnings()` returns the resolver's warnings as an array of strings.
+
 ## Build
 
 Needs the `wasm32-unknown-unknown` target and the `wasm-bindgen` command-line
 tool at the exact version pinned in `Cargo.toml` (release `0.2.130`;
-CI downloads it with a checksum, see `.github/workflows/wasm.yml`).
+CI downloads it with a checksum, see
+`.github/actions/install-wasm-bindgen/action.yml`).
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -87,7 +184,19 @@ compare the report against a recorded native golden:
   two-layer target with recoils followed.
 
 The tolerance (one standard error) and its reason are in `tests/parity.rs`.
-CI runs both Node files and prints the size of the browser `.wasm` (raw and
+
+`tests/dynamic.rs` and `tests/node/dynamic.test.mjs` do the same for
+`DynamicSimulation`, with `tests/as_dynamic.toml` and
+`tests/as_dynamic.golden.json`; its tolerance is stated in `tests/dynamic.rs`.
+The electron pair (`tests/electron.rs` and `tests/node/electron.test.mjs`)
+uses `tests/electron.toml` and `tests/electron.golden.json`. It checks the
+exact history count and incident energy, the front escape count within one
+binomial standard deviation and the first layer's deposit within one measured
+standard error. The total deposited energy uses the sum of the layer
+standard errors, a conservative bound accounting for correlation between
+layer deposits. These tolerances allow for platform math in individual cascades. Step-size and drain comparisons within each build are exact.
+
+CI discovers every `tests/node/*.test.mjs` file and prints the size of the browser `.wasm` (raw and
 gzipped) in the log of `.github/workflows/wasm.yml`.
 
 ## Notes

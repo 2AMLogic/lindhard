@@ -74,6 +74,11 @@ publishes to PyPI. The tag must equal the workspace version in `Cargo.toml`
 (tag `v0.0.1` for version `0.0.1`), or the run stops before publishing. Running
 the workflow by hand builds and tests but does not publish.
 
+After a release is published, run `.github/workflows/pypi-install.yml` by hand
+with the new version. It installs that wheel from the PyPI index into a clean
+virtual environment on Linux (x86-64 and aarch64), macOS (arm64) and Windows
+(x86-64) and imports it. Left empty, the version is the latest on PyPI.
+
 Publishing uses PyPI trusted publishing (OpenID Connect); no API token is
 stored. One-time setup by a project owner, which the workflow cannot do:
 

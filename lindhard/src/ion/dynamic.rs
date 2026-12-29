@@ -114,6 +114,8 @@ mod adapter;
 mod driver;
 mod grid2d;
 mod profiles;
+mod setup;
+mod table;
 
 pub use adapter::{InventoryTally, Yields};
 pub use driver::{DynamicConfig, DynamicRun, DynamicRunError, StepPolicy, StepRecord};
@@ -121,6 +123,8 @@ pub use grid2d::{BeamProfile, Dynamic2dConfig, DynamicRun2d, Step2d, PROFILE_CUT
 pub use profiles::{
     compare_profile, CutThrough, PointDifference, ProfileCell, ProfileComparison, ProfileSnapshot,
 };
+pub use setup::{DynamicSetup, DynamicSetupError, DynamicStepError, SlabRow, StepRow, StepSeries};
+pub use table::{dynamic_composition_table, dynamic_steps_table, Cell, DynamicTable};
 
 use std::collections::BTreeMap;
 

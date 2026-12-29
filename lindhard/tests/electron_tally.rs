@@ -289,6 +289,7 @@ fn transport() -> Transport {
 
 fn state(pos: [f64; 3], dir: [f64; 3], energy_ev: f64) -> ElectronState {
     ElectronState {
+        region: 0,
         pos,
         dir,
         energy_ev,

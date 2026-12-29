@@ -14,6 +14,7 @@ const PAGES = [
   ["about.html", /./],
   ["calculator/index.html", /range calculator/i],
   ["calculator/simulator.html", /simulator/i],
+  ["game/index.html", /lindhard/i],
   ["api/lindhard/index.html", /lindhard/],
 ];
 
@@ -125,13 +126,14 @@ test("every same-site link on the landing page resolves", async ({ page, request
   }
 });
 
-test("the landing page follows the reader's colour scheme", async ({ page }) => {
+test("the landing page stays dark across light and dark system settings", async ({ page }) => {
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("index.html");
   const light = await background();
+  expect(light).toBe("rgb(11, 14, 19)");
   await page.emulateMedia({ colorScheme: "dark" });
-  expect(await background()).not.toBe(light);
+  expect(await background()).toBe("rgb(11, 14, 19)");
 });
 
 test("the landing page fits a phone screen", async ({ page }) => {
@@ -156,7 +158,14 @@ const SURFACES = [
   ["range calculator", "calculator/index.html"],
   ["simulator", "calculator/simulator.html"],
 ];
-const BAR_LINKS = ["Manual", "Simulator", "Range calculator", "Validation", "Status", "GitHub"];
+const BAR_LINKS = ["Game", "Manual", "Simulator", "Range calculator", "Validation", "Status", "GitHub", "2amlogic.com"];
+
+// The tool pages load the engine and run an example on opening. Call this
+// before navigating away: leaving mid-load cancels the fetches of worker.js or
+// the .wasm, which counts as a failure.
+async function engineSettled(page, path) {
+  if (path.startsWith("calculator/")) await expect(page.locator("#status")).toHaveText(/^Done/, { timeout: 60_000 });
+}
 
 for (const [name, path] of SURFACES) {
   test(`the ${name} has the site bar and footer`, async ({ page }) => {
@@ -164,13 +173,14 @@ for (const [name, path] of SURFACES) {
     const bar = page.locator("header.lh-bar");
     await expect(bar).toBeVisible();
     await expect(bar.getByRole("navigation", { name: "Site" })).toBeVisible();
-    await expect(bar.locator("a")).toHaveText(["lindhard", ...BAR_LINKS]);
+    await expect(bar.locator("a")).toHaveText(["2AM LOGIC", "lindhard", ...BAR_LINKS]);
     await expect(page.locator("footer.lh-footer")).toHaveCount(1);
     await expect(page.locator("footer.lh-footer a").first()).toBeVisible();
   });
 
   test(`the wordmark leads home from the ${name}`, async ({ page }) => {
     await page.goto(path);
+    await engineSettled(page, path);
     await page.locator("header.lh-bar .lh-wordmark").click();
     await expect(page).toHaveURL(/\/index\.html$|\/$/);
     await expect(page.locator("h1")).toHaveText("lindhard");
@@ -196,9 +206,7 @@ test("the site bar marks the current section", async ({ page }) => {
   ]) {
     await page.goto(path);
     expect(await current(), path).toEqual([label]);
-    // The tool pages load the engine and run an example on opening. Let that
-    // finish: leaving mid-load cancels the requests, which counts as a failure.
-    if (path.startsWith("calculator/")) await expect(page.locator("#status")).toHaveText(/^Done/, { timeout: 60_000 });
+    await engineSettled(page, path);
   }
 });
 

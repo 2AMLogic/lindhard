@@ -3,6 +3,8 @@ disable-model-invocation: true
 ---
 # Champion: Ratification Hold (#12992)
 
+<!-- loom:capability ratification-doctor-handoff -->
+
 A sub-step of [`champion-pr-merge.md`](champion-pr-merge.md) → "Safety Criteria"
 → "`ratification`: Ratification Hold". Read it on **every** PR that reaches the criteria,
 whatever `merge-risk` and `critical-files` said. It owns `loom:blocked` + a reason-only park
@@ -18,12 +20,12 @@ Rationale: `.loom/docs/ratification-hold.md`.
   ratifies it ("ratified on merge", "merging this PR ratifies"). Such a PR
   merges only once it is ratified, so it gets a **hard hold** until then.
 - **The two reviewer keys ratify it (#16711, operator ruling 2026-12-03,
-  #16708).** When both the EE and the market key have a trusted, approving
-  marker at the PR's **current head** (`keys=pass` on the verb's line), the
-  verb answers `keys` — for a new PR and an already-held one alike. No operator
-  sign-off and no pre-merge delay: the tick records the release and continues
-  to the other criteria. A missing, negative, untrusted or stale key (one that
-  names an older head) is `keys=hold` and the hold behaves as below. The
+  #16708).** When the trusted EE and market verdicts pass the gate at the PR's
+  **current head** (`keys=pass`), the verb answers `keys`. An EE `approve`
+  can pair with a market `not-applicable` when the full EE review has no
+  `relax-after-fail` finding. New or already held, the tick records its
+  release with no operator sign-off or pre-merge delay and continues. A missing, negative, untrusted or stale (older-head)
+  key is `keys=hold` and the hold behaves as below. The
   operator's control is a **post-merge veto**, 24 hours from the forge's merge
   timestamp (`.loom/docs/ratification-lane.md` § "The post-merge veto").
 - **The EE key's `request-changes` goes to Doctor (#16715).** A review can
@@ -37,16 +39,33 @@ Rationale: `.loom/docs/ratification-hold.md`.
   eligibility rules as `scripts/ratify-key.sh release`. If a key's reviewer is
   an author of the PR or both keys come from one session, the verb answers
   `hold`/`stands` and names the gate in `gate=`. The operator decides.
+  On the recorded handback head of a one-cycle Doctor grant, an eligible EE
+  rejection answers `capped`. Champion retains the ratification park while it
+  changes the verdict labels. The next Doctor pass requires a fresh grant.
   A market `escalate` or `uncompetitive` under an approving ee key stays with
   the operator too. `loom:operator` is never removed.
+- **An older daemon cannot apply the handoff (#17032).** The verb
+  answers `doctor` and prints the `ee=` / `market=` / `gate=` columns from
+  loom-daemon 0.20.93 on (#16715). An older daemon answers `hold` or `stands`
+  for a head the ee key rejected: it cannot see the rejection. The
+  compatibility contract keeps such a host out (an installed tree carrying
+  this tick declares `requires_daemon` 0.20.93 or later, and the host holds
+  dispatch). If one reaches the tick, the missing `ee=` column
+  shows it: it writes nothing and the step ends `skipped`, not
+  `held`, so no rung of the re-evaluation ladder is climbed for a PR no
+  capable host has read. Conversely, a tick older than the handoff
+  has no branch for `doctor` and would run on toward the merge: the verb
+  answers `doctor` only to a tick carrying the capability line under the
+  title, and answers such an older tick as a daemon without the handoff did,
+  until the workspace is resynced.
 - The detector is mechanical and a pure function of the PR's head contents:
-  `loom-daemon champion-hold ratification --pr N`. Never re-derive it, and never
-  replace it with merge-risk judgment (that is the observed miss: it would have
+  `loom-daemon champion-hold ratification --pr N`. Never re-derive it or
+  replace it with merge-risk judgment (which would have
   merged a private design repo's spec PR). It holds when a file the PR adds, modifies
   or renames under `spec/**`, `ratification/**`, `decisions/**`, `docs/decisions/**`,
   `*decision*.md` (or a `champion.ratificationPaths` glob) carries a
-  ratification phrase at the head. A repo extends the phrases with
-  `champion.ratificationPhrases`; it can never remove a built-in. A PR that only
+  ratification phrase at the head. A repo can extend the phrases
+  (`champion.ratificationPhrases`), never remove a built-in. A PR that only
   cites a spec touches no such file and is not held.
 - **Never waived by anything else.** `standing_auth_eval` is not consulted: no
   `champion.standingAuthorizations` class, with or without `coversCriticalFiles`
@@ -97,14 +116,18 @@ The verb folds the state, the detector and the release comment into one
 | `hold` | post the notice (it shows what each key said at this head, #16715), add `loom:blocked`, write the park record; **stop** |
 | `stands` | the standing notice records this head and the current effective reviews: re-assert the park, then **stop**. Changed reviews cause one fresh `hold` notice or the applicable release or handoff. At any other head the verb answers `hold` (a fresh notice re-records it, #14833) |
 | `release` | post the released marker, remove `loom:blocked` only if the other-holds read succeeded and said none stands; continue (a later tick sees `none` at this head) |
-| `keys` | Both trusted keys approve this head (#16711). Record the release with the `ratification-keys-pass` line and apply the same label rule as `release`. Later ticks stay quiet while the effective keys approve. An eligible EE rejection routes to Doctor. A revised market `escalate` or `uncompetitive` restores the hold. |
+| `keys` | The keys pass the gate at this head (#16711, #17857). Record the release with the `ratification-keys-pass` line and apply the same label rule as `release`. Later ticks stay quiet while they pass. An eligible EE rejection routes to Doctor. A revised market `escalate` or `uncompetitive` restores the hold. |
 | `doctor` | the ee key's effective trusted marker says `request-changes` at THIS head and no gate withholds it (#16715): one `gh pr edit` adds `loom:changes-requested` and removes `loom:pr`, removing `loom:blocked` too only when the other-holds read said none stands; then one comment linking the ee review; **stop**. A failed handoff reapplies the park once Champion has a hold or retry notice. If the first notice fails, the PR stays in the ordinary Champion queue. Champion retries at the same head |
 | `routed` | this head is already in Doctor's queue: nothing to write; **stop** (never `none` — nothing may merge a head the ee key rejected). A moved head answers `hold` again |
 | `clear` | the head no longer declares it: post the cleared marker, remove `loom:blocked` unless the other-holds read says another Champion hold stands (an unreadable read keeps the label, #14307); continue |
 | `defer` | unreadable candidate or key status: do not merge this tick, write nothing (a read-failure tick does not re-assert `loom:blocked` or the park record); **stop** |
+| `stale` | the verb's line carries no key status, so this host's daemon predates the handoff (#17032): write nothing, print `CHAMPION-RATIFICATION-UNREAD`, and end the step `skipped` with `reason=facts_unread` (`champion-targeted.md`) — never `held`, which would climb the ladder; **stop** |
 
 Exit 3 or no stdout (a failed read) is `defer`; exit 2 (a `loom-daemon` older
-than the verb) is `none`, since `merge-pr.sh` still refuses a held PR.
+than the verb) is `none`, since `merge-pr.sh` still refuses a held PR. A line
+at exit 0 with no `ee=` column comes from a daemon older than the handoff
+(#16715, loom-daemon 0.20.93): `hold` and `stands` from it are `stale`, while
+`none`, `clear` and `release` read no key column and stand as answered.
 
 ## The tick
 
@@ -119,9 +142,13 @@ RT_KEYS=$(sed -n 's/.* keys=\([a-z]*\).*/\1/p' <<<"$RT_LINE")
 # markers (ee=/market= are each key's effective verdict, `-` not posted,
 # `legacy` a marker without one; the url columns link the reviews; gate= is
 # why an ee request-changes is not routed to Doctor). A daemon older than the
-# fields prints none: that is `unreadable`, never "not posted".
+# fields prints none: that is `unreadable`, never "not posted", and its
+# `hold` / `stands` is `stale` (#17032).
 rt_field() { sed -n "s/.* $1=\([^ ]*\).*/\1/p" <<<"$RT_LINE"; }
 RT_EE=$(rt_field ee); RT_MARKET=$(rt_field market)
+# #17032: whether the line carries the key columns at all, read before the
+# display defaults fill an empty slot.
+RT_KEYED=${RT_EE:+yes}
 RT_EE_URL=$(rt_field ee_url); RT_MARKET_URL=$(rt_field market_url)
 RT_GATE=$(rt_field gate)
 RT_RETRY=$(rt_field retry_pending)
@@ -132,6 +159,13 @@ RT_REVIEWS=$(rt_field reviews)
 [ -n "$RT_GATE" ] || RT_GATE=-
 case "$RT_RC" in 0) ;; 2) RT_ACTION=none ;; *) RT_ACTION=defer ;; esac
 [ -n "$RT_ACTION" ] || RT_ACTION=defer
+# A daemon older than the handoff (before loom-daemon 0.20.93) prints no key
+# columns and answers `hold` or `stands` for a head the ee key rejected: it
+# cannot see the rejection. That is no verdict on the keys, so a held PR it
+# re-parks would wait for a capable host that the ladder then keeps away.
+case "$RT_ACTION" in
+  hold|stands) [ -n "$RT_KEYED" ] || RT_ACTION=stale ;;
+esac
 
 rt_park() {
   loom-daemon park-record apply --pr "$PR_NUMBER" --reason "champion ratification hold" --by champion >/dev/null || {
@@ -200,6 +234,19 @@ other_holds_standing() {
 # The hold notice (also the retry notice of a handoff that could not finish,
 # #16715): $1 is an optional extra paragraph shown under the decision line.
 rt_post_hold() {
+  if [ "$RT_ACTION" = capped ]; then
+    ./.loom/scripts/post-comment.sh "$PR_NUMBER" --pr --body "<!-- champion:ratification-hold -->
+<!-- champion:hold-state head=$RT_HEAD -->
+<!-- champion:ratification-reviews ${RT_REVIEWS:-unknown} -->
+$1
+**Champion: EE rejected the head from the granted Doctor pass**
+
+EE review at \`$RT_HEAD\`: $(rt_key_text "$RT_EE" "$RT_EE_URL"). The PR returns to its rework cap. A further Doctor pass requires a fresh operator grant.
+
+---
+*Automated by Champion role*"
+    return
+  fi
   local decision
   if [ -n "$1" ]; then
     decision="**Decision at this head: handoff to Doctor pending**"
@@ -225,7 +272,7 @@ $(rt_key_row Market "$RT_MARKET" "$RT_MARKET_URL")
 $decision.
 $1
 
-Champion will not merge it until both the EE and the market key approve this head (a trusted \`RATIFY-KEY\` marker each); then it merges with no operator sign-off, and the operator may veto within 24 hours of the merge. No standing authorization covers this hold, and removing \`loom:blocked\` by hand does not release it (Champion puts it back). An EE \`request-changes\` on this head goes to Doctor instead (\`loom:changes-requested\`, no operator needed); a market \`escalate\` or \`uncompetitive\` under an approving EE key stays with you.
+The gate needs an EE \`approve\` at this head plus a market approval, or report \`not-applicable\` there if the full EE review has no \`relax-after-fail\` finding. The operator may veto within 24 hours of the merge. No standing authorization covers this hold, and removing \`loom:blocked\` by hand does not release it (Champion puts it back). An EE \`request-changes\` on this head goes to Doctor instead (\`loom:changes-requested\`, no operator needed); a market \`escalate\` or \`uncompetitive\` under an approving EE key stays with you.
 
 **To release it yourself instead**, reply with a comment that opens with:
 
@@ -248,9 +295,11 @@ rt_live_head() { gh pr view "$PR_NUMBER" --json headRefOid --jq '.headRefOid' 2>
 # nothing would retry), and it tells the operator the retry is pending. The
 # next tick re-reads the keys and, at this head, answers `doctor` again.
 rt_retry_hold() { # <why>
+  local handoff='routing it to Doctor'
+  if [ "$RT_ACTION" = capped ]; then handoff='returning it to the rework cap'; fi
   if [ "$RT_RETRY" != true ]; then
     rt_post_hold "<!-- champion:ratification-doctor-pending -->
-**Handoff pending:** the EE key requested changes at this head, but Champion could not finish routing it to Doctor ($1). Nothing was routed; Champion retries on the next tick at this head." \
+**Handoff pending:** the EE key requested changes at this head, but Champion could not finish $handoff ($1). Nothing was routed; Champion retries on the next tick at this head." \
       || {
         echo "#$PR_NUMBER: could not post the retry notice"
         return
@@ -304,13 +353,25 @@ case "$RT_ACTION" in
 <!-- champion:ratification-keys-pass head=$RT_HEAD -->
 **Champion: Ratified by the EE and Market Keys**
 
-Both reviewer keys approve \`$RT_HEAD\`, so this ratification needs no operator sign-off (#16708). Champion continues to its other criteria. Any other standing hold still applies. Until merge, Champion rechecks revised reviews on this head. A push that still declares ratification re-arms the hold.
+The keys ratified \`$RT_HEAD\`: the EE verdict was $(rt_key_text "$RT_EE" "$RT_EE_URL") and the market verdict was $(rt_key_text "$RT_MARKET" "$RT_MARKET_URL"). No operator sign-off is needed (#16708); other criteria and holds still apply. Until merge, Champion rechecks revised reviews on this head. A push that still declares ratification re-arms the hold.
 
 **Operator veto:** within 24 hours of the merge, revert it or reopen the decision (\`.loom/docs/ratification-lane.md\`, \"The post-merge veto\").
 
 ---
 *Automated by Champion role*"
     [ "$(other_holds_standing)" = false ] && gh pr edit "$PR_NUMBER" --remove-label "loom:blocked" >/dev/null 2>&1 || true
+    ;;
+  capped)
+    # The rejection closes the authorized cycle. Establish the hold before
+    # changing the verdict, including when the key arrived before a notice.
+    if [ "$(rt_live_head)" != "$RT_HEAD" ]; then
+      echo "#$PR_NUMBER: the EE review head changed or could not be verified; retrying next tick"
+    elif { [ "$RT_HELD" = true ] || rt_post_hold ""; } && rt_park; then
+      if [ "$(rt_live_head)" = "$RT_HEAD" ]; then
+        gh pr edit "$PR_NUMBER" --add-label "loom:changes-requested" --remove-label "loom:pr" >/dev/null 2>&1 ||
+          rt_retry_hold "the capped verdict label edit failed"
+      fi
+    fi
     ;;
   doctor)
     # #16715: the EE key rejected this head; Doctor owns the next step. One
@@ -353,6 +414,14 @@ Both reviewer keys approve \`$RT_HEAD\`, so this ratification needs no operator 
   routed)
     echo "#$PR_NUMBER: the EE key already routed this head to Doctor — nothing to write"
     ;;
+  stale)
+    # #17032: no notice and no park. A comment here would say the keys are
+    # unreadable, and they are not; `held` here climbed the ladder at a head
+    # no capable host had read (#17032: four ticks in six hours).
+    RT_DAEMON=$(loom-daemon --version 2>/dev/null | head -1)
+    echo "#$PR_NUMBER: ${RT_DAEMON:-the loom-daemon on this host} predates the ee request-changes handoff (#16715, loom-daemon 0.20.93): the ratification verb carries no key status, so an ee rejection at this head can be neither read nor routed here. Nothing written, nothing merged; end the step skipped."
+    echo "CHAMPION-RATIFICATION-UNREAD pr=$PR_NUMBER"
+    ;;
   release)
     ./.loom/scripts/post-comment.sh "$PR_NUMBER" --pr --body "<!-- champion:ratification-release-respected -->
 <!-- champion:hold-state head=$RT_HEAD -->
@@ -376,14 +445,29 @@ A later push removed every ratification-by-merge declaration from this PR. Re-ev
 *Automated by Champion role*"
     [ "$(other_holds_standing)" = false ] && gh pr edit "$PR_NUMBER" --remove-label "loom:blocked" >/dev/null 2>&1 || true
     ;;
+  *)
+    # An action this tick does not know came from a newer verb. The v0.20.92
+    # tick met `doctor` that way, matched no branch and ran on toward the
+    # merge (#17032): a tick must fail closed on what it cannot read.
+    echo "#$PR_NUMBER: the ratification verb answered action=$RT_ACTION, which this tick does not know — not merging this PR this pass; resync the installed Loom"
+    ;;
 esac
-case "$RT_ACTION" in hold|stands|defer|doctor|routed) SKIP_REMAINING=true ;; esac
+case "$RT_ACTION" in
+  none|release|keys|clear) SKIP_REMAINING=false ;;
+  *) SKIP_REMAINING=true ;; # hold, stands, defer, doctor, routed, stale, and any action a newer verb adds
+esac
 ```
 
 `SKIP_REMAINING=true` ends this PR's pass: no Step 2 pre-merge comment, no
 Step 3 merge. A cleared notice ends an episode; a later hit is a **fresh**
 episode, never a permanent exemption. No marker comment is ever rewritten or
-deleted.
+deleted. Only `none`, `release`, `keys` and `clear` continue; an action this
+tick does not know ends the pass too, so a newer verb's answer never runs on
+toward the merge (the v0.20.92 tick met `doctor` that way). On `stale` the
+step's outcome is `skipped` with
+`reason=facts_unread` (`champion-targeted.md` → "`--pr N`"): the PR is
+written to by nobody, so the forge ladder is not advanced and the next
+capable host draws it on its own cadence.
 
 Regression: `defaults/scripts/tests/test-champion-ratification-hold.sh` runs this
 tick; `loom-daemon/src/champion_hold/ratification/tests.rs` pins the detector,

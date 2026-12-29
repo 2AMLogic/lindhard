@@ -392,6 +392,7 @@ impl Geometry for ColumnTarget {
         let point = |t: f64| [pos[0] + t * dx, pos[1] + t * dy, pos[2] + t * dir[2]];
         if let Some((t, normal)) = self.surface_crossing(j, pos, dir, tmax) {
             return Flight::Event(Exit {
+                from_region: region,
                 distance: t,
                 at: point(t),
                 outcome: ExitOutcome::Escape {
@@ -458,6 +459,7 @@ impl Geometry for ColumnTarget {
             }
         };
         Flight::Event(Exit {
+            from_region: region,
             distance: t_end,
             at,
             outcome,

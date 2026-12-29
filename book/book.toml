@@ -19,7 +19,7 @@ site-url = "/lindhard/"
 # maps site/tokens.css onto mdBook's variables). On first load the book follows
 # the system setting.
 additional-css = ["theme/lindhard.css"]
-default-theme = "light"
+default-theme = "coal"
 preferred-dark-theme = "coal"
 no-section-label = true
 

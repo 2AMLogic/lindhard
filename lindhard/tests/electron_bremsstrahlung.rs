@@ -505,3 +505,10 @@ fn radiation_alone_still_ends_the_flight_and_the_summary_books_it() {
         "{balance}"
     );
 }
+
+#[test]
+fn a_by_region_tally_is_refused_with_the_channel_on() {
+    let on = with_brems(transport(slab(2699.0)), CUTOFF, &PhotonTable::standard());
+    let err = FullElectronTally::by_region(&on, config()).unwrap_err();
+    assert!(err.to_string().contains("not by region"), "{err}");
+}

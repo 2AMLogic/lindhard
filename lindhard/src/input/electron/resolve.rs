@@ -16,10 +16,9 @@ use crate::electron::transport::{
     BoundaryModel, CutoffReference, EscapeRule, Primary, TransportConfig,
 };
 use crate::elements::element_by_symbol;
-use crate::geometry::Stack;
 use crate::input::{
-    divergence_from_spec, invalid, planar_stack, read_data_file, InputError, PlanarLayers,
-    ResolvedLayer,
+    build_target, check_target_kind, divergence_from_spec, invalid, read_data_file, InputError,
+    ResolvedLayer, Target, TargetParts,
 };
 use crate::ion::crystal::Divergence;
 use crate::material::Material;
@@ -32,6 +31,8 @@ use crate::tally::{
 
 use super::resolved::*;
 use super::schema::*;
+
+type FileReader<'a> = dyn Fn(&str, &str) -> Result<(String, super::DataFile), InputError> + 'a;
 
 const NM: f64 = 1e-9;
 
@@ -534,6 +535,24 @@ impl ElectronInput {
     /// `base_dir`, the input file's directory) and build the engine's
     /// inputs. Errors name the offending key.
     pub fn resolve_in(&self, base_dir: &Path) -> Result<ResolvedElectron, InputError> {
+        self.resolve_using(&|field, path| read_data_file(base_dir, field, path))
+    }
+
+    /// Resolve file references by their exact input names using supplied bytes.
+    /// Applies the same UTF-8, provenance and physics validation as disk inputs.
+    pub fn resolve_with_files(
+        &self,
+        files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<ResolvedElectron, InputError> {
+        self.resolve_using(&|field, path| {
+            let bytes = files
+                .get(path)
+                .ok_or_else(|| invalid(field, format!("missing data file {path:?}")))?;
+            crate::input::data_file::decode_data_file(field, path, path.into(), bytes.clone())
+        })
+    }
+
+    fn resolve_using(&self, read_file: &FileReader<'_>) -> Result<ResolvedElectron, InputError> {
         let mut warnings = Vec::new();
         let e = &self.electron;
         let mut echo = self.clone();
@@ -552,10 +571,10 @@ impl ElectronInput {
                 .map_err(|err| invalid(format!("materials.{name}"), err.to_string()))?;
         }
 
-        let (stack, layers, fields) = self.resolve_target()?;
+        let (target, layers, fields) = self.resolve_target()?;
 
         let (materials, layer_material) =
-            self.resolve_layer_materials(base_dir, &layers, &fields, needs_bands, &mut warnings)?;
+            self.resolve_layer_materials(read_file, &layers, &fields, needs_bands, &mut warnings)?;
 
         let elastic = resolve_elastic(&e.elastic, &layers)?;
 
@@ -581,7 +600,7 @@ impl ElectronInput {
 
         Ok(ResolvedElectron {
             input: echo,
-            stack,
+            target,
             layers,
             layer_material,
             materials,
@@ -656,27 +675,55 @@ impl ElectronInput {
         Ok(())
     }
 
-    /// Validate `[target]` and build the stack. Returns the stack, the
-    /// layers in stack order (the substrate last) and the input key of each
-    /// layer's material, for error messages.
-    fn resolve_target(&self) -> Result<(Stack, Vec<ResolvedLayer>, Vec<String>), InputError> {
+    /// Validate `[target]` and build its geometry: a layer stack, or the
+    /// CSG scene of a `[[target.solids]]` target, resolved by the ion
+    /// input's rules. A solids target needs `boundary = "transparent"` (the
+    /// step barrier is applied to the face normal of a stack) and takes no
+    /// dose tally (dose is per layer of a stack). Returns the target, the
+    /// regions in order and the input key of each region's material, for
+    /// error messages.
+    fn resolve_target(&self) -> Result<(Target, Vec<ResolvedLayer>, Vec<String>), InputError> {
         let tg = &self.target;
-        if tg.layers.is_empty() && tg.substrate.is_none() {
-            return Err(invalid(
-                "target",
-                "needs at least one [[target.layers]] entry or a substrate",
-            ));
+        if check_target_kind(tg)? {
+            if self.electron.transport.boundary != BoundaryChoice::Transparent {
+                return Err(invalid(
+                    "electron.transport.boundary",
+                    "must be \"transparent\" with [[target.solids]]: the step barrier needs \
+                     the face normal of a layer stack",
+                ));
+            }
+            if self.electron.tally.exposure.is_some() {
+                return Err(invalid(
+                    "electron.tally.exposure",
+                    "shifting deposits requires a laterally uniform target; use exposure --direct for solids",
+                ));
+            }
+            if self.electron.bremsstrahlung.is_some() {
+                return Err(invalid(
+                    "electron.bremsstrahlung",
+                    "needs a layer stack: the photon deposits are tallied per layer, not per \
+                     [[target.solids]] region",
+                ));
+            }
+            if self.electron.tally.dose.is_some() {
+                return Err(invalid(
+                    "electron.tally.dose",
+                    "needs a layer stack: a [[target.solids]] region has no thickness or \
+                     areal mass",
+                ));
+            }
         }
-        let planar = PlanarLayers::resolve(&self.materials, tg)?;
-        let stack = planar_stack(&planar.layers, &planar.thick)?;
-        Ok((stack, planar.layers, planar.fields))
+        let parts = TargetParts::resolve(&self.materials, tg)?;
+        // Each named definition has its own electron tables, bands and channels.
+        let target = build_target(&parts, |a, b| a.source == b.source)?;
+        Ok((target, parts.layers, parts.fields))
     }
 
     /// Electron data, one entry per material name the target uses. Returns
     /// the materials and, for each layer, the index of its material.
     fn resolve_layer_materials(
         &self,
-        base_dir: &Path,
+        read_file: &FileReader<'_>,
         layers: &[ResolvedLayer],
         fields: &[String],
         needs_bands: bool,
@@ -710,7 +757,7 @@ impl ElectronInput {
                 )
             })?;
             materials.push(self.resolve_electron_material(
-                base_dir,
+                read_file,
                 &mfield,
                 name,
                 &l.material,
@@ -1026,7 +1073,7 @@ impl ElectronInput {
 
     fn resolve_electron_material(
         &self,
-        base_dir: &Path,
+        read_file: &FileReader<'_>,
         field: &str,
         name: &str,
         material: &Material,
@@ -1034,7 +1081,7 @@ impl ElectronInput {
         needs_bands: bool,
     ) -> Result<ResolvedElectronMaterial, InputError> {
         let ef = format!("{field}.optical_elf");
-        let (text, file) = read_data_file(base_dir, &ef, &spec.optical_elf)?;
+        let (text, file) = read_file(&ef, &spec.optical_elf)?;
         // The loader refuses a missing or blank provenance.
         let optical_elf = OpticalElf::from_toml_str(&text)
             .map_err(|err| invalid(&ef, format!("{}: {err}", spec.optical_elf)))?;
@@ -1154,7 +1201,7 @@ impl ElectronInput {
         let inner_shells = match &spec.inner_shells {
             None => None,
             Some(i) => Some(resolve_inner_shells(
-                base_dir,
+                read_file,
                 &format!("{field}.inner_shells"),
                 material,
                 i,
@@ -1201,7 +1248,7 @@ impl ElectronInput {
 /// `field` and the key. The table must hold every requested subshell of every
 /// element of `material`.
 fn resolve_inner_shells(
-    base_dir: &Path,
+    read_file: &FileReader<'_>,
     field: &str,
     material: &Material,
     spec: &InnerShellsSpec,
@@ -1234,7 +1281,7 @@ fn resolve_inner_shells(
         None => (SubshellBindingTable::eadl2017(), None),
         Some(path) => {
             let bf = format!("{field}.binding");
-            let (text, file) = read_data_file(base_dir, &bf, path)?;
+            let (text, file) = read_file(&bf, path)?;
             // The loader refuses a missing or blank provenance.
             let table = SubshellBindingTable::from_toml_str(&text)
                 .map_err(|err| invalid(&bf, format!("{path}: {err}")))?;

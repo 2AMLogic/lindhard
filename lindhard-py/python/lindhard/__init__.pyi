@@ -3,6 +3,7 @@ from ._lindhard import *
 __all__ = [
     "FATE_NAMES",
     "Beam",
+    "Crystal",
     "DynamicRunResult",
     "ElectronRun",
     "ElectronRunResult",

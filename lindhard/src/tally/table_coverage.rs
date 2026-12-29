@@ -118,10 +118,14 @@ pub struct TableCoverageTally {
 impl TableCoverageTally {
     /// Empty counts for the tables of `transport`, one entry per layer.
     pub fn new<G: crate::geometry::Geometry>(transport: &Transport<G>) -> Self {
+        Self::from_tables(transport.layer_tables().iter())
+    }
+
+    pub(super) fn from_tables<'a>(
+        tables: impl Iterator<Item = &'a crate::electron::transport::LayerTables>,
+    ) -> Self {
         Self {
-            layers: transport
-                .layer_tables()
-                .iter()
+            layers: tables
                 .enumerate()
                 .map(|(layer, t)| LayerTableCoverage {
                     layer,

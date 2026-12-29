@@ -119,14 +119,14 @@ fn input_errors_are_text_not_panics() {
     // Energy out of range.
     let bad_energy = input(SCREEN_TOML, 10).replace("energy_ev = 50000.0", "energy_ev = -5.0");
     assert!(!err(&bad_energy).is_empty());
-    // The one unsupported section left is `[dynamic]`, with its own message.
+    // `[dynamic]` has its own session, which the message names.
     let dynamic = format!(
         "{}\n[dynamic]\nfluence_cm2 = 1e15\nions_per_step = 100\n",
         input(SCREEN_TOML, 10)
     );
     assert_eq!(
         err(&dynamic),
-        "[dynamic] composition is not supported by the session"
+        "[dynamic] composition is not supported by Simulation; use DynamicSimulation"
     );
     // `[[crystal]]` is not one of them: a crystal input resolves.
     Simulation::new(&input(CRYSTAL_TOML, 10), 0, 10).unwrap();
@@ -198,6 +198,48 @@ fn native_session_matches_the_golden_record() {
         .sqrt()
         .max(1.0);
     assert!((stopped - want("stopped")).abs() <= sigma);
+}
+
+#[test]
+fn new_at_entry_nm_starts_at_requested_solid_point() {
+    let csg = r#"
+[beam]
+ion = "B"
+energy_ev = 5000.0
+tilt_deg = 12.0
+
+[[target.solids]]
+shape = "cuboid"
+material = "Si"
+lo_nm = [0.0, -200.0, -200.0]
+hi_nm = [200.0, 200.0, 200.0]
+
+[physics]
+potential = "zbl"
+stopping = "lindhard-scharff"
+free_path = "constant"
+primary_cutoff_ev = 5.0
+recoil_cutoff_ev = 10.0
+
+[physics.energies.Si]
+e_d_ev = 15.0
+
+[run]
+ions = 8
+seed = 7
+
+[tally]
+depth_bin_nm = 2.0
+depth_bins = 100
+"#;
+    let mut sim = Simulation::new_at_entry_nm(csg, [0.05, 42.0, 0.0], 4, 64).unwrap();
+    sim.step(8).unwrap();
+    let traj: serde_json::Value = serde_json::from_str(&sim.take_trajectories_json()).unwrap();
+    let p0 = &traj["histories"][0]["tracks"][0]["points"][0];
+    // First collision lies one free flight (~0.27 nm in Si) inside the requested entry point.
+    assert!((p0[0].as_f64().unwrap() - 0.05e-9).abs() < 2.0e-9);
+    assert!((p0[1].as_f64().unwrap() - 42.0e-9).abs() < 2.0e-9);
+    assert!(Simulation::new_at_entry_nm(csg, [-10.0, 0.0, 0.0], 1, 16).is_err());
 }
 
 /// Prints the numbers for the golden file: `cargo test -p lindhard-wasm --test

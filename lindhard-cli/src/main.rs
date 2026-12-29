@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use lindhard::geometry::Geometry;
 use lindhard::input::electron::{ElectronInput, ResolvedElectron};
 use lindhard::input::{Input, Resolved};
-use lindhard_cli::publish::{self, OutputSet};
+use lindhard_cli::publish;
 use lindhard_cli::table_cache::TableCache;
 use lindhard_cli::{dynamic, electron, export_srim, exposure, output, sim, stopping_table};
 
@@ -124,13 +124,32 @@ fn check_electron(path: &Path, text: &str) -> Result<()> {
         "  beam: electrons at {} eV, tilt {} deg, azimuth {} deg; {} histories, seed {}",
         b.energy_ev, b.tilt_deg, b.azimuth_deg, r.input.run.histories, r.input.run.seed
     );
-    for (i, (g, &m)) in r.stack.layers().iter().zip(&r.layer_material).enumerate() {
-        let extent = if g.back_m().is_finite() {
-            format!("{} nm", g.thickness_m() * 1e9)
-        } else {
-            "semi-infinite".to_string()
-        };
-        println!("  layer {i}: {}, {extent}", r.materials[m].name);
+    match &r.target {
+        lindhard::input::Target::Stack(stack) => {
+            for (i, (g, &m)) in stack.layers().iter().zip(&r.layer_material).enumerate() {
+                let extent = if g.back_m().is_finite() {
+                    format!("{} nm", g.thickness_m() * 1e9)
+                } else {
+                    "semi-infinite".to_string()
+                };
+                println!("  layer {i}: {}, {extent}", r.materials[m].name);
+            }
+        }
+        lindhard::input::Target::Csg(g) => {
+            for (i, &m) in r.layer_material.iter().enumerate() {
+                let (lo, hi) = g.solid(i).bounds();
+                println!(
+                    "  solid {i}: {}, x {} to {} nm, y {} to {} nm, z {} to {} nm",
+                    r.materials[m].name,
+                    lo[0] * 1e9,
+                    hi[0] * 1e9,
+                    lo[1] * 1e9,
+                    hi[1] * 1e9,
+                    lo[2] * 1e9,
+                    hi[2] * 1e9
+                );
+            }
+        }
     }
     for m in &r.materials {
         println!(
@@ -191,53 +210,7 @@ fn run_electron(
     }
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     let summary = electron::summary_json(&r, &sim)?;
-    // Invalidate the old summary right before the first output changes.
-    let set = OutputSet::begin(out, electron::SUMMARY_FILE, summary)?;
-    set.write(electron::SPECTRA_FILE, electron::spectra_csv(&sim.report))?;
-    set.write(electron::TABLES_FILE, electron::tables_csv(&r, &sim))?;
-    set.reconcile_optional(
-        electron::CARTESIAN_FILE,
-        electron::cartesian_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::CYLINDRICAL_FILE,
-        electron::cylindrical_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::CHARGE_CARTESIAN_FILE,
-        electron::charge_cartesian_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::CHARGE_CYLINDRICAL_FILE,
-        electron::charge_cylindrical_csv(&sim.report),
-    )?;
-    set.reconcile_optional(electron::PSF_PROFILE_FILE, electron::psf_profile_csv(&sim))?;
-    set.reconcile_optional(
-        electron::PHOTON_SPECTRA_FILE,
-        electron::photon_spectra_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::DEPTH_DOSE_FILE,
-        electron::depth_dose_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::TRANSMISSION_FILE,
-        electron::transmission_csv(&sim.report),
-    )?;
-    set.reconcile_optional(
-        electron::PSF_PARAMETERS_FILE,
-        electron::psf_parameters_csv(&sim),
-    )?;
-    set.reconcile_optional(
-        electron::EXPOSURE_FILE,
-        electron::exposure_histogram_csv(&sim),
-    )?;
-    set.reconcile_optional(
-        electron::DAMAGE_EXPORT_FILE,
-        electron::damage_export_csv(&r, &sim),
-    )?;
-    // Last, so the summary describes the completed output set.
-    set.publish()?;
+    publish::publish_electron(out, summary, &r, &sim)?;
     let y = &sim.report.yields;
     eprintln!(
         "{} electrons: eta {:.4}, delta {:.4}, energy balance residual {:.2e}; wrote {}",

@@ -149,12 +149,12 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-06T22:45:58Z (snapshot; compare against live labels)_
+_Generated: 2026-12-27T06:11:54Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-- **#1009**: ci: share one wasm-bindgen CLI installer between the Book and WASM jobs *(held: champion critical-file hold)*
+_None._
 
 ## Very Important
 
@@ -176,7 +176,7 @@ Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human 
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-- **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
+_None._
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -188,8 +188,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#1007**: Share the wasm-bindgen CLI installer between the Book and WASM jobs
-- **#1011**: Share the workspace version check between the CLI and wheel releases
+- **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
 
 ## PRs Awaiting Review
 
@@ -201,7 +200,7 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#1009**: ci: share one wasm-bindgen CLI installer between the Book and WASM jobs — closes #1007 *(held: champion critical-file hold)*
+_None._
 
 ## Proposed
 
@@ -229,7 +228,8 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-_None._
+- **#1074**: Simplify: remove the caller-less output::export_csv wrapper in lindhard-cli *(hermit)* *(held)*
+- **#1103**: Reuse photon cross sections between flight and collision sampling *(hermit)* *(held)*
 
 ## Epics
 
@@ -243,16 +243,16 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 1 |
+| Operator merge-risk holds | 0 |
 | Very important | 1 |
 | Important | 5 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 1 |
-| In Progress (`loom:building`) | 2 |
-| Held, no other bucket | 14 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
+| In Progress (`loom:building`) | 1 |
+| Held, no other bucket | 11 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 1 |
+| Approved PRs awaiting merge | 0 |
 | Curated | 19 |
-| Architect / Hermit proposals | 0 |
+| Architect / Hermit proposals | 2 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 

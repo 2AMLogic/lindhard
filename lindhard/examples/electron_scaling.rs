@@ -33,7 +33,6 @@ use std::time::Instant;
 use electron_common as ec;
 use lindhard::electron::transport::LayerTables;
 use lindhard::input::electron::assemble;
-use lindhard::tally::FullElectronTally;
 
 struct Args {
     problem: Option<String>,
@@ -147,7 +146,7 @@ fn main() -> ec::Result<()> {
     let shells_s = t2.elapsed().as_secs_f64();
     let tables = assemble::MaterialTables::new(&r, pairs, shells)?;
     let transport = assemble::transport(&r, &tables)?;
-    let proto = FullElectronTally::new(&transport, r.tally.clone())?;
+    let proto = transport.tally(r.tally.clone())?;
 
     let mut rows = Vec::new();
     let mut first: Option<(usize, f64, String)> = None;

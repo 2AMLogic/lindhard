@@ -8,8 +8,8 @@ use anyhow::{bail, Context, Result};
 use clap::Args;
 use lindhard::contour::{contours, Contour};
 use lindhard::exposure::{
-    compare_with_convolution, comparison_csv, direct_dose, parse_shots_csv, uniform_area_dose,
-    DirectConfig, Exposure, Grid, DEFAULT_SUBSAMPLES,
+    compare_with_convolution, comparison_csv, parse_shots_csv, uniform_area_dose, DirectConfig,
+    Exposure, Grid, DEFAULT_SUBSAMPLES,
 };
 use lindhard::input::electron::ElectronInput;
 use lindhard::tally::GaussianPsf;
@@ -95,9 +95,10 @@ pub struct ExposureArgs {
     pub threshold_fraction: Option<f64>,
     /// Also run the exposure by electron transport (direct Monte Carlo) on
     /// the target of this electron input (`[electron]` TOML) and compare it
-    /// with the convolution. Only the input's layers, tables and beam energy
+    /// with the convolution. Only the input's target, tables and beam energy
     /// are used; the shot list sets where the primaries land. The target is
-    /// the laterally uniform layer stack of the input.
+    /// the input's: a layer stack, or a `[[target.solids]]` scene, whose
+    /// lateral variation the convolution cannot describe.
     #[arg(long, value_name = "TOML")]
     pub direct: Option<PathBuf>,
     /// Direct mode: primaries per shot, summed over the replicas.
@@ -332,8 +333,9 @@ fn run_direct(
         depth_lo_m: a.slab_lo_m,
         depth_hi_m: slab_hi_m,
     };
-    let d =
-        pool.install(|| direct_dose(&transport, &resolved.primary, shots, a.blur_m, grid, &cfg))?;
+    let d = pool.install(|| {
+        crate::electron::direct_dose(&transport, &resolved.primary, shots, a.blur_m, grid, &cfg)
+    })?;
     let cmp = compare_with_convolution(
         &d,
         exposure,

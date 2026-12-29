@@ -341,6 +341,7 @@ impl BcaTally for RangeTally {
         _layer: usize,
         _kind: lindhard::ion::bca::LatticeDeposit,
         _e: f64,
+        _generation: u32,
     ) {
         self.vertex(at);
     }

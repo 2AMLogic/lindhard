@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use lindhard::input::{
-    BeamSpec, DivergenceSpec, EnergyOverride, LayerSpec, MaterialRef, PhysicsSpec, TallySpec,
-    TargetSpec,
+    BeamSpec, CrystalSpec, CrystalThermalSpec, DivergenceSpec, EnergyOverride, LayerSpec,
+    MaterialRef, PhysicsSpec, TallySpec, TargetSpec,
 };
 use lindhard::material::{ElementSpec, GasSpec, MaterialSpec};
 use pyo3::prelude::*;
@@ -661,6 +661,138 @@ impl Tally {
             escape_energy_bins: s.escape_energy_bins,
             escape_polar_bins: s.escape_polar_bins,
             dual_pearson: s.dual_pearson,
+        }
+    }
+}
+
+/// One cubic crystal filling some stack layers; a `[[crystal]]` entry of the
+/// input. Layers not named by any crystal stay amorphous.
+///
+/// The arguments have the names and defaults of the TOML keys (`docs/cli.md`).
+/// `layers` are stack indices, front layer first, the substrate last;
+/// `preset` is `"Si"`, `"Ge"`, `"GaAs"` or `"3C-SiC"`; `normal` is the
+/// surface plane `(hkl)` and `reference` a direction `[uvw]` in that plane,
+/// the zero of the beam azimuth. `temperature_k` turns on thermal vibration
+/// (`[crystal.thermal]`); `debye_temperature_k` is only valid with it.
+#[pyclass(module = "lindhard", get_all, set_all, from_py_object)]
+#[derive(Debug, Clone)]
+pub struct Crystal {
+    pub layers: Vec<usize>,
+    pub preset: String,
+    pub normal: [i32; 3],
+    pub reference: [i32; 3],
+    pub wafer_rotation_deg: f64,
+    pub temperature_k: Option<f64>,
+    pub debye_temperature_k: Option<f64>,
+    pub p_max_nm: Option<f64>,
+    pub q_max_nm: Option<f64>,
+    pub search_length_nm: Option<f64>,
+}
+
+#[pymethods]
+impl Crystal {
+    #[new]
+    #[pyo3(signature = (
+        layers, preset, normal, reference, *, wafer_rotation_deg=0.0, temperature_k=None,
+        debye_temperature_k=None, p_max_nm=None, q_max_nm=None, search_length_nm=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        layers: Vec<usize>,
+        preset: String,
+        normal: [i32; 3],
+        reference: [i32; 3],
+        wafer_rotation_deg: f64,
+        temperature_k: Option<f64>,
+        debye_temperature_k: Option<f64>,
+        p_max_nm: Option<f64>,
+        q_max_nm: Option<f64>,
+        search_length_nm: Option<f64>,
+    ) -> Self {
+        Self {
+            layers,
+            preset,
+            normal,
+            reference,
+            wafer_rotation_deg,
+            temperature_k,
+            debye_temperature_k,
+            p_max_nm,
+            q_max_nm,
+            search_length_nm,
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        match self.to_spec(0) {
+            Ok(s) => format!("{s:?}"),
+            Err(_) => "Crystal(<invalid>)".to_string(),
+        }
+    }
+}
+
+impl Crystal {
+    /// The `index`-th `[[crystal]]` entry. Only what the schema cannot hold is
+    /// rejected here (an unknown preset name, a Debye temperature without a
+    /// temperature); values are checked by the library's resolver.
+    pub fn to_spec(&self, index: usize) -> PyResult<CrystalSpec> {
+        let thermal = match (self.temperature_k, self.debye_temperature_k) {
+            (Some(temperature_k), debye_temperature_k) => Some(CrystalThermalSpec {
+                temperature_k,
+                debye_temperature_k,
+            }),
+            (None, None) => None,
+            (None, Some(_)) => {
+                return Err(errors::input(format!(
+                    "crystal[{index}].thermal.temperature_k: temperature_k is required when \
+                     debye_temperature_k is set"
+                )))
+            }
+        };
+        Ok(CrystalSpec {
+            layers: self.layers.clone(),
+            preset: enum_parse(&format!("crystal[{index}].preset"), &self.preset)?,
+            normal: self.normal,
+            reference: self.reference,
+            wafer_rotation_deg: self.wafer_rotation_deg,
+            thermal,
+            p_max_nm: self.p_max_nm,
+            q_max_nm: self.q_max_nm,
+            search_length_nm: self.search_length_nm,
+        })
+    }
+
+    pub fn from_spec(s: &CrystalSpec) -> Self {
+        // No `..`: a new schema key must fail to compile until it is exposed.
+        let CrystalSpec {
+            layers,
+            preset,
+            normal,
+            reference,
+            wafer_rotation_deg,
+            thermal,
+            p_max_nm,
+            q_max_nm,
+            search_length_nm,
+        } = s;
+        let (temperature_k, debye_temperature_k) = match thermal {
+            Some(CrystalThermalSpec {
+                temperature_k,
+                debye_temperature_k,
+            }) => (Some(*temperature_k), *debye_temperature_k),
+            None => (None, None),
+        };
+        Self {
+            layers: layers.clone(),
+            preset: preset.name().to_string(),
+            normal: *normal,
+            reference: *reference,
+            wafer_rotation_deg: *wafer_rotation_deg,
+            temperature_k,
+            debye_temperature_k,
+            p_max_nm: *p_max_nm,
+            q_max_nm: *q_max_nm,
+            search_length_nm: *search_length_nm,
         }
     }
 }

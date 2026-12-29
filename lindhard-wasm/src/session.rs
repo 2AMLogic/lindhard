@@ -34,25 +34,82 @@
 //! from the history's own stream at reserved word positions, so they depend
 //! on the global history index alone and chunk invariance above still holds.
 //!
-//! Dynamic composition (`[dynamic]`) is rejected with an error: the session
-//! transports a static target.
+//! [`Simulation`] transports a static target and rejects `[dynamic]`.
+//!
+//! # Dynamic composition
+//!
+//! [`DynamicSimulation`] is the session for a `[dynamic]` input (and rejects
+//! any other). Its setup and records are the library's
+//! [`DynamicSetup`] and [`StepSeries`], which the command line runs too; one
+//! [`DynamicSimulation::step`] is one accepted fluence step.
 
 use lindhard::input::{Input, Resolved};
 use lindhard::ion::bca::BcaTally;
-use lindhard::ion::scattering::ScatteringTable;
+use lindhard::ion::dynamic::{
+    dynamic_composition_table, dynamic_steps_table, DynamicRun, DynamicSetup, StepRow, StepSeries,
+};
+use lindhard::ion::potential::{Screening, ScreeningLength};
+use lindhard::ion::scattering::{ScatteringTable, TableSpec};
 use lindhard::ion::stopping::ElectronicStopping;
 use lindhard::tally::{
     History, IonTally, Recorded, TrackEnd, TrajectoryConfig, TrajectoryRecorder,
 };
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex, OnceLock};
+
+type TableKey = (Screening, ScreeningLength, TableSpec);
+type TableCache = Vec<(TableKey, Arc<ScatteringTable>)>;
+
+fn cached_scattering_table(resolved: &Resolved) -> Arc<ScatteringTable> {
+    static CACHE: OnceLock<Mutex<TableCache>> = OnceLock::new();
+    let key = (
+        resolved.screening,
+        resolved.screening_length,
+        resolved.table_spec,
+    );
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((_, t)) = guard.iter().find(|(k, _)| *k == key) {
+            return Arc::clone(t);
+        }
+    }
+    let built = Arc::new(resolved.scattering_table());
+    if let Ok(mut guard) = cache.lock() {
+        guard.push((key, Arc::clone(&built)));
+    }
+    built
+}
 
 /// Largest run a session accepts (`run.ions` of the input).
 pub const MAX_IONS: u32 = 1_000_000;
 
+fn capped_ions(resolved: &Resolved) -> Result<u64, String> {
+    let total = resolved.input.run.ions;
+    if total == 0 || total > u64::from(MAX_IONS) {
+        return Err(format!("run.ions must be between 1 and {MAX_IONS}"));
+    }
+    Ok(total)
+}
+
+/// An error and its causes on one line, as the command line prints them.
+fn error_text(e: &dyn std::error::Error) -> String {
+    let mut text = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        // Some library errors already name their cause in their own message.
+        let cause_text = cause.to_string();
+        if !text.ends_with(&cause_text) {
+            text = format!("{text}: {cause_text}");
+        }
+        source = cause.source();
+    }
+    text
+}
+
 /// A run in progress. See the module documentation.
 pub struct Simulation {
     resolved: Resolved,
-    table: ScatteringTable,
+    table: Arc<ScatteringTable>,
     stopping: Box<dyn ElectronicStopping + Send + Sync>,
     /// An empty tally with the recorder's caps: what each engine chunk starts
     /// from.
@@ -63,6 +120,8 @@ pub struct Simulation {
     done: u64,
     /// `run.ions`.
     total: u64,
+    /// Optional explicit entry position in metres (see [`Bca::with_entry_point`]).
+    entry_pos_m: Option<[f64; 3]>,
 }
 
 impl std::fmt::Debug for Simulation {
@@ -82,17 +141,47 @@ impl Simulation {
     /// input (bad TOML, unknown element, energy out of range, an unsupported
     /// section) is returned as text.
     pub fn new(input_toml: &str, record_histories: u32, max_points: u32) -> Result<Self, String> {
-        let input = Input::from_toml_str(input_toml).map_err(|e| e.to_string())?;
+        Self::build(input_toml, None, record_histories, max_points)
+    }
+
+    /// Resolve `input_toml` and prepare a run entering at `entry_nm` (`[x, y, z]`
+    /// in nanometres), which must lie inside a target solid.
+    pub fn new_at_entry_nm(
+        input_toml: &str,
+        entry_nm: [f64; 3],
+        record_histories: u32,
+        max_points: u32,
+    ) -> Result<Self, String> {
+        if !entry_nm.iter().all(|c| c.is_finite()) {
+            return Err("entry_nm coordinates must be finite".into());
+        }
+        let pos_m = [entry_nm[0] * 1e-9, entry_nm[1] * 1e-9, entry_nm[2] * 1e-9];
+        Self::build(input_toml, Some(pos_m), record_histories, max_points)
+    }
+
+    fn build(
+        input_toml: &str,
+        entry_pos_m: Option<[f64; 3]>,
+        record_histories: u32,
+        max_points: u32,
+    ) -> Result<Self, String> {
+        let input = Input::from_toml_str(input_toml).map_err(|err| {
+            if lindhard::input::electron::ElectronInput::is_electron_toml(input_toml) {
+                "use ElectronSimulation for an [electron] run".to_owned()
+            } else {
+                err.to_string()
+            }
+        })?;
         if input.dynamic.is_some() {
-            return Err("[dynamic] composition is not supported by the session".into());
+            return Err(
+                "[dynamic] composition is not supported by Simulation; use DynamicSimulation"
+                    .into(),
+            );
         }
         let resolved = input.resolve().map_err(|e| e.to_string())?;
-        let total = resolved.input.run.ions;
-        if total == 0 || total > u64::from(MAX_IONS) {
-            return Err(format!("run.ions must be between 1 and {MAX_IONS}"));
-        }
+        let total = capped_ions(&resolved)?;
 
-        let table = resolved.scattering_table();
+        let table = cached_scattering_table(&resolved);
         let stopping = resolved.stopping_model();
 
         // A trial engine validates the beam, the configuration, the
@@ -100,9 +189,12 @@ impl Simulation {
         // cannot fail on the input. `Bca` borrows the target, the stopping
         // model and the table, so each step rebuilds it with the same call
         // rather than storing it next to the data it borrows.
-        let bca = resolved
+        let mut bca = resolved
             .bca(&*stopping, &table)
             .map_err(|e| e.to_string())?;
+        if let Some(pos) = entry_pos_m {
+            bca = bca.with_entry_point(pos).map_err(|e| e.to_string())?;
+        }
         let proto = IonTally::new(
             resolved.geometry(),
             &bca.species_z(),
@@ -124,6 +216,7 @@ impl Simulation {
             acc,
             done: 0,
             total,
+            entry_pos_m,
         })
     }
 
@@ -138,10 +231,13 @@ impl Simulation {
         let chunk = self.resolved.config.chunk_size.max(1);
         let want = self.done + u64::from(count);
         let end = want.div_ceil(chunk).saturating_mul(chunk).min(self.total);
-        let bca = self
+        let mut bca = self
             .resolved
             .bca(&*self.stopping, &self.table)
             .map_err(|e| e.to_string())?;
+        if let Some(pos) = self.entry_pos_m {
+            bca = bca.with_entry_point(pos).map_err(|e| e.to_string())?;
+        }
         // One engine chunk per call, merged in index order. All chunks are
         // run before any is merged, so a failure changes nothing.
         let mut parts = Vec::new();
@@ -228,6 +324,86 @@ fn history_json(h: &History) -> Value {
         })
         .collect();
     json!({ "index": h.index, "truncated": h.truncated, "tracks": tracks })
+}
+
+/// A fluence-dependent (`[dynamic]`) run in progress. See the module
+/// documentation, "Dynamic composition".
+#[derive(Debug)]
+pub struct DynamicSimulation {
+    run: DynamicRun<'static>,
+    series: StepSeries,
+    species: Vec<u8>,
+    retention: bool,
+    warnings: Vec<String>,
+}
+
+impl DynamicSimulation {
+    /// Resolve `input_toml`, which must have a `[dynamic]` section, and set
+    /// up the run. Every error of the input, including `run.ions` above
+    /// [`MAX_IONS`], is returned as text.
+    pub fn new(input_toml: &str) -> Result<Self, String> {
+        let input = Input::from_toml_str(input_toml).map_err(|e| e.to_string())?;
+        if input.dynamic.is_none() {
+            return Err("the input has no [dynamic] section; use Simulation".into());
+        }
+        let resolved = input.resolve().map_err(|e| e.to_string())?;
+        capped_ions(&resolved)?;
+        let setup = DynamicSetup::new(&resolved).map_err(|e| error_text(&e))?;
+        let run = setup
+            .owned_run(
+                Arc::from(resolved.stopping_model()),
+                cached_scattering_table(&resolved),
+            )
+            .map_err(|e| error_text(&e))?;
+        Ok(Self {
+            series: StepSeries::new(&run),
+            run,
+            species: setup.species().to_vec(),
+            retention: setup.has_retention(),
+            warnings: resolved.warnings,
+        })
+    }
+
+    /// Run one accepted fluence step and return the steps accepted so far.
+    /// Once [`done`](Self::done) this runs nothing. A failure is returned as
+    /// text and leaves the session as it was: the earlier steps stay
+    /// available.
+    pub fn step(&mut self) -> Result<u32, String> {
+        self.series
+            .advance(&mut self.run)
+            .map_err(|e| error_text(&e))?;
+        Ok(u32::try_from(self.run.steps_done()).unwrap_or(u32::MAX))
+    }
+
+    /// True once all `run.ions` primaries have been used.
+    pub fn done(&self) -> bool {
+        self.run.ions_done() >= self.run.ions_total()
+    }
+
+    /// The warnings of the resolver.
+    pub fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
+
+    /// Step 0 (the initial target) and every accepted step.
+    pub fn steps(&self) -> &[StepRow] {
+        &self.series.steps
+    }
+
+    /// Everything recorded so far, as JSON:
+    /// `{"rejected_attempts", "steps": T, "composition": T}` with
+    /// `T = {"columns": [name, ...], "rows": [[value, ...], ...]}`. The
+    /// columns and values are those of the command line's `dynamic_steps.csv`
+    /// and `dynamic_composition.csv` (`docs/cli.md`); an empty CSV field is
+    /// `null`.
+    pub fn snapshot_json(&self) -> Result<String, String> {
+        let snapshot = json!({
+            "rejected_attempts": self.series.rejected_attempts,
+            "steps": dynamic_steps_table(&self.species, self.retention, &self.series.steps),
+            "composition": dynamic_composition_table(&self.species, &self.series.steps),
+        });
+        serde_json::to_string(&snapshot).map_err(|e| e.to_string())
+    }
 }
 
 /// The element table of `lindhard::elements` as JSON: an array of

@@ -1,0 +1,63 @@
+name: pypi-install
+
+# Installs the *published* `lindhard` package from the PyPI index into a clean
+# venv and imports it, on Linux x86-64 and aarch64, macOS arm64 and Windows x86-64.
+# `wheels.yml` tests only the artifacts it has just built; this checks what a
+# user gets from `pip install lindhard`. There is deliberately no checkout, so
+# nothing can come from the source tree. It publishes nothing.
+#
+#   manual         a given published version, or the latest if left empty
+#   pull request   only when this file changes; installs the latest version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published lindhard version to install (empty for the latest)
+        default: ""
+        required: false
+  pull_request:
+    paths:
+      - ".github/workflows/pypi-install.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: pip install from PyPI (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: macos-arm64, os: macos-latest }
+          - { name: windows-x86_64, os: windows-latest }
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: install the wheel from PyPI into a clean venv and import it
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          cd "$RUNNER_TEMP"
+          python -m venv venv
+          if [ -x venv/bin/python ]; then PY=venv/bin/python; else PY=venv/Scripts/python.exe; fi
+          set -x
+          "$PY" -c 'import platform, sys; print(sys.version); print(platform.platform(), platform.machine())'
+          # --isolated ignores pip environment variables and user config;
+          # --only-binary refuses the sdist.
+          "$PY" -m pip --isolated install --no-cache-dir --only-binary=:all: \
+            --index-url https://pypi.org/simple "lindhard${VERSION:+==$VERSION}"
+          "$PY" -I -c '
+          import os, sys, lindhard
+          print(lindhard.__file__)
+          print(lindhard.__version__)
+          assert "site-packages" in lindhard.__file__.split(os.sep), "not imported from site-packages"
+          assert not sys.argv[1] or lindhard.__version__ == sys.argv[1], "wrong version"
+          ' "$VERSION"

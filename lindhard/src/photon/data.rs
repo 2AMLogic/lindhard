@@ -47,6 +47,7 @@
 //! within [`THIN_TOLERANCE`] (relative). The window ends are the source's own
 //! linear interpolation there. Nothing is typed by hand.
 
+use crate::endf6::parse_float;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -570,19 +571,6 @@ type SectionKey = (u8, u32, u32);
 type Sections = std::collections::BTreeMap<SectionKey, Vec<(f64, f64)>>;
 /// The cards of one section being collected: (line number, first 66 columns).
 type OpenSection<'a> = Option<(SectionKey, Vec<(usize, &'a str)>)>;
-
-fn parse_float(raw: &str) -> Option<f64> {
-    let s = raw.trim().replace(['D', 'd'], "E");
-    if s.is_empty() {
-        return Some(0.0);
-    }
-    if let Ok(v) = s.parse::<f64>() {
-        return Some(v);
-    }
-    // ENDF omits the `E` of the exponent: `1.234567+2`.
-    let p = s.get(1..)?.rfind(['+', '-'])? + 1;
-    format!("{}E{}", &s[..p], &s[p..]).parse::<f64>().ok()
-}
 
 /// Every `TAB1` section of MF 27 (MT 502, 504),
 /// keyed by `(Z, MF, MT)`, for `Z <= 92`.

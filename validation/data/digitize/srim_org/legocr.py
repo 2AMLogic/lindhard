@@ -120,10 +120,9 @@ def alternatives(s):
 
 
 # The legend layout is fixed relative to the frame: field spans (total, < 1,
-# >= 1, old ref) as offsets from the frame's right edge, and the depth of the
-# heading rows below its top edge.
+# >= 1, old ref) as offsets from the frame's right edge, and the rows below its
+# top edge.
 FIELD_SPANS = [(-108, -90), (-88, -61), (-56, -38), (-37, -1)]
-HEADER_PX = 44
 ROW0_PX, ROW_PITCH = 48, 10
 GRIDC = (85, 255, 255)
 

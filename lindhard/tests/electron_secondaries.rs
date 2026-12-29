@@ -1318,6 +1318,7 @@ fn full_tally_balances_with_a_metal_valence_binding() {
 
 fn at(x_nm: f64, energy_ev: f64, layer: usize) -> ElectronState {
     ElectronState {
+        region: layer,
         pos: [x_nm * NM, 0.0, 0.0],
         dir: [1.0, 0.0, 0.0],
         energy_ev,

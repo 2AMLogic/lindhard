@@ -624,7 +624,7 @@ test("a value and its error share a decimal place, the error to two figures", as
 });
 
 for (const scheme of ["light", "dark"]) {
-  test(`the ${scheme} theme reaches the page and the canvases`, async ({ page }) => {
+  test(`the ${scheme} system setting renders dark on-brand page and canvases`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await open(page);
     await configure(page, {});
@@ -634,13 +634,8 @@ for (const scheme of ["light", "dark"]) {
     const body = await page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number));
     // The corner of a plot is its background.
     const corner = await page.locator("#plots canvas[role=img]").first().evaluate((c) => Array.from(c.getContext("2d").getImageData(c.width - 2, 2, 1, 1).data.slice(0, 3)));
-    if (scheme === "dark") {
-      expect(luminance(body)).toBeLessThan(80);
-      expect(luminance(corner)).toBeLessThan(80);
-    } else {
-      expect(luminance(body)).toBeGreaterThan(200);
-      expect(luminance(corner)).toBeGreaterThan(200);
-    }
+    expect(luminance(body)).toBeLessThan(80);
+    expect(luminance(corner)).toBeLessThan(80);
   });
 }
 
@@ -785,14 +780,28 @@ test("switching the colour scheme redraws the canvases without a reload", async 
   await configure(page, {});
   await run(page);
   await expectResults(page, 300);
-  // The corner of a canvas is its background.
-  const corner = () => page.locator(CANVASES).evaluateAll((cs) =>
-    cs.map((c) => Array.from(c.getContext("2d").getImageData(c.width - 2, 2, 1, 1).data.slice(0, 3)).join(",")));
-  const light = await corner();
-  await page.emulateMedia({ colorScheme: "dark" });
-  await expect.poll(async () => (await corner()).every((p, i) => p !== light[i])).toBe(true);
-  await page.emulateMedia({ colorScheme: "light" });
-  await expect.poll(async () => (await corner()).every((p, i) => p === light[i])).toBe(true);
+  // Both system settings keep the dark palette. The expected colours are the
+  // page's own custom properties: a plot's corner is the --bg background, the
+  // trajectory view's lies in a --panel layer band that runs to the edge.
+  const palette = () => page.evaluate(() => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    const css = getComputedStyle(document.documentElement);
+    return Object.fromEntries(["bg", "panel"].map((name) => {
+      ctx.fillStyle = css.getPropertyValue(`--${name}`).trim();
+      ctx.fillRect(0, 0, 1, 1);
+      return [name, Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3))];
+    }));
+  });
+  const corners = () => page.locator(CANVASES).evaluateAll((cs) =>
+    cs.map((c) => [c.id, Array.from(c.getContext("2d").getImageData(c.width - 2, 2, 1, 1).data.slice(0, 3)).join(",")]));
+  for (const colorScheme of ["light", "dark", "light"]) {
+    await page.emulateMedia({ colorScheme });
+    const { bg, panel } = await palette();
+    for (const rgb of [bg, panel]) expect(Math.max(...rgb), `dark under ${colorScheme}`).toBeLessThan(64);
+    await expect.poll(async () => (await corners()).length).toBeGreaterThan(1);
+    await expect.poll(async () => (await corners()).filter(([id, rgb]) => rgb !== (id === "traj" ? panel : bg).join(",")),
+      `canvases off the palette under ${colorScheme}`).toEqual([]);
+  }
 });
 
 test("the PNG export has a fixed size, whatever the window", async ({ page }) => {

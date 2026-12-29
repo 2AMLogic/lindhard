@@ -278,6 +278,8 @@ pub enum ExitOutcome {
 /// The first event along a straight flight.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Exit {
+    /// Region immediately before the event, after crossing any same-material faces.
+    pub from_region: usize,
     /// Path length from the start of the flight to the event, m (the flight is
     /// truncated here).
     pub distance: f64,
