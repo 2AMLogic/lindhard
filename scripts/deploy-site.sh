@@ -40,7 +40,11 @@ build() {
   local web=lindhard-wasm/web calc=book/src/calculator
   "$web/../build.sh" web "$calc/pkg"
   cp "$web"/simulator.html "$web"/simulator.js "$web"/worker.js \
-     "$web"/toml_model.js "$web"/run_view.js "$web"/plots.js "$calc/"
+     "$web"/toml_model.js "$web"/run_view.js "$web"/plots.js \
+     "$web"/file_run.js "$web"/file_view.js "$calc/"
+  # The presets of the electron and dynamic runs: the repository's examples.
+  cp examples/electron/e_10keV_si.toml examples/electron/e_10keV_resist_on_si.toml \
+     examples/electron/synthetic_plasmon_elf.toml examples/dynamic/as_1keV_si_film.toml "$calc/"
   # calculator/index.html is the simulator page in its Quick range state: the
   # same file with data-view="quick" on the body (read by simulator.js) and the
   # range calculator's title. One page, so one plot and one set of defaults.
@@ -54,7 +58,7 @@ build() {
   rm -f "$calc/sw.js"
   # The shared chrome (site/) is injected into the pages by assemble_site.py
   # after this step, so it is hashed here: a changed header must change the cache.
-  build_id="$(cat "$calc"/*.js "$calc"/*.html "$calc"/pkg/lindhard_wasm.js "$calc"/pkg/lindhard_wasm_bg.wasm \
+  build_id="$(cat "$calc"/*.js "$calc"/*.html "$calc"/*.toml "$calc"/pkg/lindhard_wasm.js "$calc"/pkg/lindhard_wasm_bg.wasm \
      site/tokens.css site/chrome.css site/header.html site/footer.html | sha256sum | cut -c1-16)"
   sed "s/__BUILD_ID__/$build_id/" "$web/sw.js" > "$calc/sw.js"
   mdbook build book

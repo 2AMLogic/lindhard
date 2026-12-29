@@ -28,6 +28,21 @@ pub fn version() -> String {
     lindhard::VERSION.to_owned()
 }
 
+/// Whether a bound optical file contains the synthetic ELF shipped with the electron examples.
+#[wasm_bindgen]
+pub fn is_example_optical_elf(bytes: &[u8]) -> bool {
+    bytes == include_bytes!("../../examples/electron/synthetic_plasmon_elf.toml")
+}
+
+/// Parse a run description for the page's engine selection and file pickers.
+/// Only the original TOML is passed to the simulation constructor.
+#[wasm_bindgen]
+pub fn parse_input_json(text: &str) -> Result<String, JsError> {
+    let input: serde_json::Value =
+        toml::from_str(text).map_err(|e| JsError::new(&e.to_string()))?;
+    serde_json::to_string(&input).map_err(|e| JsError::new(&e.to_string()))
+}
+
 /// A steppable simulation session for the in-browser simulator: the full
 /// engine behind a handle that a Web Worker drives in small chunks. The
 /// methods marshal to [`Simulation`], where the behaviour is documented.
@@ -146,6 +161,11 @@ impl WasmElectronSimulation {
         self.0.step(count).map_err(|e| JsError::new(&e))
     }
 
+    /// Primary histories the run asks for (`run.histories`).
+    pub fn total(&self) -> u32 {
+        self.0.total()
+    }
+
     /// True once all `run.histories` histories have run.
     pub fn done(&self) -> bool {
         self.0.done()
@@ -190,6 +210,16 @@ impl WasmDynamicSimulation {
         self.0.step().map_err(|e| JsError::new(&e))
     }
 
+    /// Primaries used by the accepted steps so far.
+    pub fn ions_done(&self) -> u32 {
+        self.0.ions_done()
+    }
+
+    /// Primaries the run asks for (`run.ions`).
+    pub fn total(&self) -> u32 {
+        self.0.total()
+    }
+
     /// True once all `run.ions` primaries have been used.
     pub fn done(&self) -> bool {
         self.0.done()
@@ -203,6 +233,11 @@ impl WasmDynamicSimulation {
     /// The per-step and per-slab tables of everything run so far, as JSON.
     pub fn snapshot_json(&self) -> Result<String, JsError> {
         self.0.snapshot_json().map_err(|e| JsError::new(&e))
+    }
+
+    /// The current fluence step and its slab profile, in snapshot format.
+    pub fn latest_step_json(&self) -> Result<String, JsError> {
+        self.0.latest_step_json().map_err(|e| JsError::new(&e))
     }
 }
 

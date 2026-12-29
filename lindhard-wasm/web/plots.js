@@ -228,18 +228,19 @@ export function plotExtent(spec) {
   }
   let x0 = Infinity, x1 = -Infinity, y1 = 0, dataEnd = -Infinity, overflow = false;
   for (const s of spec.series) {
+    if (!s.y.length) continue;
     x0 = Math.min(x0, s.bins.lo[0]);
     x1 = Math.max(x1, s.bins.hi[s.bins.hi.length - 1]);
     for (const v of s.y) y1 = Math.max(y1, v);
     if (s.overlay) continue;
     if (s.bins.overflow > 0) overflow = true;
     for (let i = s.y.length - 1; i >= 0; i--) {
-      if (s.counts?.[i] > 0 || s.y[i] > 0) { dataEnd = Math.max(dataEnd, s.bins.hi[i]); break; }
+      if (s.y[i] !== 0) { dataEnd = Math.max(dataEnd, s.bins.hi[i]); break; }
     }
   }
   if (!(x1 > x0)) return { x0: 0, x1: 1, y1: 1, trimmed: false, full: 1 };
   const out = { x0, x1, y1: y1 > 0 ? y1 : 1, trimmed: false, full: x1 };
-  if (overflow || !(dataEnd > x0) || dataEnd >= x1) return out;
+  if (spec.noTrim || overflow || !(dataEnd > x0) || dataEnd >= x1) return out;
   const target = Math.min(x1, dataEnd + 0.05 * (dataEnd - x0));
   const ticks = niceTicks(x0, target, 6);
   const step = ticks.length > 1 ? ticks[1] - ticks[0] : 0;

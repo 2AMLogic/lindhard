@@ -78,6 +78,14 @@
   .note, small { color: var(--muted); }
   .tools { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0; }
   #problems { margin: 0; padding-left: 1.2rem; }
+  #file-text { width: 100%; min-height: 12rem; font: .85rem/1.35 var(--lh-mono, monospace); box-sizing: border-box; }
+  canvas#e-traj { aspect-ratio: 900 / 420; }
+  .key { display: inline-block; width: 2rem; vertical-align: middle; border-top: 3px solid var(--lh-plot-1); }
+  .key.secondary { border-top: 2px dashed var(--lh-plot-2); }
+  table.data { border-collapse: collapse; font-size: .85rem; margin: 0 0 .8rem; font-variant-numeric: tabular-nums; }
+  table.data caption { text-align: left; color: var(--muted); }
+  table.data th, table.data td { border: 1px solid var(--line); padding: .15rem .6rem; text-align: left; }
+  body[data-view="quick"] #file-runs { display: none; }
   #toml { width: 100%; min-height: 14rem; font: .85rem/1.35 var(--lh-mono, monospace); box-sizing: border-box; }
   #status.error { color: var(--bad); }
   progress { width: 100%; }
@@ -269,6 +277,28 @@ one-element view of this page.</p>
     </div>
   </fieldset>
 
+  <details id="file-runs">
+    <summary>Electron and dynamic runs: <span class="note">from an input file</span></summary>
+    <p class="note">The form above sets up static ion runs. Electron (<code>[electron]</code>) and
+    fluence-dependent (<code>[dynamic]</code>) runs take a lindhard input file as it is
+    (<a href="https://github.com/2AMLogic/lindhard/blob/main/docs/cli.md">schema</a>). Nothing is uploaded.</p>
+    <div class="chips" id="file-presets">
+      <button type="button" data-file-preset="e-si">10 keV electrons into Si (synthetic data)</button>
+      <button type="button" data-file-preset="e-resist">10 keV electrons into resist on Si (synthetic data)</button>
+      <button type="button" data-file-preset="d-as-si">1 keV As into a Si film, dynamic</button>
+    </div>
+    <div class="tools">
+      <label>Input file (TOML) <input id="file-toml" type="file" accept=".toml,text/plain"></label>
+      <label>Data files it names <input id="file-data" type="file" multiple></label>
+      <label>Or choose their folder (keeps relative paths) <input id="file-folder" type="file" webkitdirectory multiple></label>
+    </div>
+    <p class="note" id="file-data-list"></p>
+    <p class="flag" id="file-synthetic" hidden></p>
+    <details id="file-sources" hidden><summary>Material data sources</summary><ul></ul></details>
+    <textarea id="file-text" aria-label="Electron or dynamic input file to run" spellcheck="false"></textarea>
+    <div class="tools"><button type="button" id="file-run">Run input file</button></div>
+  </details>
+
   <div class="pair ratio">
   <details id="physics">
     <summary>Physics: <span class="note" id="physics-summary"></span></summary>
@@ -361,6 +391,27 @@ one-element view of this page.</p>
       <h2>Escapes</h2>
       <div class="plotgrid" id="plots-escapes"></div>
     </div>
+  </div>
+  <div id="file-results" hidden>
+    <p class="flag" id="file-results-synthetic" role="note" hidden></p>
+    <details id="file-results-sources" hidden><summary>Material data sources</summary><ul></ul></details>
+    <p class="strip" id="file-title"></p>
+    <div class="tiles" id="file-tiles"></div>
+    <div id="electron-results">
+      <fieldset>
+        <legend>Electron trajectories</legend>
+        <label class="inline"><input type="checkbox" id="e-secondaries" checked> Secondaries</label>
+        <canvas id="e-traj" role="img" aria-label="Recorded primary and secondary electron trajectories"></canvas>
+        <ul class="legend">
+          <li><span class="key primary"></span> solid: primary electrons</li>
+          <li><span class="key secondary"></span> dashed: secondary electrons (generation &gt; 0)</li>
+        </ul>
+        <p class="note" id="e-traj-note"></p>
+      </fieldset>
+      <table class="data" id="e-budget"></table>
+      <table class="data" id="e-layers"></table>
+    </div>
+    <div class="plotgrid" id="file-plots"></div>
   </div>
   <ul id="caveats" class="note"></ul>
   <p id="warnings" class="note"></p>

@@ -384,6 +384,18 @@ impl DynamicSimulation {
         Ok(u32::try_from(self.run.steps_done()).unwrap_or(u32::MAX))
     }
 
+    /// Primaries used by the accepted steps so far. Under adaptive stepping
+    /// the number of steps is not known in advance, so progress is measured
+    /// in primaries.
+    pub fn ions_done(&self) -> u32 {
+        u32::try_from(self.run.ions_done()).unwrap_or(u32::MAX)
+    }
+
+    /// Primaries the run asks for (`run.ions`).
+    pub fn total(&self) -> u32 {
+        u32::try_from(self.run.ions_total()).unwrap_or(u32::MAX)
+    }
+
     /// True once all `run.ions` primaries have been used.
     pub fn done(&self) -> bool {
         self.run.ions_done() >= self.run.ions_total()
@@ -406,10 +418,20 @@ impl DynamicSimulation {
     /// and `dynamic_composition.csv` (`docs/cli.md`); an empty CSV field is
     /// `null`.
     pub fn snapshot_json(&self) -> Result<String, String> {
+        self.table_json(&self.series.steps)
+    }
+
+    /// Only the latest accepted step (the initial target before the first
+    /// step), for sending incremental composition updates to the page.
+    pub fn latest_step_json(&self) -> Result<String, String> {
+        self.table_json(self.series.steps.last_chunk::<1>().expect("step 0 exists"))
+    }
+
+    fn table_json(&self, steps: &[StepRow]) -> Result<String, String> {
         let snapshot = json!({
             "rejected_attempts": self.series.rejected_attempts,
-            "steps": dynamic_steps_table(&self.species, self.retention, &self.series.steps),
-            "composition": dynamic_composition_table(&self.species, &self.series.steps),
+            "steps": dynamic_steps_table(&self.species, self.retention, steps),
+            "composition": dynamic_composition_table(&self.species, steps),
         });
         serde_json::to_string(&snapshot).map_err(|e| e.to_string())
     }

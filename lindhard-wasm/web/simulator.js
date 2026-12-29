@@ -1,15 +1,23 @@
 // The simulator page: Setup (form <-> lindhard TOML) and a minimal Run view.
 // The Worker (worker.js) owns the WASM session; this file only draws.
+// Electron and dynamic runs of an input file are in file_run.js.
 
-import init, { elements_json } from "./pkg/lindhard_wasm.js";
-import { POTENTIALS, STOPPINGS, CRYSTAL_PRESETS, MAX_IONS, ModelError, PRESETS, el, defaultSetup, fromToml, toToml, validate } from "./toml_model.js";
+import init, { elements_json, is_example_optical_elf, parse_input_json } from "./pkg/lindhard_wasm.js";
+import { POTENTIALS, STOPPINGS, CRYSTAL_PRESETS, MAX_IONS, PRESETS, el, defaultSetup, fromToml, toToml, validate } from "./toml_model.js";
 import { buildPlots, caveatLines, dashForSeries, niceTicks, plotExtent, reportJson, toCsv } from "./plots.js";
 import {
   INTERACTIVE_MAX_IONS, RECORDED_HISTORIES, MAX_POINTS_PER_TRACK, anyTruncated, dashFor, deriveCounters,
   boxBounds, boxEdges, clampPitch, layerSpans, orbitProjector, ORBIT_HOME, roundToError, segmentBounds, speciesLabels, trajectorySegments,
 } from "./run_view.js";
+import { fileRuns } from "./file_run.js";
+import { detectEngine } from "./file_view.js";
 
 const $ = (id) => document.getElementById(id);
+const wasmReady = init();
+async function parseInput(text) {
+  await wasmReady;
+  return JSON.parse(parse_input_json(text));
+}
 const UNIT_EV = { eV: 1, keV: 1e3, MeV: 1e6 };
 const UNIT_NM = { "Å": 0.1, nm: 1, "µm": 1000 };
 
@@ -484,22 +492,27 @@ $("download").addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
 });
 
-$("load").addEventListener("change", async (e) => {
+$("load").addEventListener("change", (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  try {
-    setup = fromToml(await file.text());
+  e.target.value = "";
+  files.readInput(async () => {
+    const text = await file.text();
+    return { text, engine: !QUICK && detectEngine(await parseInput(text)) };
+  }, ({ text, engine }) => {
+    if (engine) { // the form holds static ion setups only
+      files.load(text);
+      status(`${file.name} is ${engine === "electron" ? "an electron" : "a dynamic"} run: it is under "Electron and dynamic runs". Add any data files there, then press Run input file.`);
+      return;
+    }
+    setup = fromToml(text);
     unitT.length = 0;
     writeScalars();
     renderLayers();
     refresh();
     clearExample();
     status(`Loaded ${file.name}.`);
-  } catch (err) {
-    if (!(err instanceof ModelError)) throw err;
-    status(`${file.name} was not loaded: ${err.message}`, true);
-  }
-  e.target.value = "";
+  }, file.name);
 });
 
 // ---- run -------------------------------------------------------------------
@@ -956,7 +969,7 @@ function plotView(spec) {
     } },
   }, "CSV");
   const box = h("div", { className: "plot", "data-plot": spec.id }, h("header", {}, h("h3", {}, spec.title), csv), canvas, legend, note);
-  $(spec.id.startsWith("escape-") ? "plots-escapes" : "plots-main").append(box);
+  $(spec.container ?? (spec.id.startsWith("escape-") ? "plots-escapes" : "plots-main")).append(box);
   v = { canvas, legend, note };
   resizeObserver?.observe(canvas);
   plotViews.set(spec.id, v);
@@ -980,10 +993,12 @@ function drawPlot(spec) {
   const muted = css.getPropertyValue("--muted").trim() || "#666";
   const W = size ? size.w : 900, H = size ? size.h : 300, L = 64, R = 28, T = 12, B = 40;
   const ext = plotExtent(spec);
-  const yTicks = niceTicks(0, ext.y1, 5, { integer: true }); // counts are whole numbers
+  const y0 = spec.y0 ?? 0; // below zero only for signed quantities
+  const integer = spec.integer ?? true; // counts are whole numbers
+  const yTicks = niceTicks(y0, ext.y1, 5, { integer });
   const y1 = Math.max(ext.y1, yTicks[yTicks.length - 1]);
   const sx = (x) => L + ((x - ext.x0) / (ext.x1 - ext.x0)) * (W - L - R);
-  const sy = (y) => H - B - (y / y1) * (H - B - T);
+  const sy = (y) => H - B - ((y - y0) / (y1 - y0)) * (H - B - T);
   ctx.setLineDash([]);
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
   ctx.font = "12px system-ui, sans-serif";
@@ -1009,7 +1024,7 @@ function drawPlot(spec) {
       ctx.fillRect(L + i * bw + bw * 0.15, top, bw * 0.7, H - B - top);
       ctx.strokeStyle = fg; ctx.strokeRect(L + i * bw + bw * 0.15, top, bw * 0.7, H - B - top);
       ctx.fillStyle = fg;
-      ctx.fillText(String(spec.series[0].y[i]), L + (i + 0.5) * bw, top - 4, bw - 4);
+      ctx.fillText(String(spec.series[0].y[i]), L + (i + 0.5) * bw, Math.max(top - 4, 10), bw - 4);
     });
   } else {
     for (const t of niceTicks(ext.x0, ext.x1, 6)) {
@@ -1065,9 +1080,23 @@ function drawPlot(spec) {
 
 const PLOT_ORDER = ["range", "damage", "lateral", "escape-species", "escape-energy", "escape-polar"];
 
+function clearPlots() {
+  for (const id of ["plots-main", "plots-escapes", "file-plots"]) $(id).replaceChildren();
+  plotViews.clear();
+  plotSpecs = [];
+}
+
+// The plots of a file run (file_run.js).
+function drawSpecs(specs) {
+  readPalette();
+  plotSpecs = specs;
+  for (const s of plotSpecs) drawPlot(s);
+  $("dl-json").disabled = false;
+}
+
 function drawPlots(report) {
   lastReport = report;
-  if (report === null) { $("plots-main").replaceChildren(); $("plots-escapes").replaceChildren(); plotViews.clear(); }
+  if (report === null) clearPlots();
   readPalette();
   plotSpecs = buildPlots(report, { layerNames: setup.layers.map((l) => l.name), symbolOfZ })
     .sort((a, b) => PLOT_ORDER.indexOf(a.id) - PLOT_ORDER.indexOf(b.id));
@@ -1077,7 +1106,9 @@ function drawPlots(report) {
 }
 
 $("dl-json").addEventListener("click", () => {
-  if (lastReport) download("lindhard-report.json", new Blob([reportJson(lastReport)], { type: "application/json" }));
+  const file = fileMode && files.download;
+  if (file) download(file.name, new Blob([file.text], { type: "application/json" }));
+  else if (lastReport) download("lindhard-report.json", new Blob([reportJson(lastReport)], { type: "application/json" }));
 });
 $("dl-png").addEventListener("click", () => {
   // Fixed size (1800 x 720 px; 1800 x 1080 for the 3D view), independent of the window and the pixel ratio.
@@ -1094,7 +1125,8 @@ $("dl-png").addEventListener("click", () => {
 // ---- redraw on resize, colour-scheme change and when a hidden view is shown ----
 
 function redrawAll() {
-  drawTrajectories();
+  if (fileMode) files.redraw();
+  else drawTrajectories();
   if (legendReport) drawLegend(legendReport);
   readPalette();
   for (const s of plotSpecs) drawPlot(s);
@@ -1148,6 +1180,8 @@ function clearExample() {
 function startRun(example = false) {
   refresh();
   if (problems.length) return;
+  showMode(false);
+  files.end();
   if (worker) { worker.terminate(); worker = null; } // a Run during the example run replaces it
   exampleRun = example === true;
   $("example-label").hidden = !exampleRun;
@@ -1213,6 +1247,82 @@ function startRun(example = false) {
   drawPlots(null);
 }
 
+// Which results are on screen: the form's static run, or a file run.
+let fileMode = false;
+let fileReady = true; // false while a file run's session is being built
+function showMode(file) {
+  fileMode = file;
+  fileReady = true;
+  $("file-results").hidden = !file;
+  for (const id of ["results", "strip", "results-body", "caveats"]) $(id).hidden = file;
+}
+
+function startFileRun(job) {
+  if (worker) { worker.terminate(); worker = null; }
+  clearExample();
+  showMode(true);
+  fileReady = false;
+  pendingProgress = null;
+  legendReport = null;
+  lastReport = null;
+  clearPlots();
+  $("dl-json").disabled = true;
+  $("warnings").textContent = "";
+  $("progress").value = 0;
+  tab("run");
+  files.begin(job);
+  const unit = job.engine === "electron" ? "histories" : "ions";
+  const mine = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  worker = mine;
+  setButtons("running");
+  $("btn-pause").disabled = true;
+  status(job.engine === "electron" ? "Building cross-section tables; this can take a minute…" : "Starting…");
+  mine.onmessage = ({ data: m }) => {
+    if (worker !== mine) return;
+    if (m.total) $("progress").value = (m.done ?? 0) / m.total;
+    switch (m.type) {
+      case "ready":
+        fileReady = true;
+        if (m.stepUpdate) files.take(m);
+        $("warnings").textContent = m.warnings.join(" ");
+        $("btn-pause").disabled = false;
+        mine.postMessage({ type: "run" });
+        status("Running…");
+        break;
+      case "progress":
+        files.take(m);
+        if (runState === "running") status(`Running… ${m.done} of ${m.total} ${unit}.`);
+        break;
+      case "finished":
+        files.take(m);
+        status(`Done: ${m.done} of ${m.total} ${unit}.`);
+        endRun();
+        break;
+      case "stopped":
+        files.flush();
+        status(`Stopped after ${m.done} of ${m.total} ${unit}.`);
+        endRun();
+        break;
+      case "error":
+        files.flush();
+        status(m.message, true);
+        endRun();
+        break;
+    }
+  };
+  mine.onerror = (e) => {
+    status(e.message ? `The worker failed: ${e.message}` : "The worker script could not be loaded; if you are offline, reload the page once online.", true);
+    endRun();
+  };
+  mine.postMessage(job.init);
+}
+
+const files = fileRuns({
+  h, status, parseInput, isExampleElf: is_example_optical_elf, fitCanvas, drawSpecs, run: startFileRun,
+  observe: (canvas) => resizeObserver?.observe(canvas),
+  colours: () => { readPalette(); return SPECIES_COLOURS; },
+});
+
 function endRun() {
   worker?.terminate();
   worker = null;
@@ -1227,7 +1337,11 @@ $("btn-pause").addEventListener("click", () => {
   if (runState === "paused") { worker.postMessage({ type: "resume" }); setButtons("running"); status("Running…"); }
   else if (runState === "running") { worker.postMessage({ type: "pause" }); setButtons("paused"); status("Paused."); }
 });
-$("btn-stop").addEventListener("click", () => worker.postMessage({ type: "stop" }));
+$("btn-stop").addEventListener("click", () => {
+  // A worker building its session reads no messages until it is done.
+  if (fileReady) worker.postMessage({ type: "stop" });
+  else { endRun(); status("Stopped before the run started."); }
+});
 
 // ---- tabs and layout ---------------------------------------------------------
 
@@ -1261,7 +1375,7 @@ tab("setup");
 // ---- start -----------------------------------------------------------------
 
 try {
-  await init();
+  await wasmReady;
   elements = JSON.parse(elements_json());
   table = new Map(elements.map((e) => [e.symbol, e]));
   $("symbols").replaceChildren(...elements.map((e) => h("option", { value: e.symbol })));
