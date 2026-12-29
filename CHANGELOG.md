@@ -7,6 +7,10 @@ the crates use [Semantic Versioning](https://semver.org/) (`lindhard` and
 
 ## [Unreleased]
 
+### Fixed
+
+- The ion `summary.json` energy budget now includes the side escapes: `results.energy_budget_ev_per_ion.lateral`, the energy in eV carried out of side faces by primaries and recoils, divided by all primary histories. It is zero for a layer stack, so the listed terms add up to `incident` for every target; before, a `[[target.solids]]`, `[target.voxels]` or `[[target.meshes]]` run fell short by that energy. Python's `RunResult.summary()` and `summary_json()` have the same field. The console line of `lindhard run` and the `repr` of `RunResult` count the lateral primaries (#1121).
+
 ### Added
 
 - `[target.voxels]` and `[[target.meshes]]`: ion and electron inputs can describe a voxel grid (up to 10 000 voxels, vacuum or periodic lateral faces, a material palette with a flat `cells` array and box fills) or closed STL/OBJ triangle meshes (with an explicit `unit_nm`; each file's SHA-256 is recorded in `physics.mesh_files`). `lindhard check`/`run`, Python's `from_toml_file` and the WebAssembly `Simulation` and `ElectronSimulation` accept both; in WebAssembly, mesh files are registered with `setDataFile`. A voxel target's `damage_export.csv` has `mass_kg`. **Breaking for library callers**: `Target` and `assemble::Engine` have `Voxels` and `Mesh` variants, `TargetSpec` has `voxels` and `meshes` fields, and `Resolved` and `ResolvedElectron` have `mesh_files` (#1114).

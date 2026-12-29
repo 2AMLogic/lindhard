@@ -178,6 +178,24 @@ def test_energy_profiles_sum_to_the_budget(example):
         assert abs(total(ep[key]) - want) <= 1e-9 * incident, key
 
 
+def test_side_escape_energy_budget_matches_the_cli(cli, tmp_path):
+    narrow = (EXAMPLES / "b_5keV_si_masked.toml").read_text()
+    for wide, thin in (("[0.0, 0.0, -500.0]", "[0.0, 0.0, -5.0]"),
+                       ("[40.0, 500.0, 500.0]", "[40.0, 5.0, 5.0]"),
+                       ("[0.0, -500.0, -500.0]", "[0.0, -5.0, -5.0]"),
+                       ("[500.0, 500.0, 500.0]", "[500.0, 5.0, 5.0]")):
+        assert wide in narrow
+        narrow = narrow.replace(wide, thin)
+    example = tmp_path / "narrow.toml"
+    example.write_text(narrow)
+    run_cli(cli, example, tmp_path / "cli")
+    want = json.loads((tmp_path / "cli" / "summary.json").read_text())
+    res = python_run(example)
+    assert strip_run(res.summary()) == strip_run(want)
+    assert strip_run(json.loads(res.summary_json())) == strip_run(want)
+    assert res.summary()["results"]["energy_budget_ev_per_ion"]["lateral"] > 0
+
+
 def test_energy_profiles_independent_of_thread_count(example):
     one, three = python_run(example, 1), python_run(example, 3)
     for key in ("electronic", "lattice", "recoil"):

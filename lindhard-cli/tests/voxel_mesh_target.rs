@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 mod common;
-use common::scratch;
+use common::{assert_budget_closes, scratch};
 
 fn lindhard(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_lindhard"))
@@ -115,6 +115,17 @@ fn vacuum_lateral_faces_give_lateral_ions_and_periodic_ones_none() {
     let periodic = run(&dir, "periodic", &ion_toml(&voxels("periodic"), 300));
     assert!(lateral_rows(&vacuum) > 0);
     assert_eq!(lateral_rows(&periodic), 0);
+
+    // The side escapes' energy closes the budget of the summary (#1121).
+    for (out, escapes) in [(&vacuum, true), (&periodic, false)] {
+        let text = std::fs::read_to_string(out.join("summary.json")).unwrap();
+        let summary: Value = serde_json::from_str(&text).unwrap();
+        assert_budget_closes(&summary);
+        let lateral = summary["results"]["energy_budget_ev_per_ion"]["lateral"]
+            .as_f64()
+            .unwrap();
+        assert_eq!(lateral > 0.0, escapes, "{lateral}");
+    }
 }
 
 #[test]

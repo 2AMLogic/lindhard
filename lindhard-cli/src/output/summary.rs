@@ -135,6 +135,10 @@ struct Budget {
     backscattered: f64,
     sputtered: f64,
     transmitted: f64,
+    /// Energy carried out of side faces by primaries and recoils; zero for
+    /// a layer stack, and written even then. Added without a
+    /// `format.version` bump (docs/cli.md, "Compatibility and extension").
+    lateral: f64,
     rest: f64,
     max_relative_residual: f64,
 }
@@ -480,6 +484,7 @@ fn budget_per_ion(b: &EnergyBudget, n: f64, max_rel: f64) -> Budget {
         backscattered: b.backscattered / n,
         sputtered: b.sputtered / n,
         transmitted: b.transmitted / n,
+        lateral: b.lateral / n,
         rest: b.rest / n,
         max_relative_residual: max_rel,
     }

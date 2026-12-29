@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 const BIN: &str = env!("CARGO_BIN_EXE_lindhard");
 
 mod common;
-use common::scratch;
+use common::{assert_budget_closes, scratch};
 
 #[path = "examples/table_cache.rs"]
 mod table_cache;
@@ -505,16 +505,9 @@ fn seed_override_changes_results() {
     assert_eq!(json(&b.join("summary.json"))["input"]["run"]["seed"], 2);
 }
 
-/// A primary that leaves a `[[target.solids]]` target through a side face
-/// is `lateral` in `ions.csv`, the fourth fate (#121). The masked example
-/// with the y and z bounds of both solids narrowed from ±500 nm to ±5 nm
-/// sends nearly every primary out of a side face: each such row sits on one
-/// of the side faces, with the energy and the direction it has outside the
-/// target, and the primaries in none of the summary's three counts are
-/// exactly the `lateral` rows.
-#[test]
-fn side_escapes_of_a_solids_target_are_lateral_in_ions_csv() {
-    let dir = scratch("lateral-fate");
+/// The masked example with the y and z bounds of both solids narrowed from
+/// ±500 nm to ±5 nm.
+fn narrow_masked() -> String {
     let example = std::fs::read_to_string(examples_dir().join("b_5keV_si_masked.toml")).unwrap();
     let mut narrow = example.clone();
     for (wide, thin) in [
@@ -526,6 +519,20 @@ fn side_escapes_of_a_solids_target_are_lateral_in_ions_csv() {
         assert!(example.contains(wide), "the example's bounds moved: {wide}");
         narrow = narrow.replace(wide, thin);
     }
+    narrow
+}
+
+/// A primary that leaves a `[[target.solids]]` target through a side face
+/// is `lateral` in `ions.csv`, the fourth fate (#121). The masked example
+/// with the y and z bounds of both solids narrowed from ±500 nm to ±5 nm
+/// sends nearly every primary out of a side face: each such row sits on one
+/// of the side faces, with the energy and the direction it has outside the
+/// target, and the primaries in none of the summary's three counts are
+/// exactly the `lateral` rows.
+#[test]
+fn side_escapes_of_a_solids_target_are_lateral_in_ions_csv() {
+    let dir = scratch("lateral-fate");
+    let narrow = narrow_masked();
     let input = dir.join("input.toml");
     std::fs::write(&input, narrow).unwrap();
     ok(&lindhard(&["check", input.to_str().unwrap()]));
@@ -571,6 +578,84 @@ fn side_escapes_of_a_solids_target_are_lateral_in_ions_csv() {
         );
         assert!(e > 0.0 && e < 5000.0, "{r:?}: energy outside the target");
     }
+}
+
+/// Side escapes carry energy that `results.energy_budget_ev_per_ion`
+/// reports as `lateral` (#1121): the library's total over all primaries,
+/// recoils included, per primary. The console counts the lateral primaries,
+/// and `export-srim` reads the summary with the field and without it.
+#[test]
+fn side_escape_energy_is_in_the_summary_budget() {
+    let dir = scratch("lateral-budget");
+    let narrow = narrow_masked();
+    let input = dir.join("input.toml");
+    std::fs::write(&input, &narrow).unwrap();
+    let out = dir.join("out");
+    let o = lindhard(&[
+        "run",
+        input.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--ions",
+        "100",
+        "--seed",
+        "1",
+    ]);
+    ok(&o);
+
+    let mut lib = lindhard::input::Input::from_toml_str(&narrow).unwrap();
+    lib.run.ions = 100;
+    lib.run.seed = 1;
+    let sim = lindhard_cli::sim::simulate(&lib.resolve().unwrap(), None).unwrap();
+    let t = &sim.tally.summary;
+    assert!(t.lateral > 0 && t.recoils_lateral > 0);
+    let summary = json(&out.join("summary.json"));
+    let got = summary["results"]["energy_budget_ev_per_ion"]["lateral"]
+        .as_f64()
+        .unwrap();
+    let want = t.budget.lateral / 100.0;
+    assert!((got - want).abs() <= 1e-12 * want, "{got} != {want}");
+    assert_budget_closes(&summary);
+
+    let console = String::from_utf8_lossy(&o.stderr);
+    let count = format!("{} transmitted, {} lateral,", t.transmitted, t.lateral);
+    assert!(console.contains(&count), "{console}");
+
+    let export = || lindhard(&["export-srim", out.to_str().unwrap()]);
+    let with = export();
+    ok(&with);
+    let notes = format!(
+        "{}{}",
+        String::from_utf8_lossy(&with.stdout),
+        String::from_utf8_lossy(&with.stderr)
+    );
+    let note = format!("{} beam particles left through a lateral face", t.lateral);
+    assert!(notes.contains(&note), "{notes}");
+
+    // A summary written before the field was added.
+    let mut old = summary;
+    old["results"]["energy_budget_ev_per_ion"]
+        .as_object_mut()
+        .unwrap()
+        .remove("lateral");
+    std::fs::write(out.join("summary.json"), old.to_string()).unwrap();
+    ok(&export());
+}
+
+/// A layer stack has no side face: its budget closes with `lateral` zero.
+#[test]
+fn a_layered_run_reports_zero_lateral_energy() {
+    let dir = scratch("lateral-layers");
+    let input = dir.join("input.toml");
+    std::fs::write(&input, GOOD).unwrap();
+    let out = dir.join("out");
+    run(&input, &out, &[]);
+    let summary = json(&out.join("summary.json"));
+    assert_eq!(
+        summary["results"]["energy_budget_ev_per_ion"]["lateral"].as_f64(),
+        Some(0.0)
+    );
+    assert_budget_closes(&summary);
 }
 
 /// Write `text` as an input file and return the failing command's stderr.

@@ -438,11 +438,12 @@ fn run(
     publish::publish_static_ion(out, summary, &tally, &report, export)?;
     let s = &tally.summary;
     eprintln!(
-        "{} ions: {} stopped, {} backscattered, {} transmitted, {} sputtered atoms; wrote {}",
+        "{} ions: {} stopped, {} backscattered, {} transmitted, {} lateral, {} sputtered atoms; wrote {}",
         s.histories,
         s.primaries_stopped,
         s.backscattered,
         s.transmitted,
+        s.lateral,
         s.sputtered,
         out.display()
     );
