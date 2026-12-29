@@ -36,7 +36,7 @@ from the index on four platforms (#959). The release before it was
 
 The table says, area by area, what is on `main` and what is open. Engine work
 is open in the photon channel: photon transport is on `main`, but
-bremsstrahlung (#566) is in the open PR #1016 and not on `main`, and
+bremsstrahlung (#566) is on `main` with its two-element yield check open, and
 characteristic x-rays and Auger electrons (#567) are filed and not built.
 Model work is also open where a source is missing (#111, #634, #638). The rest
 of what is open is almost entirely validation against published measurements
@@ -53,14 +53,14 @@ or an operator ruling, not on agent work.
 | Bindings (#28, closed) | Python package; WASM sessions and simulator, crystal targets included | Real-browser checks #469, #709; the page runs `[electron]` and `[dynamic]` input files ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)) |
 | SRIM/TRIM parity (#630) | `stopping = "srim"` loader, gas targets, depth profiles, quick damage mode, spectrum primaries, `stopping-table`, `import-trim`, `export-srim` | Book tables #633, #658; compounds #634; straggling beyond Bohr #638 |
 | Stopping-data library (#33, closed) | Loader, residual report, first primary-paper datasets | #497, #486, #503, #723; explorer #487 |
-| Photon channel (#548) | Photon transport, library-only and opt-in (#562) | Bremsstrahlung #566 (PR #1016); characteristic x-rays and Auger #567 |
+| Photon channel (#548) | Photon transport, library-only and opt-in (#562) | Bremsstrahlung #566 (Al yields reproduced with the opt-in Elwert factor; second element open); characteristic x-rays and Auger #567 |
 
 ## Now
 
 - **Bremsstrahlung in electron runs (#566)**, the one `loom:very-important`
-  item. PR #1016 delivers the channel and the Al comparison; it is parked on a
-  full-statistics rerun of the Al yields, and the issue's two-element
-  measured-yield criterion is still open.
+  item. The channel is on `main`, and the Al yields are reproduced with the
+  opt-in Elwert factor. The issue's criterion needs a second element: optical
+  data for Ti, Zr, Mo or W, or another absolute measured yield.
 
 Nothing else open can be started by an agent today. Every other open issue is
 held, all but one of them on an input listed under "Blocked and waiting". The
@@ -109,7 +109,6 @@ Each of these follows one named item.
 
 | Waiting on | Holds |
 |---|---|
-| A full-statistics rerun of the Al bremsstrahlung yields, committed to PR #1016 | #566, then #567 |
 | Operator authorization to run the #457 comparison plan, or a closure ruling | #148 |
 | An openable measured resist PSF, and a legitimate PMMA optical ELF source (#162) | #151 |
 | Scans of the SRIM book tables and pages (they stay out of the tree) | #633, #658, #634 |

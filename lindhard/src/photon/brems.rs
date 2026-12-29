@@ -68,7 +68,9 @@
 //! η_i = Z √(Ry/T),   η_f = Z √(Ry/(T − k))
 //! ```
 //!
-//! It is an approximate Coulomb correction for weak distortion (`Z² Ry/T`
+//! It is off by default. With it, the Al thick-target yields measured at 5 to
+//! 25 keV are reproduced within 25 % (`docs/validation.md`). It is an
+//! approximate Coulomb correction for weak distortion (`Z² Ry/T`
 //! up to about 0.1 in that paper's statement), with a finite cross section at
 //! the tip `k → T`. Nothing in it is fitted.
 //!

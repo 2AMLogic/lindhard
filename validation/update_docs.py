@@ -1067,7 +1067,15 @@ def level3_bremsstrahlung() -> str:
         return "No committed results yet: run `validation/experiments/bremsstrahlung.py --run`."
     results = bremsstrahlung.load_results()
     runs = results["runs"]
-    ratios = [run["ratio"] for run in runs]
+    ranges = []
+    for model in bremsstrahlung.MODELS:
+        ratios = [run["ratio"] for run in runs if run["brems_model"] == model]
+        inside = sum(abs(r - 1.0) <= bremsstrahlung.REPRODUCTION_TOLERANCE for r in ratios)
+        ranges.append(
+            f"`{model}` yields range from {min(ratios):.2f} to {max(ratios):.2f} of the "
+            f"measured yields ({inside} of {len(ratios)} within the "
+            f"{bremsstrahlung.REPRODUCTION_TOLERANCE:.0%} tolerance)"
+        )
     return (
         bremsstrahlung.table(results, bremsstrahlung.load_datasets())
         + "\n\nEnergy of the bremsstrahlung photons leaving the front face per incident "
@@ -1079,8 +1087,8 @@ def level3_bremsstrahlung() -> str:
         "`validation/experiments/bremsstrahlung_results.json`; datasets: "
         "`validation/data/bremsstrahlung/`; provenance: "
         "[`data-provenance.md`](data-provenance.md)."
-        f"\n\n**Result.** With lindhard `{runs[0]['version']}`, the simulated yields "
-        f"range from {min(ratios):.2f} to {max(ratios):.2f} of the measured yields."
+        f"\n\n**Result.** With lindhard `{runs[0]['version']}`, the "
+        + " and the ".join(ranges) + "."
     )
 
 
