@@ -4385,8 +4385,14 @@ bound on the angular bias. The two-element criterion in #566 remains open.
 - The Elwert factor is a published formula with nothing fitted, but it was
   turned on after the Born spectrum had been found low. It is not an
   independent prediction.
-- It is stated for weak Coulomb distortion, `Z² Ry/T` up to about 0.1
-  (Nozawa et al. 1998). For Al that ratio is 0.46 at 5 keV and 0.09 at 25 keV.
+- Nozawa et al. report agreement within 0.2 % with the exact nonrelativistic
+  calculation for thermally averaged hydrogen and helium at photon energies
+  near `k_B T_plasma` and `γ² = Z² Ry/(k_B T_plasma) ≤ 0.1`.
+  For Al, the incident-energy indicator `Z² Ry/E₀` is 0.46 at 5 keV and
+  0.092 at 25 keV. An electron that emits a 24 keV photon at 25 keV has
+  `Z² Ry/E = 2.30` at its final energy of 1 keV. The accuracy of the
+  monoenergetic Al spectrum remains open.
+  [Nozawa et al. (1998), eq. (32) and §§3–4](https://arxiv.org/html/astro-ph/9802096v2#S3)
 - Its energy integral for Al is 1.02 to 1.22 of the ESTAR radiative stopping
   power at 10 to 50 keV, against 0.83 to 0.91 for the Born spectrum
   (`elwert_energy_integral_against_estar`; code output, a consistency check).

@@ -31,8 +31,7 @@
 //!   **117**, 677 (1998), arXiv:astro-ph/9802096v2 (**read**): eq. (34)
 //!   writes the nonrelativistic Born Gaunt factor with the Elwert factor
 //!   `f_E = (η_f/η_i) [1 − exp(−2πη_i)] / [1 − exp(−2πη_f)]`, `η² = Z² Ry/ε`
-//!   (eq. 26), and limits the approximation to weak Coulomb distortion
-//!   (`γ² = Z² Ry / kT ≤ 10⁻¹`).
+//!   (eq. 26).
 //! * The Elwert factor is applied only on request
 //!   ([`KramersBrems::with_elwert`], "Elwert factor" below); the default is
 //!   the Born spectrum. It raises the energy integral
@@ -71,10 +70,13 @@
 //! It is off by default. With it, the Al thick-target ring-average yields at
 //! 5 to 25 keV are 0.88 to 0.97 of the single-detector measurement. The
 //! angular bias of that comparison is unquantified, leaving the detector
-//! comparison open (`docs/validation.md`). The factor is an approximate
-//! Coulomb correction for weak distortion (`Z² Ry/T`
-//! up to about 0.1 in that paper's statement), with a finite cross section at
-//! the tip `k → T`. Nothing in it is fitted.
+//! comparison open (`docs/validation.md`). The factor gives a finite cross
+//! section at the tip `k → T`. Nothing in it is fitted. The paper's accuracy
+//! estimate at `γ² = Z² Ry/(k_B T_plasma) ≤ 0.1` (eq. (32), §§3–4) is for
+//! thermally averaged hydrogen and helium at photon energies near
+//! `k_B T_plasma`. In Al, `η_i²` and `η_f²` depend on the electron energies
+//! before and after each emission. The accuracy of the monoenergetic Al
+//! spectrum remains open.
 //!
 //! `h` increases and `h(x)/x` decreases, so with `s = √(1 − k/T)` and
 //! `η_f = η_i/s` the factor lies in `[1, 1/s]` for every `Z`. The sampler uses
@@ -529,6 +531,26 @@ impl BremsSampler {
 mod tests {
     use super::*;
 
+    struct Draws<'a>(&'a [u64]);
+
+    impl rand_core::TryRng for Draws<'_> {
+        type Error = std::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            unreachable!("uniform draws use u64 words")
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            let (&word, remaining) = self.0.split_first().expect("unexpected uniform draw");
+            self.0 = remaining;
+            Ok(word)
+        }
+
+        fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Self::Error> {
+            unreachable!("uniform draws use u64 words")
+        }
+    }
+
     #[test]
     fn rejects_a_bad_cutoff() {
         assert!(KramersBrems::new(0.0).is_err());
@@ -634,28 +656,12 @@ mod tests {
     #[test]
     fn a_zero_draw_keeps_the_sample_below_the_electron_energy() {
         // Both the proposal and its rejection draw can be exactly zero.
-        struct Zeros;
-        impl rand_core::TryRng for Zeros {
-            type Error = std::convert::Infallible;
-
-            fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-                Ok(0)
-            }
-
-            fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-                Ok(0)
-            }
-
-            fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-                dst.fill(0);
-                Ok(())
-            }
-        }
-
         let model = KramersBrems::new(1000.0).unwrap();
         let sampler = BremsSampler::new(model, &[(1.0e28, 13)]).unwrap();
         for t in [model.cutoff_ev().next_up(), 25_000.0] {
-            let photon = sampler.sample(&mut Zeros, t, [1.0, 0.0, 0.0]).unwrap();
+            let photon = sampler
+                .sample(&mut Draws(&[0; 4]), t, [1.0, 0.0, 0.0])
+                .unwrap();
             assert!((model.cutoff_ev()..t).contains(&photon.energy_ev));
         }
     }
@@ -743,6 +749,32 @@ mod tests {
             .differential_cross_section(13, 1.0e4, 5.0e3)
             / born.differential_cross_section(13, 1.0e4, 5.0e3);
         assert!((got / f - 1.0).abs() < 1e-6, "{got} vs {f}");
+    }
+
+    #[test]
+    fn elwert_draw_order_for_null_collision_and_emission() {
+        const QUARTER: u64 = 1 << 62;
+        const HALF: u64 = 1 << 63;
+        let cutoff = 1000.0;
+        let t = 25_000.0;
+        let model = KramersBrems::new(cutoff).unwrap().with_elwert();
+        // Equal n Z² weights. For the energy proposed by QUARTER, the
+        // acceptance probability is below 1/2 for H and above 1/2 for W.
+        let sampler = BremsSampler::new(model, &[(74.0_f64.powi(2), 1), (1.0, 74)]).unwrap();
+        let beam = [0.0, 0.0, 1.0];
+
+        let mut rejected = Draws(&[QUARTER, QUARTER, HALF]);
+        assert!(sampler.sample(&mut rejected, t, beam).is_none());
+        assert!(rejected.0.is_empty());
+
+        let mut accepted = Draws(&[3 * QUARTER, QUARTER, HALF, HALF, QUARTER]);
+        let photon = sampler.sample(&mut accepted, t, beam).unwrap();
+        assert!(accepted.0.is_empty());
+        let expected_ev = t * (cutoff / t).sqrt().sqrt();
+        assert!((photon.energy_ev / expected_ev - 1.0).abs() < 1e-12);
+        for (component, expected) in photon.direction.into_iter().zip([0.0, 1.0, 0.0]) {
+            assert!((component - expected).abs() < 1e-12);
+        }
     }
 
     #[test]

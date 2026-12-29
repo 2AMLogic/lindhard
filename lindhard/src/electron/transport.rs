@@ -243,11 +243,15 @@
 //! with zero total rate draws nothing. Secondaries continue on the same
 //! stream, in stack order, after the electron before them ends.
 //!
-//! A bremsstrahlung event draws, after the channel choice, two uniforms per
-//! trial for the photon's energy and two for its direction, then what the
-//! photon's transport through the target draws. At or below the cutoff energy
-//! the rate is zero, so a run in which no electron ever exceeds the cutoff is
-//! identical to one without the channel.
+//! After the bremsstrahlung channel is chosen, the Born sampler draws two
+//! uniforms per trial, one for the proposed photon energy and one for
+//! acceptance. With Elwert on, each event draws three uniforms in order:
+//! element, proposed photon energy, and acceptance. A rejection is a null
+//! collision and ends the event there. For either spectrum, an accepted
+//! proposal draws the polar cosine and then the azimuth, followed by any
+//! draws for photon transport. At or below the cutoff energy the rate is
+//! zero, so a run in which no electron ever exceeds the cutoff is identical
+//! to one without the channel.
 //!
 //! # Bremsstrahlung
 //!

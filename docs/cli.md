@@ -1117,7 +1117,7 @@ polar_bins = 18
 | Key | Default | Meaning |
 |---|---|---|
 | `cutoff_ev` | 1000 | Photons below this energy, eV, are not generated and their energy stays with the electron; at least 1000, the lowest energy of the photon interaction table |
-| `coulomb_correction` | `"none"` | `"elwert"` multiplies the spectrum by the Elwert factor (an approximate Coulomb correction for weak distortion, `Z² Ry/T` small), which raises the radiated energy; the run records the model as `elwert-born`. The sampler then draws at a majorant rate with null collisions, which count toward the event cap |
+| `coulomb_correction` | `"none"` | `"elwert"` multiplies the spectrum by the Elwert factor, an approximate Coulomb correction that raises the radiated energy; the run records the model as `elwert-born`. The sampler then draws at a majorant rate with null collisions, which count toward the event cap |
 
 The generation of a photon by an electron above the cutoff is a competing event
 of its free flight, at the rate of the Kramers spectrum of the elements of its layer (the nonrelativistic
