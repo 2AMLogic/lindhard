@@ -53,14 +53,16 @@ or an operator ruling, not on agent work.
 | Bindings (#28, closed) | Python package; WASM sessions and simulator, crystal targets included | Real-browser checks #469, #709; the page runs `[electron]` and `[dynamic]` input files ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)) |
 | SRIM/TRIM parity (#630) | `stopping = "srim"` loader, gas targets, depth profiles, quick damage mode, spectrum primaries, `stopping-table`, `import-trim`, `export-srim` | Book tables #633, #658; compounds #634; straggling beyond Bohr #638 |
 | Stopping-data library (#33, closed) | Loader, residual report, first primary-paper datasets | #497, #486, #503, #723; explorer #487 |
-| Photon channel (#548) | Photon transport, library-only and opt-in (#562) | Bremsstrahlung #566 (Al yields reproduced with the opt-in Elwert factor; second element open); characteristic x-rays and Auger #567 |
+| Photon channel (#548) | Photon transport, library-only and opt-in (#562) | Bremsstrahlung #566 (Al ring-average yields 0.88 to 0.97 of measured with Elwert, Al detector comparison and second element open); characteristic x-rays and Auger #567 |
 
 ## Now
 
 - **Bremsstrahlung in electron runs (#566)**, the one `loom:very-important`
-  item. The channel is on `main`, and the Al yields are reproduced with the
-  opt-in Elwert factor. The issue's criterion needs a second element: optical
-  data for Ti, Zr, Mo or W, or another absolute measured yield.
+  item. The channel is on `main`. With the opt-in Elwert factor, the Al
+  ring-average yields are 0.88 to 0.97 of the single-detector measurement.
+  For Al to count toward the issue's two-element criterion, the detector
+  acceptance must be matched or the angular bias bounded. A second element
+  needs optical data for Ti, Zr, Mo or W, or another absolute measured yield.
 
 Nothing else open can be started by an agent today. Every other open issue is
 held, all but one of them on an input listed under "Blocked and waiting". The

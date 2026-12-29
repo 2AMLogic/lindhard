@@ -23,21 +23,20 @@ Standard library only.
                                      update_docs.py splices into
                                      docs/validation.md
 
-The observable is the measured one: the energy of the bremsstrahlung photons
-that leave the front face of a thick target per incident electron and per
-steradian, in the direction of the detector (45 degrees from the surface
-normal, 90 degrees from a 45-degree incident beam), over a photon-energy window
-free of characteristic lines (the dataset's `window_kev`, less its
-`exclude_kev`). The generation cutoff is the window's lower edge. Scattering can
-reduce a photon's energy below that edge. The joint spectrum records the
-actual exit energy summed in each energy and polar bin. Sum the accepted
-bins at 40 to 50 degrees and divide by their solid angle.
+The simulated observable is the energy of the bremsstrahlung photons that
+leave the front face of a thick target per incident electron and per steradian,
+averaged over the 40 to 50 degree polar ring from the surface normal, over a
+photon-energy window free of characteristic lines (the dataset's `window_kev`,
+less its `exclude_kev`). The generation cutoff is the window's lower edge.
+Scattering can reduce a photon's energy below that edge. The joint spectrum
+records the actual exit energy summed in each energy and polar bin. Sum the
+accepted bins and divide by their solid angle (0.774 sr).
 
-The bin holds all azimuths about the surface normal (the polar spectrum does
-not resolve azimuth). Comparing it with a detector at one azimuth assumes that
-the escaping energy per steradian there equals the all-azimuth average; the
-photon-count check in `docs/validation.md` does not establish that for the
-summed energy at every beam energy.
+The measured observable is the yield at a single azimuth (45 degrees from the
+surface normal, 90 degrees from a 45-degree incident beam, 0.00335 sr detector
+solid angle). Comparing it with the polar-ring average assumes that the escaping
+energy per steradian there equals the all-azimuth average. The angular bias in
+the energy after photon transport has yet to be quantified.
 
 The 0.5 keV energy bins align with the window and the excluded intervals.
 The counting estimate is the inverse square root of the accepted photon
@@ -46,9 +45,9 @@ variation in photon energy and correlations within a history.
 
 Only targets with optical data in the tree can be run; today that is Al.
 
-The reproduction tolerance is reported, not gated: lindhard's yield is below
-it (see the table), which is the open gap of the issue. `--check` fails only
-on a missing or inconsistent result.
+The ratios of ring-average to measured yields are reported against the 25%
+tolerance. The detector-matched comparison and the two-element criterion remain
+open. `--check` fails only on a missing or inconsistent result.
 """
 
 from __future__ import annotations
@@ -74,7 +73,7 @@ RUNS = lindhard_cli.RUNS / "bremsstrahlung"
 TABLE_CACHE = RUNS / "table-cache"
 PROVENANCE = dataset_checks.PROVENANCE
 
-# The detector direction: the bin of the polar spectrum that is read.
+# The polar bin containing the detector direction, integrated over all azimuths.
 POLAR_LO_DEG, POLAR_HI_DEG = 40.0, 50.0
 # Width of the simulated photon energy histogram, eV: the excluded intervals
 # of the dataset are multiples of it, so its bins align with them.
@@ -242,14 +241,14 @@ def run_id(point: dict, model: str = MODELS[0]) -> str:
 
 
 def detector_yield(front: dict, point: dict) -> tuple[float, int]:
-    """Sum exit energies and counts in the detector's angular and energy window."""
+    """Sum exit energies and counts in the polar ring and detector energy window."""
     if "joint_spectrum" not in front:
         raise ValueError("missing joint photon spectrum; rerun with an updated lindhard binary")
     lo, hi = (edge * 1000.0 for edge in point["window_kev"])
     exclude = point.get("exclude_kev") or []
     energy = 0.0
     count = 0
-    # Both grids include every detector edge by construction. Binning.edge()
+    # Both grids include every tally-window edge by construction. Binning.edge()
     # and the radians-to-degrees conversion may round an edge by a few ulps.
     for cell in front["joint_spectrum"]:
         left, right = cell["polar_deg"]
@@ -296,7 +295,11 @@ def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int,
             summary["software"]["git_describe"]
             summary["run"]["threads"]
             summary["input"]["electron"]["bremsstrahlung"]["cutoff_ev"]
-            summary["physics"]["transport"]["bremsstrahlung"]["model"]
+            actual_model = summary["physics"]["transport"]["bremsstrahlung"]["model"]
+            if actual_model != model:
+                print(f"warning: {label}: summary model {actual_model!r}, expected {model!r}",
+                      file=sys.stderr)
+                return None
             # The CLI omits the entire photon report when none were generated.
             photons = results.get("photons")
             if photons is not None:
@@ -369,7 +372,7 @@ def consistent_yield(run: dict, measured: float) -> bool:
 
 
 def consistent_acceptance(run: dict) -> bool:
-    """The detector's energy and count describe the same photons: each lies in the
+    """The ring's energy and count describe the same photons: each lies in the
     window, and together they are part of what escaped, which is part of what
     was radiated."""
     energy = run.get("escaped_energy_ev_in_window")
@@ -428,6 +431,11 @@ def check(datasets: list[dict]) -> int:
                   file=sys.stderr)
             failed = True
             continue
+        expected_id = run_id(p, model)
+        if r.get("id") != expected_id:
+            print(f"error: {r.get('id')!r}: expected run ID {expected_id!r} for {model}", file=sys.stderr)
+            failed = True
+            continue
         count = r.get("accepted_photons")
         if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count <= r["escapes_front"]:
             print(f"error: {r['id']}: invalid or missing accepted photon count", file=sys.stderr)
@@ -468,7 +476,7 @@ def check(datasets: list[dict]) -> int:
 
 def table(results: dict, datasets: list[dict]) -> str:
     lines = [
-        "| Target | Spectrum | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard | Ratio | Histories | Accepted photons | Approx. counting uncertainty |",
+        "| Target | Spectrum | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard (ring average) | Ring / measured | Histories | Accepted photons | Approx. counting uncertainty |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in results["runs"]:
@@ -484,8 +492,10 @@ def table(results: dict, datasets: list[dict]) -> str:
 
 
 def write_results(path: Path, runs: list[dict]) -> dict:
+    models = {r["brems_model"] for r in runs}
+    spectra = " and ".join(model for model in MODELS if model in models)
     result = {
-        "experiment": "thick-target bremsstrahlung yield at 90 degrees from a 45-degree electron beam (issue #566)",
+        "experiment": "thick-target bremsstrahlung ring-average yield compared with a detector at 90 degrees from a 45-degree electron beam (issue #566)",
         "observable": (
             "energy of bremsstrahlung photons leaving the front face per incident electron and "
             f"per steradian in the {POLAR_LO_DEG:g} to {POLAR_HI_DEG:g} degree bin from the surface "
@@ -497,7 +507,7 @@ def write_results(path: Path, runs: list[dict]) -> dict:
         ),
         "physics": (
             "salvat-dhfs elastic, penn-single-pole inelastic from the Hagemann (1975) optical ELF, "
-            "50 eV cutoff, transparent faces, no secondaries; kramers-born and elwert-born bremsstrahlung with the "
+            f"50 eV cutoff, transparent faces, no secondaries; {spectra} bremsstrahlung with the "
             "dipole emission pattern, photons followed with photon::PhotonTransport"
         ),
         "reproduction_tolerance": REPRODUCTION_TOLERANCE,

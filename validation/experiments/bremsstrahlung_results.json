@@ -1,5 +1,5 @@
 {
- "experiment": "thick-target bremsstrahlung yield at 90 degrees from a 45-degree electron beam (issue #566)",
+ "experiment": "thick-target bremsstrahlung ring-average yield compared with a detector at 90 degrees from a 45-degree electron beam (issue #566)",
  "observable": "energy of bremsstrahlung photons leaving the front face per incident electron and per steradian in the 40 to 50 degree bin from the surface normal (all azimuths, which the polar spectrum does not resolve; solid angle divided out), over the photon-energy window of the dataset less its excluded intervals; the generation cutoff is the window's lower edge. Joint polar and exit-energy bins sum accepted photon energies. The approximate counting uncertainty assumes independent Poisson arrivals and equal photon energies",
  "physics": "salvat-dhfs elastic, penn-single-pole inelastic from the Hagemann (1975) optical ELF, 50 eV cutoff, transparent faces, no secondaries; kramers-born and elwert-born bremsstrahlung with the dipole emission pattern, photons followed with photon::PhotonTransport",
  "reproduction_tolerance": 0.25,

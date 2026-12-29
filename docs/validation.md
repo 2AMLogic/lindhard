@@ -1436,8 +1436,9 @@ Values are pooled over all histories, ± the batch-means standard error (10 batc
   for C, Al, Cu and Au, with a reduced model; Si waits for its optical data),
   SE yields δ(E), resist-exposure PSF measurements (PMMA on Si: a recorded
   gap, #151, below), and the thick-target bremsstrahlung yield of Al at 5 to
-  25 keV (An et al. 2018; reproduced with the opt-in Elwert factor, not with the
-  default Born spectrum; a second element is missing, #566, below).
+  25 keV (An et al. 2018, with Elwert ring-average ratios of 0.88 to 0.97
+  against the measurement). The Al detector comparison and a second element
+  remain open (#566, below).
 
 Datasets live in `validation/data/` with the schema and rules in
 [`../validation/data/README.md`](../validation/data/README.md);
@@ -4305,7 +4306,7 @@ A channeled ion loses about 10 % less per unit path than in a random direction. 
 
 Measured (500 eV primaries, 8000 histories per point, seed 20261110; Linux x86-64): heavy side 89.12 +- 0.82 eV per electron, light side 57.45 +- 0.64 eV, ratio 1.55.
 
-### Thick-target bremsstrahlung yield of Al (#566): reproduced with the Elwert factor, not without
+### Thick-target bremsstrahlung yield of Al (#566): ring-average comparison, detector comparison open
 
 **What is measured.** The absolute thick-target bremsstrahlung spectra of
 Z. An, L. Tian, J. Zhu and M. Liu, Data in Brief 17, 744 (2018), the data of
@@ -4313,8 +4314,8 @@ the measurement of L. Tian, J. Zhu, M. Liu and Z. An, Nucl. Instrum. Methods
 Phys. Res. B 267, 3495 (2009) (not read): Al, Ti, Zr, Mo and W under 5, 10,
 15, 20 and 25 keV electrons at 45 degrees incidence, photons counted at 90
 degrees from the beam (45 degrees from the surface normal, on the specular
-side), as photons per eV per sr per incident electron, in the authors'
-channels. Per point the dataset
+side) with a detector solid angle of 0.00335 sr at that azimuth, as photons per
+eV per sr per incident electron, in the authors' channels. Per point the dataset
 `validation/data/bremsstrahlung/ttb_yield_an2018.json` holds the photon and
 energy yield integrated over a window free of characteristic lines (the
 ingest script divides by the factor of each file header; nothing typed). For
@@ -4338,21 +4339,23 @@ Mott elastic and Penn single-pole inelastic from the Hagemann (1975) optical
 ELF of Al, 50 eV electron cutoff, transparent faces and no secondaries.
 Photon emission competes with collisions for the next event on each free
 flight. The ten runs used a single Linux x86-64 release build (Rust 1.99.0),
-seed 1 and 10 million histories per beam energy.
-[Run records and detector spectra](https://github.com/2AMLogic/lindhard/actions/runs/52583027107)
+seed 1 and 10 million histories per beam energy and spectrum.
+[Run summaries (ten reduced JSON artifacts)](https://github.com/2AMLogic/lindhard/actions/runs/52583027107)
 
-The detector accepts front-face photons in the 40 to 50 degree polar bin.
+The simulation accepts front-face photons in the 40 to 50 degree polar ring.
 The joint angle and energy histogram sums actual exit energies after
-scattering in 0.5 keV bins. The edges align with both ends of the detector
+scattering in 0.5 keV bins. The energy edges align with both ends of the detector
 window and every excluded interval. The comparison divides the accepted
 sum by the primary count and the solid angle (0.774 sr). The bin
 holds every azimuth about the normal, so the comparison assumes that the
 escaping energy per steradian at the detector's single azimuth equals the
-all-azimuth average. The tally cannot test that assumption because it
-integrates over azimuth.
+all-azimuth average. Solid-angle normalization leaves this difference in
+angular acceptance. With an oblique beam the dipole emission pattern can
+vary with azimuth, and the tally integrates over it. The angular bias in
+the escaped energy after photon transport has yet to be quantified.
 
 <!-- validation:level3-bremsstrahlung:begin -->
-| Target | Spectrum | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard | Ratio | Histories | Accepted photons | Approx. counting uncertainty |
+| Target | Spectrum | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard (ring average) | Ring / measured | Histories | Accepted photons | Approx. counting uncertainty |
 |---|---|---|---|---|---|---|---|---|---|
 | Al | kramers-born | 5 | 2–5 | 1.54e-05 ± 9% | 7.07e-06 | 0.46 | 10,000,000 | 20 | 22% |
 | Al | kramers-born | 10 | 2–10 | 9.86e-05 ± 9% | 6.01e-05 | 0.61 | 10,000,000 | 124 | 9% |
@@ -4365,20 +4368,19 @@ integrates over azimuth.
 | Al | elwert-born | 20 | 2–20 minus 7–9 | 0.000367 ± 9% | 0.00033 | 0.90 | 10,000,000 | 423 | 5% |
 | Al | elwert-born | 25 | 2–25 minus 7–9 | 0.00058 ± 9% | 0.000512 | 0.88 | 10,000,000 | 570 | 4% |
 
-Energy of the bremsstrahlung photons leaving the front face per incident electron and per steradian at 45 degrees from the surface normal (beam at 45 degrees), over the photon-energy window less its excluded intervals. The approximate counting uncertainty is 1/√N for N accepted photons, assuming independent Poisson arrivals of equal energy. It omits the spread in photon energies and correlations within a history. Per-run values: `validation/experiments/bremsstrahlung_results.json`; datasets: `validation/data/bremsstrahlung/`; provenance: [`data-provenance.md`](data-provenance.md).
+Energy of the bremsstrahlung photons leaving the front face per incident electron and per steradian, averaged over the 40 to 50 degree polar ring at all azimuths (0.774 sr), over the photon-energy window less its excluded intervals. The measurement covers a 0.00335 sr detector at one azimuth. The approximate counting uncertainty is 1/√N for N accepted photons, assuming independent Poisson arrivals of equal energy. It omits the spread in photon energies and correlations within a history. Per-run values: `validation/experiments/bremsstrahlung_results.json`; datasets: `validation/data/bremsstrahlung/`; provenance: [`data-provenance.md`](data-provenance.md).
 
-**Result.** With lindhard `v0.1.0-106-ga41dac4d`, the `kramers-born` yields range from 0.46 to 0.61 of the measured yields (0 of 5 within the 25% tolerance) and the `elwert-born` yields range from 0.88 to 0.97 of the measured yields (5 of 5 within the 25% tolerance).
+**Result.** With lindhard `v0.1.0-106-ga41dac4d`, the `kramers-born` ring-average yields range from 0.46 to 0.61 of the measured yields (0 of 5 ratios within 25% of unity) and the `elwert-born` ring-average yields range from 0.88 to 0.97 of the measured yields (5 of 5 ratios within 25% of unity). The angular bias in the escaped energy is unquantified, so the Al detector comparison remains open.
 <!-- validation:level3-bremsstrahlung:end -->
 
-**With the Elwert factor all five aluminium points are within the 25 %
-reproduction tolerance.** The default Born spectrum reproduces none of them.
-Its five simulated yields are those of the earlier Born-only rerun
+The five Born simulated yields are those of the earlier Born-only rerun
 (revision `eeadf89c`), bit for bit. At 5 keV the Elwert run has only 41
 accepted photons (16 % counting uncertainty). The 15 to 25 keV points
-exclude 7 to 9 keV in both the simulation and the measurement. This is **one
-element**; issue #566 asks for two, and no second element has been compared.
+exclude 7 to 9 keV in both the simulation and the measurement. Establishing
+reproduction for Al requires a detector-matched energy tally or a quantitative
+bound on the angular bias. The two-element criterion in #566 remains open.
 
-How much weight the Al agreement bears:
+**Limits of the Al ring-average comparison.**
 
 - The Elwert factor is a published formula with nothing fitted, but it was
   turned on after the Born spectrum had been found low. It is not an
@@ -4388,12 +4390,15 @@ How much weight the Al agreement bears:
 - Its energy integral for Al is 1.02 to 1.22 of the ESTAR radiative stopping
   power at 10 to 50 keV, against 0.83 to 0.91 for the Born spectrum
   (`elwert_energy_integral_against_estar`; code output, a consistency check).
-  So agreement with the measured yield may partly offset an error elsewhere,
-  in the angular assumption below or in the measurement's scale.
+  So the numerical proximity of the ring-average and measured yields may
+  partly offset an error elsewhere, in the angular assumption below or in the
+  measurement's scale.
 
-`bremsstrahlung.py --check` in `validation/run.sh` checks the common build
-version and executable SHA-256, the history counts, the measured yields,
-windows and exclusions, and the photon counts and counting uncertainties.
+`bremsstrahlung.py --check` in `validation/run.sh` checks the run IDs against
+the model and dataset point, the common build version and executable SHA-256,
+the history counts, the measured yields, windows and exclusions, and the
+photon counts and counting uncertainties. The runner verifies the requested
+model against the CLI summary before caching or publishing a run.
 It recomputes the simulated yields and ratios from the accepted exit energies.
 
 **Energy budget.**
@@ -4429,15 +4434,17 @@ Data Nucl. Data Tables 20, 175 (1977); Seltzer and Berger, At. Data Nucl. Data
 Tables 35, 345 (1986)) are not read; ESTAR is their output and provides the
 stopping-power check above.
 
-**What is missing for the criterion (two elements).** The dataset's other
-targets, Ti, Zr, Mo and W, have no optical energy-loss function in the tree
+**What is missing for the criterion (two elements).** For Al to count,
+the simulated angular acceptance must match the detector or the angular bias
+must be bounded as described above. The dataset's other targets, Ti, Zr, Mo
+and W, have no optical energy-loss function in the tree
 (it has Al, Au, Cu, Si, C and Al₂O₃), so only Al can be run. Au has optical
 data but no absolute measured yield in the tree: the thick-target
 measurements of Gonzales and Williams on Ag and Au (Phys. Rev. A 84, 052726
 (2011); AIP Conf. Proc. 1525, 114 (2013), arXiv:1304.1853; both read) are
-relative. Closing the criterion needs optical data for one of Ti, Zr, Mo, W
-(admitted under the data rules, with a second read) or an absolute measured
-yield for Au, Cu, Si or C. A heavy second element is a harder test: the
+relative. A comparison for a second element needs optical data for one of Ti,
+Zr, Mo, W (admitted under the data rules, with a second read) or an absolute
+measured yield for Au, Cu, Si or C. A heavy second element is a harder test: the
 Elwert integral is furthest above ESTAR there (up to 2 at 10 keV).
 
 ## Reporting
