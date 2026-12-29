@@ -288,6 +288,11 @@
 //! Photons below the cutoff are not generated and their energy is not taken
 //! from the electron.
 //!
+//! With the Elwert factor ([`KramersBrems::with_elwert`]) the rate is a
+//! majorant and some events are null collisions: nothing is emitted, the
+//! electron is unchanged, and the next free path is drawn. They count toward
+//! the event cap.
+//!
 //! [`KramersBrems`]: crate::photon::KramersBrems
 //! [`BremsSampler`]: crate::photon::BremsSampler
 //!
@@ -766,7 +771,7 @@ impl<G: Geometry> Transport<G> {
             samplers,
             photons,
             metadata: BremsMetadata {
-                model: "kramers-born",
+                model: model.name(),
                 cutoff_ev: model.cutoff_ev(),
                 photon_table_min_ev: min,
                 photon_table_provenance: table.provenance().to_string(),

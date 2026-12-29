@@ -315,6 +315,10 @@ class Inputs(unittest.TestCase):
         self.assertIn('substrate = "Al"', text)
         self.assertIn("al_elf_hagemann1975.toml", text)
         self.assertEqual(bs.run_id(point), "al_25kev")
+        self.assertNotIn("coulomb_correction", text)
+        elwert = bs.input_toml(point, 123, "elwert-born")
+        self.assertIn('cutoff_ev = 2000.0\ncoulomb_correction = "elwert"\n', elwert)
+        self.assertEqual(bs.run_id(point, "elwert-born"), "al_25kev_elwert")
 
     def test_energy_bins_align_with_the_excluded_intervals(self):
         for point in bs.runnable_points(bs.load_datasets()):
@@ -337,11 +341,11 @@ class Results(unittest.TestCase):
         datasets = bs.load_datasets()
         self.assertEqual(bs.check(datasets), 0)
         runs = bs.load_results()["runs"]
-        self.assertEqual(len(runs), len(bs.runnable_points(datasets)))
+        self.assertEqual(len(runs), len(bs.MODELS) * len(bs.runnable_points(datasets)))
         for r in runs:
             self.assertAlmostEqual(r["ratio"], r["simulated_energy_kev_per_sr_electron"] / r["measured_energy_kev_per_sr_electron"], places=12)
             self.assertEqual(r["cutoff_ev"], r["window_kev"][0] * 1000.0)
-            self.assertEqual(r["brems_model"], "kramers-born")
+            self.assertIn(r["brems_model"], bs.MODELS)
             point = next(p for p in bs.runnable_points(datasets) if (p["target"], p["energy_ev"]) == (r["target"], r["energy_ev"]))
             self.assertEqual(r.get("exclude_kev") or [], point.get("exclude_kev") or [])
             # What the detector accepts is part of what escapes, which is part
@@ -384,10 +388,10 @@ class Results(unittest.TestCase):
                   patch.object(bs.lindhard_cli, "lindhard_binary", return_value=Path(sys.executable)),
                   patch.object(bs, "simulate", return_value=row) as simulate, redirect_stdout(io.StringIO())):
                 self.assertEqual(bs.main(), 0)
-            simulate.assert_called_once()
+            self.assertEqual(simulate.call_count, len(bs.MODELS))
             self.assertEqual(simulate.call_args.args[1]["energy_ev"], 5000)
             self.assertEqual(published.read_bytes(), original)
-            self.assertEqual(json.loads(scratch.read_text())["runs"], [row])
+            self.assertEqual(json.loads(scratch.read_text())["runs"], [row] * len(bs.MODELS))
 
     def test_a_result_without_a_dataset_point_is_rejected(self):
         data = bs.load_results()

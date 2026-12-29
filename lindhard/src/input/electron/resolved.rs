@@ -334,15 +334,21 @@ impl ResolvedElectron {
         if let Some(brems) = &self.brems {
             m.push(ModelInfo {
                 role: "bremsstrahlung generation",
-                name: "kramers-born",
-                citation: Cow::Borrowed(
+                name: brems.name(),
+                citation: Cow::Borrowed(if brems.name() == "elwert-born" {
+                    "nonrelativistic Born (Kramers) spectrum of an unscreened nucleus times \
+                     the Elwert factor (Nozawa, Itoh and Kohyama 1998, eqs. (26), (34)), \
+                     photons generated above the cutoff as a competing event of the free \
+                     flight with null collisions, dipole emission pattern (photon::brems, \
+                     module docs; sources read and unread in docs/data-provenance.md)"
+                } else {
                     "nonrelativistic Born (Kramers) spectrum of an unscreened nucleus, \
                      (8/3) alpha Z^2 r_e^2 (mc^2/(T k)) \
                      ln[(1+sqrt(1-k/T))/(1-sqrt(1-k/T))], \
                      photons generated above the cutoff as a competing event of the free \
                      flight, dipole emission pattern (photon::brems, module docs; sources \
-                     read and unread in docs/data-provenance.md)",
-                ),
+                     read and unread in docs/data-provenance.md)"
+                }),
             });
             m.push(ModelInfo {
                 role: "bremsstrahlung photon transport",

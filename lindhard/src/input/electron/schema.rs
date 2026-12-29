@@ -77,6 +77,27 @@ pub struct BremsSpec {
     /// the photon interaction table (1000 eV), which is also the minimum.
     #[serde(default = "default_brems_cutoff")]
     pub cutoff_ev: f64,
+    /// Coulomb correction to the Born spectrum: `"none"` (default) or
+    /// `"elwert"` ([`crate::photon::KramersBrems::with_elwert`]).
+    #[serde(default, skip_serializing_if = "BremsCoulomb::is_none")]
+    pub coulomb_correction: BremsCoulomb,
+}
+
+/// `coulomb_correction` of `[electron.bremsstrahlung]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BremsCoulomb {
+    /// The Born (Kramers) spectrum.
+    #[default]
+    None,
+    /// Multiplied by the Elwert factor.
+    Elwert,
+}
+
+impl BremsCoulomb {
+    fn is_none(&self) -> bool {
+        *self == Self::None
+    }
 }
 
 fn default_brems_cutoff() -> f64 {

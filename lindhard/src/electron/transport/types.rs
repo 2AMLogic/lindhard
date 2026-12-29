@@ -349,7 +349,8 @@ pub struct InnerShellMetadata {
 /// [module docs](super#bremsstrahlung).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BremsMetadata {
-    /// Model of the spectral cross section: `"kramers-born"`.
+    /// Model of the spectral cross section: `"kramers-born"` or
+    /// `"elwert-born"`.
     pub model: &'static str,
     /// Photon-energy cutoff, eV: no photon is generated below it.
     pub cutoff_ev: f64,
