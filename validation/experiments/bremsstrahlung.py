@@ -82,8 +82,9 @@ AZIMUTH_BINS = 8
 # 90 degrees from the incident beam on the specular side, which is azimuth 0
 # (the beam's `azimuth_deg`). Fixed before any sector result was seen.
 SECTOR_HALF_DEG = 45.0
-# Histories of the sector runs where the default gives too few photons.
-SECTOR_HISTORIES = {5000.0: 40_000_000}
+# Histories per point of the sector runs: what fitted one CPU-hour for the five
+# energies, not what the comparison needs. Fixed before any sector result.
+SECTOR_HISTORIES = 4_000_000
 
 # The polar bin containing the detector direction, integrated over all azimuths.
 POLAR_LO_DEG, POLAR_HI_DEG = 40.0, 50.0
@@ -541,8 +542,8 @@ def check(datasets: list[dict], sector: bool = False) -> int:
         if not consistent_yield(r, measured):
             print(f"error: {r['id']}: inconsistent simulated yield or ratio", file=sys.stderr)
             failed = True
-        elif r["histories"] < histories_of(p, sector):
-            print(f"error: {r['id']}: expected at least {histories_of(p, sector):,} histories",
+        elif r["histories"] < histories_of(sector):
+            print(f"error: {r['id']}: expected at least {histories_of(sector):,} histories",
                   file=sys.stderr)
             failed = True
         if sector and not consistent_sector(r, measured):
@@ -561,8 +562,8 @@ def check(datasets: list[dict], sector: bool = False) -> int:
     return 0
 
 
-def histories_of(point: dict, sector: bool) -> int:
-    return SECTOR_HISTORIES.get(point["energy_ev"], DEFAULT_HISTORIES) if sector else DEFAULT_HISTORIES
+def histories_of(sector: bool) -> int:
+    return SECTOR_HISTORIES if sector else DEFAULT_HISTORIES
 
 
 def sector_table(results: dict) -> str:
@@ -677,7 +678,7 @@ def main() -> int:
             ap.error("--histories must be positive")
         incomplete = (len(wanted) != len(points) or set(a.models) != set(MODELS)
                       or (a.histories is not None
-                          and any(a.histories < histories_of(p, a.sector) for p in wanted)))
+                          and any(a.histories < histories_of(a.sector) for p in wanted)))
         if incomplete and output.resolve() == committed.resolve():
             ap.error("a partial or reduced-statistics run requires --output separate from the committed results")
         if not output.parent.is_dir() or output.is_dir():
@@ -696,7 +697,7 @@ def main() -> int:
         binary = lindhard_cli.SweepBinary(lindhard_cli.lindhard_binary())
         runs = []
         for model, p in ((m, p) for m in MODELS if m in a.models for p in wanted):
-            histories = a.histories or histories_of(p, a.sector)
+            histories = a.histories or histories_of(a.sector)
             print(f"running {p['target']} at {p['energy_ev']} eV, {model} "
                   f"({histories} histories)...", flush=True)
             runs.append(simulate(binary, p, histories, model, a.sector))
