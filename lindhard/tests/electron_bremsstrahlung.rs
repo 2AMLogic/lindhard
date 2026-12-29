@@ -1009,3 +1009,48 @@ fn an_element_of_zero_fraction_changes_no_photon() {
     };
     assert_eq!(run(diluted), run(silicon()));
 }
+
+/// The Elwert option: its name in the metadata, a closed energy balance with
+/// null collisions in the run, more radiated energy than the Born spectrum,
+/// and reports that do not depend on the thread count.
+#[test]
+fn elwert_runs_close_the_energy_balance_at_any_thread_count() {
+    let table = PhotonTable::standard();
+    let born = with_brems(transport(slab(2699.0e3)), CUTOFF, &table);
+    let elwert = transport(slab(2699.0e3))
+        .with_bremsstrahlung(KramersBrems::new(CUTOFF).unwrap().with_elwert(), &table)
+        .unwrap();
+    assert_eq!(elwert.bremsstrahlung().unwrap().model, "elwert-born");
+    let one = run(&elwert, E0, 1);
+    assert_eq!(run(&elwert, E0, 8), one);
+    assert!(one.budget.relative_imbalance < 1e-9);
+    let born = run(&born, E0, 2);
+    assert!(one.budget.bremsstrahlung_ev > born.budget.bremsstrahlung_ev);
+}
+
+/// The Elwert integral against ESTAR (code output: a consistency check).
+#[test]
+fn elwert_energy_integral_against_estar() {
+    let fixture: Fixture =
+        toml::from_str(include_str!("data/estar_radiative_stopping.toml")).unwrap();
+    let model = KramersBrems::new(1000.0).unwrap().with_elwert();
+    for element in &fixture.element {
+        let weight = lindhard::elements::element(element.z)
+            .unwrap()
+            .atomic_weight;
+        let atoms_per_g = lindhard::constants::AVOGADRO / weight;
+        for row in &element.rows {
+            let ours = model.energy_cross_section_at(element.z, row.energy_ev)
+                * 1.0e-24
+                * atoms_per_g
+                * 1.0e-6;
+            let ratio = ours / row.radiative_stopping_mev_cm2_g;
+            println!(
+                "{} {} keV: {ratio:.3}",
+                element.symbol,
+                row.energy_ev / 1.0e3
+            );
+            assert!(ratio > 0.9 && ratio < 2.5, "{ratio}");
+        }
+    }
+}

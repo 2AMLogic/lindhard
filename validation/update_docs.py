@@ -1059,28 +1059,37 @@ def level3_backscatter() -> str:
 
 def level3_bremsstrahlung() -> str:
     """The thick-target bremsstrahlung yield of Al (#566), from
-    validation/experiments/bremsstrahlung_results.json: the energy that escapes
-    in the detector bin against the measured energy yield per steradian. The
-    reproduction tolerance is discussed in the prose after the block and never
-    asserted here."""
+    validation/experiments/bremsstrahlung_results.json: the energy yield averaged
+    over the polar ring against the measured energy yield at a single azimuth.
+    Report numerical ratios with the angular comparison still open."""
     if not BREMS_RESULTS.exists():
         return "No committed results yet: run `validation/experiments/bremsstrahlung.py --run`."
     results = bremsstrahlung.load_results()
     runs = results["runs"]
-    ratios = [run["ratio"] for run in runs]
+    ranges = []
+    for model in bremsstrahlung.MODELS:
+        ratios = [run["ratio"] for run in runs if run["brems_model"] == model]
+        inside = sum(abs(r - 1.0) <= bremsstrahlung.REPRODUCTION_TOLERANCE for r in ratios)
+        ranges.append(
+            f"`{model}` ring-average yields range from {min(ratios):.2f} to {max(ratios):.2f} of the "
+            f"measured yields ({inside} of {len(ratios)} ratios within "
+            f"{bremsstrahlung.REPRODUCTION_TOLERANCE:.0%} of unity)"
+        )
     return (
         bremsstrahlung.table(results, bremsstrahlung.load_datasets())
         + "\n\nEnergy of the bremsstrahlung photons leaving the front face per incident "
-        "electron and per steradian at 45 degrees from the surface normal (beam at 45 "
-        "degrees), over the photon-energy window less its excluded intervals. The "
+        "electron and per steradian, averaged over the 40 to 50 degree polar ring at "
+        "all azimuths (0.774 sr), over the photon-energy window less its excluded "
+        "intervals. The measurement covers a 0.00335 sr detector at one azimuth. The "
         "approximate counting uncertainty is 1/√N for N accepted photons, assuming "
         "independent Poisson arrivals of equal energy. It omits the spread in photon "
         "energies and correlations within a history. Per-run values: "
         "`validation/experiments/bremsstrahlung_results.json`; datasets: "
         "`validation/data/bremsstrahlung/`; provenance: "
         "[`data-provenance.md`](data-provenance.md)."
-        f"\n\n**Result.** With lindhard `{runs[0]['version']}`, the simulated yields "
-        f"range from {min(ratios):.2f} to {max(ratios):.2f} of the measured yields."
+        f"\n\n**Result.** With lindhard `{runs[0]['version']}`, the "
+        + " and the ".join(ranges) + ". The angular bias in the escaped energy is "
+        "unquantified, so the Al detector comparison remains open."
     )
 
 

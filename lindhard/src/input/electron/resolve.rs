@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::schema::BremsCoulomb;
 use crate::electron::beam::{BeamProfile, BeamSpread};
 use crate::electron::boundary::{BandModel, BandStructure};
 use crate::electron::data::{OpticalElf, Subshell, SubshellBindingTable};
@@ -686,9 +687,11 @@ impl ElectronInput {
                 spec.cutoff_ev
             ));
         }
-        Ok(Some(
-            KramersBrems::new(spec.cutoff_ev).map_err(|e| invalid(f, e.to_string()))?,
-        ))
+        let model = KramersBrems::new(spec.cutoff_ev).map_err(|e| invalid(f, e.to_string()))?;
+        Ok(Some(match spec.coulomb_correction {
+            BremsCoulomb::None => model,
+            BremsCoulomb::Elwert => model.with_elwert(),
+        }))
     }
 
     /// Validate `[run]`.

@@ -168,12 +168,12 @@ class DetectorEnergy(unittest.TestCase):
         self.assertEqual(bs.detector_yield({"joint_spectrum": cells}, point), (12122, 2))
 
     @staticmethod
-    def summary(histories: int) -> dict:
+    def summary(histories: int, model: str = "kramers-born") -> dict:
         return {
             "results": {"histories": histories},
             "run": {"threads": 1},
             "input": {"electron": {"bremsstrahlung": {"cutoff_ev": 2000}}},
-            "physics": {"transport": {"bremsstrahlung": {"model": "kramers-born"}}},
+            "physics": {"transport": {"bremsstrahlung": {"model": model}}},
             "software": {"git_describe": "fixture"},
         }
 
@@ -237,6 +237,54 @@ class DetectorEnergy(unittest.TestCase):
             self.assertEqual(exit.exception.code, 2)
             self.assertIn("100 histories", err.getvalue())
             self.assertFalse((bs.RUNS / bs.run_id(point) / "out" / bs.SUMMARY).exists())
+
+    def test_unexpected_model_is_rejected_before_publication(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        binary = bs.lindhard_cli.SweepBinary(Path(sys.executable))
+        for model, wrong_model in [("kramers-born", "elwert-born"), ("elwert-born", "kramers-born")]:
+            with self.subTest(model=model):
+                def invoke(_, args):
+                    (Path(args[3]) / bs.SUMMARY).write_text(json.dumps(self.summary(100, wrong_model)))
+                    return subprocess.CompletedProcess(args, 0)
+
+                with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp)):
+                    with (patch.object(bs.lindhard_cli, "invoke", side_effect=invoke),
+                          redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as exit):
+                        bs.simulate(binary, point, 100, model)
+                    self.assertEqual(exit.exception.code, 2)
+                    self.assertIn(model, err.getvalue())
+                    self.assertIn(wrong_model, err.getvalue())
+                    workdir = bs.RUNS / bs.run_id(point, model)
+                    self.assertFalse((workdir / "out" / bs.SUMMARY).exists())
+                    self.assertFalse((workdir / bs.lindhard_cli.MANIFEST_NAME).exists())
+
+    def test_cached_summary_with_wrong_model_is_rerun(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        binary = bs.lindhard_cli.SweepBinary(Path(sys.executable))
+        model = "elwert-born"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp)):
+            workdir = bs.RUNS / bs.run_id(point, model)
+
+            # Simulate a completed cache written before model validation existed.
+            def launch(inp, out):
+                (out / bs.SUMMARY).write_text(json.dumps(self.summary(100)))
+
+            bs.lindhard_cli.run_dir(
+                workdir, bs.input_toml(point, 100, model), launch, bs.SUMMARY,
+                lambda path: json.loads(path.read_text()), workdir.name,
+                binary_id=binary.sha256, data_files=[bs.optical_elf(point)],
+            )
+
+            def invoke(_, args):
+                (Path(args[3]) / bs.SUMMARY).write_text(json.dumps(self.summary(100, model)))
+                return subprocess.CompletedProcess(args, 0)
+
+            with patch.object(bs.lindhard_cli, "invoke", side_effect=invoke) as run:
+                self.assertEqual(bs.simulate(binary, point, 100, model)["brems_model"], model)
+                run.assert_called_once()
+                # A valid replacement is reusable under the same request.
+                self.assertEqual(bs.simulate(binary, point, 100, model)["brems_model"], model)
+                run.assert_called_once()
 
     def test_fresh_summary_removes_a_stale_photon_csv(self):
         point = bs.runnable_points(bs.load_datasets())[0]
@@ -315,6 +363,10 @@ class Inputs(unittest.TestCase):
         self.assertIn('substrate = "Al"', text)
         self.assertIn("al_elf_hagemann1975.toml", text)
         self.assertEqual(bs.run_id(point), "al_25kev")
+        self.assertNotIn("coulomb_correction", text)
+        elwert = bs.input_toml(point, 123, "elwert-born")
+        self.assertIn('cutoff_ev = 2000.0\ncoulomb_correction = "elwert"\n', elwert)
+        self.assertEqual(bs.run_id(point, "elwert-born"), "al_25kev_elwert")
 
     def test_energy_bins_align_with_the_excluded_intervals(self):
         for point in bs.runnable_points(bs.load_datasets()):
@@ -337,11 +389,11 @@ class Results(unittest.TestCase):
         datasets = bs.load_datasets()
         self.assertEqual(bs.check(datasets), 0)
         runs = bs.load_results()["runs"]
-        self.assertEqual(len(runs), len(bs.runnable_points(datasets)))
+        self.assertEqual(len(runs), len(bs.MODELS) * len(bs.runnable_points(datasets)))
         for r in runs:
             self.assertAlmostEqual(r["ratio"], r["simulated_energy_kev_per_sr_electron"] / r["measured_energy_kev_per_sr_electron"], places=12)
             self.assertEqual(r["cutoff_ev"], r["window_kev"][0] * 1000.0)
-            self.assertEqual(r["brems_model"], "kramers-born")
+            self.assertIn(r["brems_model"], bs.MODELS)
             point = next(p for p in bs.runnable_points(datasets) if (p["target"], p["energy_ev"]) == (r["target"], r["energy_ev"]))
             self.assertEqual(r.get("exclude_kev") or [], point.get("exclude_kev") or [])
             # What the detector accepts is part of what escapes, which is part
@@ -359,6 +411,7 @@ class Results(unittest.TestCase):
                 (["--energies", "5000"], "requires --output"),
                 (["--energies", "5000", "--output", str(published)], "requires --output"),
                 (["--histories", "500000"], "requires --output"),
+                (["--models", "elwert-born"], "requires --output"),
             ]
             for args, message in selections:
                 with self.subTest(args=args):
@@ -374,7 +427,7 @@ class Results(unittest.TestCase):
 
     def test_partial_results_write_only_to_the_requested_path(self):
         original = bs.RESULTS.read_bytes()
-        row = json.loads(original)["runs"][0]
+        rows = [r for r in json.loads(original)["runs"] if r["energy_ev"] == 5000]
         with tempfile.TemporaryDirectory() as tmp:
             published = Path(tmp) / "results.json"
             published.write_bytes(original)
@@ -382,12 +435,47 @@ class Results(unittest.TestCase):
             args = ["bremsstrahlung.py", "--run", "--energies", "5000", "--output", str(scratch)]
             with (patch.object(bs, "RESULTS", published), patch.object(sys, "argv", args),
                   patch.object(bs.lindhard_cli, "lindhard_binary", return_value=Path(sys.executable)),
-                  patch.object(bs, "simulate", return_value=row) as simulate, redirect_stdout(io.StringIO())):
+                  patch.object(bs, "simulate", side_effect=rows) as simulate, redirect_stdout(io.StringIO())):
                 self.assertEqual(bs.main(), 0)
-            simulate.assert_called_once()
+            self.assertEqual(simulate.call_count, len(bs.MODELS))
             self.assertEqual(simulate.call_args.args[1]["energy_ev"], 5000)
             self.assertEqual(published.read_bytes(), original)
-            self.assertEqual(json.loads(scratch.read_text())["runs"], [row])
+            result = json.loads(scratch.read_text())
+            self.assertEqual(result["runs"], rows)
+            for model in bs.MODELS:
+                self.assertIn(model, result["physics"])
+
+    def test_single_model_export_describes_only_that_model(self):
+        rows = [r for r in bs.load_results()["runs"] if r["energy_ev"] == 5000]
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp) / "partial.json"
+            for row in rows:
+                model = row["brems_model"]
+                with self.subTest(model=model):
+                    args = ["bremsstrahlung.py", "--run", "--energies", "5000",
+                            "--models", model, "--output", str(scratch)]
+                    with (patch.object(sys, "argv", args),
+                          patch.object(bs.lindhard_cli, "lindhard_binary", return_value=Path(sys.executable)),
+                          patch.object(bs, "simulate", return_value=row) as simulate, redirect_stdout(io.StringIO())):
+                        self.assertEqual(bs.main(), 0)
+                    simulate.assert_called_once()
+                    self.assertEqual(simulate.call_args.args[3], model)
+                    result = json.loads(scratch.read_text())
+                    self.assertEqual(result["runs"], [row])
+                    self.assertIn(model, result["physics"])
+                    for other in set(bs.MODELS) - {model}:
+                        self.assertNotIn(other, result["physics"])
+
+    def test_swapped_models_fail_the_results_check(self):
+        datasets = bs.load_datasets()
+        data = bs.load_results()
+        born, elwert = [r for r in data["runs"] if r["energy_ev"] == 5000]
+        born["brems_model"], elwert["brems_model"] = elwert["brems_model"], born["brems_model"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RESULTS", Path(tmp) / "results.json"):
+            bs.RESULTS.write_text(json.dumps(data))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(bs.check(datasets), 1)
+            self.assertIn("expected run ID", err.getvalue())
 
     def test_a_result_without_a_dataset_point_is_rejected(self):
         data = bs.load_results()
@@ -481,6 +569,7 @@ class Results(unittest.TestCase):
                 (0, "histories", 0),
                 (0, "escaped_energy_ev_in_window", -1),
                 (0, "polar_solid_angle_sr", 0.0),
+                (0, "id", "al_5kev_elwert"),
             ]:
                 data = json.loads(original.read_text())
                 data["runs"][index][key] = value

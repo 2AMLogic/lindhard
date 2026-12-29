@@ -1117,6 +1117,7 @@ polar_bins = 18
 | Key | Default | Meaning |
 |---|---|---|
 | `cutoff_ev` | 1000 | Photons below this energy, eV, are not generated and their energy stays with the electron; at least 1000, the lowest energy of the photon interaction table |
+| `coulomb_correction` | `"none"` | `"elwert"` multiplies the spectrum by the Elwert factor, an approximate Coulomb correction that raises the radiated energy; the run records the model as `elwert-born`. The sampler then draws at a majorant rate with null collisions, which count toward the event cap |
 
 The generation of a photon by an electron above the cutoff is a competing event
 of its free flight, at the rate of the Kramers spectrum of the elements of its layer (the nonrelativistic
@@ -1130,7 +1131,7 @@ path order: an electron that falls below its stopping threshold stops at the
 point of that emission. Each photon takes its energy from the electron:
 `results.budget.bremsstrahlung_ev` is their energy and `results.photons`
 splits it into what left the target and the photon-borne deposits. The
-summary records the model (`kramers-born`), the cutoff and the photon table
+summary records the model (`kramers-born` or `elwert-born`), the cutoff and the photon table
 under `physics.transport.bremsstrahlung`, and the models under
 `physics.models`. Emission requires an electron energy in the material above
 the photon cutoff. The step barrier adds the material's inner potential to the

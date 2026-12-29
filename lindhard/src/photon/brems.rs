@@ -31,10 +31,11 @@
 //!   **117**, 677 (1998), arXiv:astro-ph/9802096v2 (**read**): eq. (34)
 //!   writes the nonrelativistic Born Gaunt factor with the Elwert factor
 //!   `f_E = (η_f/η_i) [1 − exp(−2πη_i)] / [1 − exp(−2πη_f)]`, `η² = Z² Ry/ε`
-//!   (eq. 26), and limits the approximation to weak Coulomb distortion
-//!   (`γ² = Z² Ry / kT ≤ 10⁻¹`).
-//! * The Elwert factor is **not applied**. It would raise the energy integral
-//!   of the spectrum by a further 12 to 39 % at 10 to 50 keV (least for C at
+//!   (eq. 26).
+//! * The Elwert factor is applied only on request
+//!   ([`KramersBrems::with_elwert`], "Elwert factor" below); the default is
+//!   the Born spectrum. It raises the energy integral
+//!   of the spectrum by 12 to 39 % at 10 to 50 keV (least for C at
 //!   50 keV, most for W at 10 keV): it enhances the tip, where the final
 //!   electron is slow. Against the radiative stopping power of NIST ESTAR
 //!   (the Seltzer-Berger spectrum, electron-nucleus and electron-electron,
@@ -55,6 +56,36 @@
 //!   C. MacCallum, At. Data Nucl. Data Tables **20**, 175 (1977);
 //!   S. M. Seltzer and M. J. Berger, At. Data Nucl. Data Tables **35**, 345
 //!   (1986)) are **not read and not used**.
+//!
+//! # Elwert factor
+//!
+//! [`KramersBrems::with_elwert`] multiplies the spectrum of element `Z` by
+//! the Elwert factor (Nozawa et al. 1998, eqs. (26) and (34), **read**),
+//!
+//! ```text
+//! f_E = h(2πη_f) / h(2πη_i),   h(x) = x / (1 − e^−x),
+//! η_i = Z √(Ry/T),   η_f = Z √(Ry/(T − k))
+//! ```
+//!
+//! It is off by default. With it, the Al thick-target ring-average yields at
+//! 5 to 25 keV are 0.88 to 0.97 of the single-detector measurement. The
+//! angular bias of that comparison is unquantified, leaving the detector
+//! comparison open (`docs/validation.md`). The factor gives a finite cross
+//! section at the tip `k → T`. Nothing in it is fitted. The paper's accuracy
+//! estimate at `γ² = Z² Ry/(k_B T_plasma) ≤ 0.1` (eq. (32), §§3–4) is for
+//! thermally averaged hydrogen and helium at photon energies near
+//! `k_B T_plasma`. In Al, `η_i²` and `η_f²` depend on the electron energies
+//! before and after each emission. The accuracy of the monoenergetic Al
+//! spectrum remains open.
+//!
+//! `h` increases and `h(x)/x` decreases, so with `s = √(1 − k/T)` and
+//! `η_f = η_i/s` the factor lies in `[1, 1/s]` for every `Z`. The sampler uses
+//! that bound: its rate is that of the majorant
+//! `M(T) = artanh(s_c)/s_c ≥ f_E artanh(s)` on `[cutoff, T)`
+//! (`s_c = √(1 − cutoff/T)`), and a proposed event is kept with probability
+//! `f_E artanh(s) / M(T)`. A rejected event is a null collision: no photon,
+//! no energy loss. Thinning a Poisson process this way is exact and needs no
+//! per-element table.
 //!
 //! # What is left out
 //!
@@ -143,6 +174,7 @@ pub enum BremsError {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KramersBrems {
     cutoff_ev: f64,
+    elwert: bool,
 }
 
 impl KramersBrems {
@@ -150,9 +182,28 @@ impl KramersBrems {
     /// positive).
     pub fn new(cutoff_ev: f64) -> Result<Self, BremsError> {
         if cutoff_ev.is_finite() && cutoff_ev > 0.0 {
-            Ok(Self { cutoff_ev })
+            Ok(Self {
+                cutoff_ev,
+                elwert: false,
+            })
         } else {
             Err(BremsError::Cutoff { cutoff_ev })
+        }
+    }
+
+    /// The same spectrum multiplied by the Elwert factor (module docs,
+    /// "Elwert factor").
+    pub fn with_elwert(mut self) -> Self {
+        self.elwert = true;
+        self
+    }
+
+    /// The model's name in run metadata: `"kramers-born"` or `"elwert-born"`.
+    pub fn name(&self) -> &'static str {
+        if self.elwert {
+            "elwert-born"
+        } else {
+            "kramers-born"
         }
     }
 
@@ -170,7 +221,12 @@ impl KramersBrems {
             return 0.0;
         }
         let y = k_ev / t_ev;
-        KRAMERS_M2_EV * f64::from(z).powi(2) * kramers_log(y) / (t_ev * k_ev) / BARN_M2
+        let log = if self.elwert {
+            elwert_log(z, t_ev, y)
+        } else {
+            kramers_log(y)
+        };
+        KRAMERS_M2_EV * f64::from(z).powi(2) * log / (t_ev * k_ev) / BARN_M2
     }
 
     /// `∫_{cutoff}^{t} dσ/dk dk` of element `z`: the cross section for
@@ -180,11 +236,51 @@ impl KramersBrems {
             return 0.0;
         }
         let u = (t_ev / self.cutoff_ev).ln();
-        KRAMERS_M2_EV * f64::from(z).powi(2) * shape_integral(u) / t_ev / BARN_M2
+        let shape = if self.elwert {
+            // In `ln y = −v²`, which removes the square root at the tip.
+            simpson(
+                |v| 2.0 * v * elwert_log(z, t_ev, (-v * v).exp()),
+                0.0,
+                u.sqrt(),
+                QUADRATURE_STEPS,
+            )
+        } else {
+            shape_integral(u)
+        };
+        KRAMERS_M2_EV * f64::from(z).powi(2) * shape / t_ev / BARN_M2
     }
 
-    /// `∫₀^{t} k dσ/dk dk` of element `z` over the whole spectrum (below the
-    /// cutoff included), barns·eV: `k` times it, summed over the elements of
+    /// `∫₀^{t} k dσ/dk dk` of element `z` at electron energy `t_ev` over the
+    /// whole spectrum, barns·eV: [`Self::energy_cross_section`] for the Born
+    /// spectrum, a quadrature with the Elwert factor (0 for a `t_ev` that is
+    /// not finite and positive).
+    pub fn energy_cross_section_at(&self, z: u8, t_ev: f64) -> f64 {
+        if !(t_ev.is_finite() && t_ev > 0.0) {
+            return 0.0;
+        }
+        if !self.elwert {
+            return self.energy_cross_section(z);
+        }
+        // `∫₀¹ f_E artanh √(1 − y) dy` with `y = sin² θ`.
+        let integral = simpson(
+            |theta| {
+                let (sin, cos) = theta.sin_cos();
+                if sin <= 0.0 {
+                    0.0
+                } else {
+                    2.0 * sin * cos * elwert_log(z, t_ev, sin * sin)
+                }
+            },
+            0.0,
+            std::f64::consts::FRAC_PI_2,
+            QUADRATURE_STEPS,
+        );
+        KRAMERS_M2_EV * f64::from(z).powi(2) * integral / BARN_M2
+    }
+
+    /// `∫₀^{t} k dσ/dk dk` of element `z` over the whole **Born** spectrum
+    /// (below the cutoff included; the Elwert factor is not in it, see
+    /// [`Self::energy_cross_section_at`]), barns·eV: `k` times it, summed over the elements of
     /// a material, is the radiative stopping power per atom density.
     pub fn energy_cross_section(&self, z: u8) -> f64 {
         KRAMERS_M2_EV * f64::from(z).powi(2) / BARN_M2
@@ -201,6 +297,35 @@ fn kramers_log(y: f64) -> f64 {
     } else {
         // `s` rounds to 1 for tiny `y`, where `atanh(s)` is infinite.
         s.ln_1p() - 0.5 * y.ln()
+    }
+}
+
+/// Panels of the Elwert quadratures (even).
+const QUADRATURE_STEPS: usize = 2000;
+
+fn simpson(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
+    let h = (b - a) / n as f64;
+    let mut sum = f(a) + f(b);
+    for i in 1..n {
+        sum += f(a + i as f64 * h) * if i % 2 == 1 { 4.0 } else { 2.0 };
+    }
+    sum * h / 3.0
+}
+
+/// Rydberg energy `α² m_e c² / 2`, eV.
+const RYDBERG_EV: f64 = 0.5 * FINE_STRUCTURE * FINE_STRUCTURE * MC2_EV;
+
+/// `f_E artanh √(1 − y)`: the log factor with the Elwert factor of element
+/// `z`, `0 < y <= 1`. At `y = 1` it is the finite limit `1 − e^{−2πη_i}`.
+fn elwert_log(z: u8, t_ev: f64, y: f64) -> f64 {
+    // `h(x) = x / (1 − e^−x)`.
+    let h = |x: f64| x / -(-x).exp_m1();
+    let a = std::f64::consts::TAU * f64::from(z) * (RYDBERG_EV / t_ev).sqrt();
+    let s = (1.0 - y).sqrt();
+    if s <= 0.0 {
+        -(-a).exp_m1()
+    } else {
+        kramers_log(y) * h(a / s) / h(a)
     }
 }
 
@@ -274,6 +399,12 @@ fn residual_table() -> &'static [f64] {
     })
 }
 
+/// `artanh(s_c)/s_c` with `s_c = √(1 − y_c)`, `0 < y_c < 1`: the largest
+/// `artanh(√(1 − y)) / √(1 − y)` on `y >= y_c`.
+fn majorant(y_c: f64) -> f64 {
+    kramers_log(y_c) / (1.0 - y_c).sqrt()
+}
+
 /// A sampled bremsstrahlung photon: its energy and its direction of flight.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BremsPhotonSample {
@@ -286,26 +417,35 @@ pub struct BremsPhotonSample {
 /// The bremsstrahlung channel of one material: the [`KramersBrems`] spectrum
 /// summed over its elements, and the sampler of the photon.
 ///
-/// Every element has the same spectral shape in `y = k/T` (the cross sections
-/// differ only by `Z²`), so the material's rate is `Σ nᵢ Zᵢ²` times one
-/// function of `T`, and a sampled photon energy needs no element.
+/// In the Born spectrum every element has the same shape in `y = k/T` (the
+/// cross sections differ only by `Z²`), so the material's rate is `Σ nᵢ Zᵢ²`
+/// times one function of `T`, and a sampled photon energy needs no element.
+/// With the Elwert factor the majorant is still element-independent, and the
+/// element is drawn (by `nᵢ Zᵢ²`) to accept or reject the event.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BremsSampler {
     model: KramersBrems,
     /// `Σ nᵢ Zᵢ²` over the elements, m⁻³.
     z2_density: f64,
+    /// `(nᵢ Zᵢ², Zᵢ)` per element.
+    elements: Vec<(f64, u8)>,
 }
 
 impl BremsSampler {
     /// The channel of a material whose elements are `(number density in
     /// m⁻³, Z)`.
     pub fn new(model: KramersBrems, elements: &[(f64, u8)]) -> Result<Self, BremsError> {
-        let z2_density = elements
+        let elements: Vec<(f64, u8)> = elements
             .iter()
-            .map(|&(n, z)| n * f64::from(z).powi(2))
-            .sum::<f64>();
+            .map(|&(n, z)| (n * f64::from(z).powi(2), z))
+            .collect();
+        let z2_density = elements.iter().map(|e| e.0).sum::<f64>();
         if z2_density.is_finite() && z2_density > 0.0 {
-            Ok(Self { model, z2_density })
+            Ok(Self {
+                model,
+                z2_density,
+                elements,
+            })
         } else {
             Err(BremsError::NoElements)
         }
@@ -317,19 +457,27 @@ impl BremsSampler {
     }
 
     /// Inverse mean free path for generating a photon above the cutoff, 1/m
-    /// (0 at or below the cutoff energy, where nothing is generated).
+    /// (0 at or below the cutoff energy, where nothing is generated). With
+    /// the Elwert factor it is the rate of the majorant, which includes the
+    /// null collisions [`Self::sample`] rejects.
     pub fn rate_per_m(&self, t_ev: f64) -> f64 {
         if !(t_ev.is_finite() && t_ev > self.model.cutoff_ev) {
             return 0.0;
         }
         let u = (t_ev / self.model.cutoff_ev).ln();
-        KRAMERS_M2_EV * shape_integral(u) / t_ev * self.z2_density
+        let shape = if self.model.elwert {
+            majorant(self.model.cutoff_ev / t_ev) * u
+        } else {
+            shape_integral(u)
+        };
+        KRAMERS_M2_EV * shape / t_ev * self.z2_density
     }
 
     /// A photon of an electron of kinetic energy `t_ev` flying along
     /// `direction`: its energy from the spectrum on `[cutoff, t)` (inverse CDF
     /// in `ln y`, rejection on the log factor) and its direction from the
-    /// dipole pattern about `direction`. `None` at or below the cutoff.
+    /// dipole pattern about `direction`. `None` at or below the cutoff, and,
+    /// with the Elwert factor, for a null collision.
     ///
     /// The polar cosine is the exact inverse CDF of `(1 + μ²)/2`:
     /// `μ³ + 3μ = 8U − 4`, i.e. `μ = 2 sinh(asinh(4U − 2)/3)`; the azimuth is
@@ -344,11 +492,28 @@ impl BremsSampler {
         if !(t_ev.is_finite() && t_ev > cutoff) {
             return None;
         }
-        let log_max = kramers_log(cutoff / t_ev);
-        let y = loop {
+        let y = if self.model.elwert {
+            let mut x = uniform(rng) * self.z2_density;
+            let mut z = 0;
+            for &(weight, element) in &self.elements {
+                z = element;
+                if x < weight {
+                    break;
+                }
+                x -= weight;
+            }
             let y = (uniform(rng) * (cutoff / t_ev).ln()).exp();
-            if uniform(rng) * log_max <= kramers_log(y) {
-                break y;
+            if uniform(rng) * majorant(cutoff / t_ev) > elwert_log(z, t_ev, y) {
+                return None;
+            }
+            y
+        } else {
+            let log_max = kramers_log(cutoff / t_ev);
+            loop {
+                let y = (uniform(rng) * (cutoff / t_ev).ln()).exp();
+                if uniform(rng) * log_max <= kramers_log(y) {
+                    break y;
+                }
             }
         };
         let mu = 2.0 * ((4.0 * uniform(rng) - 2.0).asinh() / 3.0).sinh();
@@ -366,13 +531,24 @@ impl BremsSampler {
 mod tests {
     use super::*;
 
-    fn simpson(f: impl Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
-        let h = (b - a) / n as f64;
-        let mut s = f(a) + f(b);
-        for i in 1..n {
-            s += f(a + i as f64 * h) * if i % 2 == 1 { 4.0 } else { 2.0 };
+    struct Draws<'a>(&'a [u64]);
+
+    impl rand_core::TryRng for Draws<'_> {
+        type Error = std::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            unreachable!("uniform draws use u64 words")
         }
-        s * h / 3.0
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            let (&word, remaining) = self.0.split_first().expect("unexpected uniform draw");
+            self.0 = remaining;
+            Ok(word)
+        }
+
+        fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Self::Error> {
+            unreachable!("uniform draws use u64 words")
+        }
     }
 
     #[test]
@@ -480,28 +656,12 @@ mod tests {
     #[test]
     fn a_zero_draw_keeps_the_sample_below_the_electron_energy() {
         // Both the proposal and its rejection draw can be exactly zero.
-        struct Zeros;
-        impl rand_core::TryRng for Zeros {
-            type Error = std::convert::Infallible;
-
-            fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-                Ok(0)
-            }
-
-            fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-                Ok(0)
-            }
-
-            fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-                dst.fill(0);
-                Ok(())
-            }
-        }
-
         let model = KramersBrems::new(1000.0).unwrap();
         let sampler = BremsSampler::new(model, &[(1.0e28, 13)]).unwrap();
         for t in [model.cutoff_ev().next_up(), 25_000.0] {
-            let photon = sampler.sample(&mut Zeros, t, [1.0, 0.0, 0.0]).unwrap();
+            let photon = sampler
+                .sample(&mut Draws(&[0; 4]), t, [1.0, 0.0, 0.0])
+                .unwrap();
             assert!((model.cutoff_ev()..t).contains(&photon.energy_ev));
         }
     }
@@ -560,5 +720,109 @@ mod tests {
         let t = b.total_cross_section(14, 2.5e4);
         assert!(d.is_finite() && d > 0.0, "{d}");
         assert!(t.is_finite() && t > 0.0, "{t}");
+    }
+
+    #[test]
+    fn elwert_factor_lies_in_its_bound_and_is_finite_at_the_tip() {
+        for z in [1u8, 13, 74] {
+            for t in [2.0e3, 1.0e4, 5.0e4] {
+                for y in [1e-8, 0.1, 0.5, 0.9, 0.999_999] {
+                    let f = elwert_log(z, t, y) / kramers_log(y);
+                    let s = (1.0f64 - y).sqrt();
+                    assert!(
+                        f >= 1.0 - 1e-12 && f <= (1.0 + 1e-12) / s,
+                        "{z} {t} {y}: {f}"
+                    );
+                }
+                let (tip, near) = (elwert_log(z, t, 1.0), elwert_log(z, t, 1.0 - 1e-10));
+                assert!((near / tip - 1.0).abs() < 1e-3, "{tip} vs {near}");
+            }
+        }
+        // By hand for Al at 10 keV, k = 5 keV: eta = Z sqrt(Ry/E).
+        let born = KramersBrems::new(1000.0).unwrap();
+        let eta = |e: f64| 13.0 * (13.605_693 / e).sqrt();
+        let (a, b) = (eta(1.0e4), eta(5.0e3));
+        let tau = std::f64::consts::TAU;
+        let f = b / a * (1.0 - (-tau * a).exp()) / (1.0 - (-tau * b).exp());
+        let got = born
+            .with_elwert()
+            .differential_cross_section(13, 1.0e4, 5.0e3)
+            / born.differential_cross_section(13, 1.0e4, 5.0e3);
+        assert!((got / f - 1.0).abs() < 1e-6, "{got} vs {f}");
+    }
+
+    #[test]
+    fn elwert_draw_order_for_null_collision_and_emission() {
+        const QUARTER: u64 = 1 << 62;
+        const HALF: u64 = 1 << 63;
+        let cutoff = 1000.0;
+        let t = 25_000.0;
+        let model = KramersBrems::new(cutoff).unwrap().with_elwert();
+        // Equal n Z² weights. For the energy proposed by QUARTER, the
+        // acceptance probability is below 1/2 for H and above 1/2 for W.
+        let sampler = BremsSampler::new(model, &[(74.0_f64.powi(2), 1), (1.0, 74)]).unwrap();
+        let beam = [0.0, 0.0, 1.0];
+
+        let mut rejected = Draws(&[QUARTER, QUARTER, HALF]);
+        assert!(sampler.sample(&mut rejected, t, beam).is_none());
+        assert!(rejected.0.is_empty());
+
+        let mut accepted = Draws(&[3 * QUARTER, QUARTER, HALF, HALF, QUARTER]);
+        let photon = sampler.sample(&mut accepted, t, beam).unwrap();
+        assert!(accepted.0.is_empty());
+        let expected_ev = t * (cutoff / t).sqrt().sqrt();
+        assert!((photon.energy_ev / expected_ev - 1.0).abs() < 1e-12);
+        for (component, expected) in photon.direction.into_iter().zip([0.0, 1.0, 0.0]) {
+            assert!((component - expected).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn elwert_sampler_reproduces_rate_and_spectrum() {
+        let m = KramersBrems::new(1000.0).unwrap().with_elwert();
+        // Two elements, so the element draw is exercised.
+        let elements = [(1.0e28, 13u8), (1.0e27, 74u8)];
+        let s = BremsSampler::new(m, &elements).unwrap();
+        let mut rng = crate::rng::stream(11, 1);
+        let t = 2.5e4;
+        let n = 400_000u64;
+        let (mut kept, mut sum_k) = (0u64, 0.0);
+        for _ in 0..n {
+            if let Some(p) = s.sample(&mut rng, t, [1.0, 0.0, 0.0]) {
+                assert!(p.energy_ev >= 1000.0 && p.energy_ev < t);
+                kept += 1;
+                sum_k += p.energy_ev;
+            }
+        }
+        // The accepted rate is the integrated spectrum.
+        let rate: f64 = elements
+            .iter()
+            .map(|&(d, z)| d * m.total_cross_section(z, t) * BARN_M2)
+            .sum();
+        let p = rate / s.rate_per_m(t);
+        let fraction = kept as f64 / n as f64;
+        let sigma = (p * (1.0 - p) / n as f64).sqrt();
+        assert!((fraction - p).abs() < 5.0 * sigma, "{fraction} vs {p}");
+        // And the mean photon energy is that of the spectrum.
+        let moment = |power: i32| {
+            elements
+                .iter()
+                .map(|&(d, z)| {
+                    d * simpson(
+                        |k| k.powi(power) * m.differential_cross_section(z, t, k.min(t - 1e-6)),
+                        1000.0,
+                        t,
+                        200_000,
+                    )
+                })
+                .sum::<f64>()
+        };
+        let norm = moment(0);
+        let (mean, second) = (moment(1) / norm, moment(2) / norm);
+        let sigma = ((second - mean * mean) / kept as f64).sqrt();
+        let got = sum_k / kept as f64;
+        assert!((got - mean).abs() < 5.0 * sigma, "{got} vs {mean}");
+        let just_above = s.rate_per_m(1000.0_f64.next_up());
+        assert!(just_above.is_finite() && just_above > 0.0);
     }
 }

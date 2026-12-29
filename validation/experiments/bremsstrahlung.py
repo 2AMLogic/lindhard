@@ -11,6 +11,7 @@ Standard library only.
                                      against the dataset (exit 1 if one is
                                      missing or inconsistent)
     bremsstrahlung.py --run [--histories N] [--targets Al ...] [--energies E ...]
+                           [--models kramers-born elwert-born]
                            [--output PATH]
                                      run `lindhard` (LINDHARD_BIN or a release
                                      build) and write the results. A partial
@@ -22,21 +23,20 @@ Standard library only.
                                      update_docs.py splices into
                                      docs/validation.md
 
-The observable is the measured one: the energy of the bremsstrahlung photons
-that leave the front face of a thick target per incident electron and per
-steradian, in the direction of the detector (45 degrees from the surface
-normal, 90 degrees from a 45-degree incident beam), over a photon-energy window
-free of characteristic lines (the dataset's `window_kev`, less its
-`exclude_kev`). The generation cutoff is the window's lower edge. Scattering can
-reduce a photon's energy below that edge. The joint spectrum records the
-actual exit energy summed in each energy and polar bin. Sum the accepted
-bins at 40 to 50 degrees and divide by their solid angle.
+The simulated observable is the energy of the bremsstrahlung photons that
+leave the front face of a thick target per incident electron and per steradian,
+averaged over the 40 to 50 degree polar ring from the surface normal, over a
+photon-energy window free of characteristic lines (the dataset's `window_kev`,
+less its `exclude_kev`). The generation cutoff is the window's lower edge.
+Scattering can reduce a photon's energy below that edge. The joint spectrum
+records the actual exit energy summed in each energy and polar bin. Sum the
+accepted bins and divide by their solid angle (0.774 sr).
 
-The bin holds all azimuths about the surface normal (the polar spectrum does
-not resolve azimuth). Comparing it with a detector at one azimuth assumes that
-the escaping energy per steradian there equals the all-azimuth average; the
-photon-count check in `docs/validation.md` does not establish that for the
-summed energy at every beam energy.
+The measured observable is the yield at a single azimuth (45 degrees from the
+surface normal, 90 degrees from a 45-degree incident beam, 0.00335 sr detector
+solid angle). Comparing it with the polar-ring average assumes that the escaping
+energy per steradian there equals the all-azimuth average. The angular bias in
+the energy after photon transport has yet to be quantified.
 
 The 0.5 keV energy bins align with the window and the excluded intervals.
 The counting estimate is the inverse square root of the accepted photon
@@ -45,9 +45,9 @@ variation in photon energy and correlations within a history.
 
 Only targets with optical data in the tree can be run; today that is Al.
 
-The reproduction tolerance is reported, not gated: lindhard's yield is below
-it (see the table), which is the open gap of the issue. `--check` fails only
-on a missing or inconsistent result.
+The ratios of ring-average to measured yields are reported against the 25%
+tolerance. The detector-matched comparison and the two-element criterion remain
+open. `--check` fails only on a missing or inconsistent result.
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ RUNS = lindhard_cli.RUNS / "bremsstrahlung"
 TABLE_CACHE = RUNS / "table-cache"
 PROVENANCE = dataset_checks.PROVENANCE
 
-# The detector direction: the bin of the polar spectrum that is read.
+# The polar bin containing the detector direction, integrated over all azimuths.
 POLAR_LO_DEG, POLAR_HI_DEG = 40.0, 50.0
 # Width of the simulated photon energy histogram, eV: the excluded intervals
 # of the dataset are multiples of it, so its bins align with them.
@@ -85,6 +85,9 @@ OPTICAL_ELF = {"Al": "al_elf_hagemann1975.toml"}
 DENSITY_G_CM3 = {"Al": 2.6989}
 Z = {"Al": 13}
 DEFAULT_HISTORIES = 10_000_000
+# Spectral models run at every point, by the name the summary records: the Born
+# spectrum (the default) and the Born spectrum with the Elwert factor.
+MODELS = ["kramers-born", "elwert-born"]
 DEFAULT_ENERGIES_EV = [5000.0, 10_000.0, 15_000.0, 20_000.0, 25_000.0]
 TABLE_MAX_EV = 25_000.0
 SUMMARY = "electron_summary.json"
@@ -179,10 +182,11 @@ def optical_elf(point: dict) -> Path:
     return HERE.parent / "data" / "optical" / OPTICAL_ELF[point["target"]]
 
 
-def input_toml(point: dict, histories: int) -> str:
+def input_toml(point: dict, histories: int, model: str = MODELS[0]) -> str:
     target = point["target"]
     lo_kev = point["window_kev"][0]
-    elf = os.path.relpath(optical_elf(point), RUNS / run_id(point))
+    elf = os.path.relpath(optical_elf(point), RUNS / run_id(point, model))
+    correction = 'coulomb_correction = "elwert"\n' if model == "elwert-born" else ""
     return f"""# Generated by validation/experiments/bremsstrahlung.py; do not edit.
 # Thick-target bremsstrahlung of {point['energy_ev'] / 1000.0:g} keV electrons on
 # {target} at 45 degrees incidence, read at 45 degrees from the surface normal.
@@ -209,7 +213,7 @@ optical_elf = "{elf}"
 
 [electron.bremsstrahlung]
 cutoff_ev = {lo_kev * 1000.0!r}
-
+{correction}
 [electron.tally]
 escape_energy_bins = 10
 escape_polar_bins = 6
@@ -231,19 +235,20 @@ seed = 1
 """
 
 
-def run_id(point: dict) -> str:
-    return f"{point['target'].lower()}_{int(point['energy_ev']) // 1000}kev"
+def run_id(point: dict, model: str = MODELS[0]) -> str:
+    suffix = "_elwert" if model == "elwert-born" else ""
+    return f"{point['target'].lower()}_{int(point['energy_ev']) // 1000}kev{suffix}"
 
 
 def detector_yield(front: dict, point: dict) -> tuple[float, int]:
-    """Sum exit energies and counts in the detector's angular and energy window."""
+    """Sum exit energies and counts in the polar ring and detector energy window."""
     if "joint_spectrum" not in front:
         raise ValueError("missing joint photon spectrum; rerun with an updated lindhard binary")
     lo, hi = (edge * 1000.0 for edge in point["window_kev"])
     exclude = point.get("exclude_kev") or []
     energy = 0.0
     count = 0
-    # Both grids include every detector edge by construction. Binning.edge()
+    # Both grids include every tally-window edge by construction. Binning.edge()
     # and the radians-to-degrees conversion may round an edge by a few ulps.
     for cell in front["joint_spectrum"]:
         left, right = cell["polar_deg"]
@@ -268,8 +273,9 @@ def yield_per_sr(energy_ev: float, histories: int, omega: float) -> float:
     return energy_ev / histories / omega / 1000.0
 
 
-def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int) -> dict:
-    label = run_id(point)
+def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int,
+             model: str = MODELS[0]) -> dict:
+    label = run_id(point, model)
     workdir = RUNS / label
 
     def launch(inp: Path, out: Path) -> None:
@@ -289,7 +295,11 @@ def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int) -> d
             summary["software"]["git_describe"]
             summary["run"]["threads"]
             summary["input"]["electron"]["bremsstrahlung"]["cutoff_ev"]
-            summary["physics"]["transport"]["bremsstrahlung"]["model"]
+            actual_model = summary["physics"]["transport"]["bremsstrahlung"]["model"]
+            if actual_model != model:
+                print(f"warning: {label}: summary model {actual_model!r}, expected {model!r}",
+                      file=sys.stderr)
+                return None
             # The CLI omits the entire photon report when none were generated.
             photons = results.get("photons")
             if photons is not None:
@@ -302,7 +312,7 @@ def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int) -> d
         return summary
 
     summary, reused = lindhard_cli.run_dir(
-        workdir, input_toml(point, histories), launch, SUMMARY, read_summary,
+        workdir, input_toml(point, histories, model), launch, SUMMARY, read_summary,
         f"{label} ({histories} histories)", binary_id=binary.sha256, data_files=[optical_elf(point)],
     )
     if reused:
@@ -314,7 +324,7 @@ def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int) -> d
     simulated = yield_per_sr(energy_in_bin, histories, omega)
     measured = point["energy_kev_per_sr_electron"]
     return {
-        "id": run_id(point),
+        "id": label,
         "target": point["target"],
         "energy_ev": point["energy_ev"],
         "window_kev": point["window_kev"],
@@ -362,7 +372,7 @@ def consistent_yield(run: dict, measured: float) -> bool:
 
 
 def consistent_acceptance(run: dict) -> bool:
-    """The detector's energy and count describe the same photons: each lies in the
+    """The ring's energy and count describe the same photons: each lies in the
     window, and together they are part of what escaped, which is part of what
     was radiated."""
     energy = run.get("escaped_energy_ev_in_window")
@@ -393,7 +403,7 @@ def check(datasets: list[dict]) -> int:
         return 1
     results = load_results()
     runs = results["runs"]
-    have = {(r["target"], r["energy_ev"]): r for r in runs}
+    have = {(r["target"], r["energy_ev"], r.get("brems_model")): r for r in runs}
     if len(have) != len(runs):
         print("error: duplicate bremsstrahlung run", file=sys.stderr)
         return 1
@@ -410,13 +420,20 @@ def check(datasets: list[dict]) -> int:
         return 1
     failed = False
     points = runnable_points(datasets)
-    for target, energy_ev in sorted(set(have) - {(p["target"], p["energy_ev"]) for p in points}):
-        print(f"error: unexpected result for {target} at {energy_ev} eV", file=sys.stderr)
+    expected = {(p["target"], p["energy_ev"], m) for p in points for m in MODELS}
+    for target, energy_ev, model in sorted(set(have) - expected, key=str):
+        print(f"error: unexpected result for {target} at {energy_ev} eV ({model})", file=sys.stderr)
         failed = True
-    for p in points:
-        r = have.get((p["target"], p["energy_ev"]))
+    for p, model in ((p, m) for m in MODELS for p in points):
+        r = have.get((p["target"], p["energy_ev"], model))
         if r is None:
-            print(f"error: no result for {p['target']} at {p['energy_ev']} eV", file=sys.stderr)
+            print(f"error: no result for {p['target']} at {p['energy_ev']} eV ({model})",
+                  file=sys.stderr)
+            failed = True
+            continue
+        expected_id = run_id(p, model)
+        if r.get("id") != expected_id:
+            print(f"error: {r.get('id')!r}: expected run ID {expected_id!r} for {model}", file=sys.stderr)
             failed = True
             continue
         count = r.get("accepted_photons")
@@ -459,14 +476,14 @@ def check(datasets: list[dict]) -> int:
 
 def table(results: dict, datasets: list[dict]) -> str:
     lines = [
-        "| Target | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard | Ratio | Histories | Accepted photons | Approx. counting uncertainty |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Target | Spectrum | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard (ring average) | Ring / measured | Histories | Accepted photons | Approx. counting uncertainty |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in results["runs"]:
         uncertainty = r["counting_unc_rel"]
         label = f"{uncertainty * 100:.0f}%" if uncertainty is not None else "—"
         lines.append(
-            f"| {r['target']} | {r['energy_ev'] / 1000.0:g} | {energy_window_text(r)} "
+            f"| {r['target']} | {r['brems_model']} | {r['energy_ev'] / 1000.0:g} | {energy_window_text(r)} "
             f"| {r['measured_energy_kev_per_sr_electron']:.3g} ± {r['measured_unc_rel'] * 100:.0f}% "
             f"| {r['simulated_energy_kev_per_sr_electron']:.3g} "
             f"| {r['ratio']:.2f} | {r['histories']:,} | {r['accepted_photons']} | {label} |"
@@ -475,8 +492,10 @@ def table(results: dict, datasets: list[dict]) -> str:
 
 
 def write_results(path: Path, runs: list[dict]) -> dict:
+    models = {r["brems_model"] for r in runs}
+    spectra = " and ".join(model for model in MODELS if model in models)
     result = {
-        "experiment": "thick-target bremsstrahlung yield at 90 degrees from a 45-degree electron beam (issue #566)",
+        "experiment": "thick-target bremsstrahlung ring-average yield compared with a detector at 90 degrees from a 45-degree electron beam (issue #566)",
         "observable": (
             "energy of bremsstrahlung photons leaving the front face per incident electron and "
             f"per steradian in the {POLAR_LO_DEG:g} to {POLAR_HI_DEG:g} degree bin from the surface "
@@ -488,7 +507,7 @@ def write_results(path: Path, runs: list[dict]) -> dict:
         ),
         "physics": (
             "salvat-dhfs elastic, penn-single-pole inelastic from the Hagemann (1975) optical ELF, "
-            "50 eV cutoff, transparent faces, no secondaries; kramers-born bremsstrahlung with the "
+            f"50 eV cutoff, transparent faces, no secondaries; {spectra} bremsstrahlung with the "
             "dipole emission pattern, photons followed with photon::PhotonTransport"
         ),
         "reproduction_tolerance": REPRODUCTION_TOLERANCE,
@@ -517,6 +536,7 @@ def main() -> int:
     ap.add_argument("--histories", type=int, default=DEFAULT_HISTORIES)
     ap.add_argument("--targets", nargs="+")
     ap.add_argument("--energies", nargs="+", type=float)
+    ap.add_argument("--models", nargs="+", choices=MODELS, default=MODELS)
     ap.add_argument("--output", type=Path, help="results destination for --run")
     a = ap.parse_args()
     if not (a.datasets or a.check or a.run or a.markdown):
@@ -537,7 +557,8 @@ def main() -> int:
             ap.error("no runnable points match the selection")
         if a.histories < 1:
             ap.error("--histories must be positive")
-        incomplete = len(wanted) != len(points) or a.histories < DEFAULT_HISTORIES
+        incomplete = (len(wanted) != len(points) or set(a.models) != set(MODELS)
+                      or a.histories < DEFAULT_HISTORIES)
         if incomplete and output.resolve() == RESULTS.resolve():
             ap.error("a partial or reduced-statistics run requires --output separate from the committed results")
         if not output.parent.is_dir() or output.is_dir():
@@ -555,9 +576,10 @@ def main() -> int:
     if a.run:
         binary = lindhard_cli.SweepBinary(lindhard_cli.lindhard_binary())
         runs = []
-        for p in wanted:
-            print(f"running {p['target']} at {p['energy_ev']} eV ({a.histories} histories)...", flush=True)
-            runs.append(simulate(binary, p, a.histories))
+        for model, p in ((m, p) for m in MODELS if m in a.models for p in wanted):
+            print(f"running {p['target']} at {p['energy_ev']} eV, {model} "
+                  f"({a.histories} histories)...", flush=True)
+            runs.append(simulate(binary, p, a.histories, model))
         results = write_results(output, runs)
         print(f"wrote {output}")
         print(table(results, datasets))
