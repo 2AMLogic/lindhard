@@ -16,6 +16,7 @@ mod exposure;
 mod result;
 mod run;
 mod spec;
+mod stopping_table;
 
 use pyo3::prelude::*;
 
@@ -36,6 +37,9 @@ fn _lindhard(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<spec::Tally>()?;
     m.add_class::<spec::Crystal>()?;
     m.add_class::<run::Run>()?;
+    m.add_class::<stopping_table::StoppingTable>()?;
+    m.add_class::<stopping_table::StoppingTableResult>()?;
+    m.add_class::<stopping_table::StoppingTableSeries>()?;
     m.add_class::<electron::ElectronRun>()?;
     m.add_class::<electron::ElectronRunResult>()?;
     m.add_function(wrap_pyfunction!(damage::read_damage_export, m)?)?;

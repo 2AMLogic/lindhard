@@ -24,7 +24,7 @@ use lindhard::ion::stopping::bragg::{bragg_cross_section_per_atom, NoCorrection}
 use lindhard::ion::stopping::Ion;
 use lindhard::material::{Material, MaterialSpec};
 use lindhard::units::J_PER_EV;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::output::csv_field;
@@ -47,7 +47,7 @@ pub struct StoppingTableArgs {
 }
 
 /// One projectile of the batch.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IonSpec {
     /// Element symbol.
@@ -58,7 +58,7 @@ pub struct IonSpec {
 
 /// `[physics]` of a stopping-table input: the model choices of `run`'s
 /// `[physics]` that a stopping table depends on, with the same defaults.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhysicsOpts {
     /// Screening function (nuclear stopping).
@@ -72,7 +72,7 @@ pub struct PhysicsOpts {
 }
 
 /// Spacing of a generated energy grid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Scale {
     /// Constant ratio between points.
@@ -83,7 +83,7 @@ pub enum Scale {
 }
 
 /// `[energy]`: an explicit list, or a generated grid.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnergySpec {
     /// Explicit energies, eV, strictly ascending.
@@ -163,7 +163,7 @@ impl EnergySpec {
 }
 
 /// `[range]`: the CSDA range column.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct RangeSpec {
     /// Write the range column. Default `true`.
@@ -185,7 +185,7 @@ impl Default for RangeSpec {
 }
 
 /// Unit of the stopping columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 pub enum StoppingUnit {
     /// Linear stopping power, eV/nm.
     #[default]
@@ -235,7 +235,7 @@ impl StoppingUnit {
 }
 
 /// Unit of the range column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 pub enum RangeUnit {
     /// Nanometres.
     #[default]
@@ -275,7 +275,7 @@ impl RangeUnit {
 }
 
 /// `[units]`: the units of the output columns.
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct UnitsSpec {
     /// Stopping columns. Default `"eV/nm"`.
@@ -285,7 +285,7 @@ pub struct UnitsSpec {
 }
 
 /// A stopping-table input.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableInput {
     /// Projectiles: each is combined with every target.
@@ -316,6 +316,11 @@ impl TableInput {
     pub fn from_toml_str(text: &str) -> Result<Self> {
         toml::from_str(text).map_err(|e| anyhow!("{e}"))
     }
+
+    /// Serialize a CLI input document that can be read with [`Self::from_toml_str`].
+    pub fn to_toml_string(&self) -> Result<String> {
+        Ok(toml::to_string(self)?)
+    }
 }
 
 /// One energy of a table, SI.
@@ -329,6 +334,21 @@ pub struct Row {
     pub nuclear: f64,
     /// CSDA range, m (`None` with `range.enabled = false`).
     pub range_m: Option<f64>,
+}
+
+/// One output row, in the units requested by the input.
+#[derive(Debug, Serialize)]
+pub struct OutputRow {
+    /// Ion energy in eV.
+    pub energy_ev: f64,
+    /// Electronic contribution in the configured stopping unit.
+    pub electronic_stopping: f64,
+    /// Nuclear contribution in the configured stopping unit.
+    pub nuclear_stopping: f64,
+    /// Sum of both contributions, converted after addition in SI.
+    pub total_stopping: f64,
+    /// CSDA range in the configured range unit, if enabled.
+    pub csda_range: Option<f64>,
 }
 
 /// The table of one (ion, target) pair.
@@ -347,6 +367,26 @@ pub struct Table {
 impl Table {
     fn ion(&self) -> Ion {
         self.resolved.beam.ion
+    }
+
+    /// Projectile symbol used in the CSV and JSON.
+    pub fn ion_symbol(&self) -> &'static str {
+        element(self.ion().z()).map_or("?", |e| e.symbol)
+    }
+
+    /// Rows in the units used by the CSV, JSON and Python arrays.
+    pub fn output_rows(&self, units: UnitsSpec) -> impl Iterator<Item = OutputRow> + '_ {
+        let (rho, n) = densities(self);
+        self.rows.iter().map(move |r| {
+            let st = |s| units.stopping.from_si(s, n, rho);
+            OutputRow {
+                energy_ev: r.energy_ev,
+                electronic_stopping: st(r.electronic),
+                nuclear_stopping: st(r.nuclear),
+                total_stopping: st(r.electronic + r.nuclear),
+                csda_range: r.range_m.map(|m| units.range.from_si(m, rho)),
+            }
+        })
     }
 
     fn material(&self) -> &Material {
@@ -630,20 +670,13 @@ pub fn table_csv(tables: &[Table], units: &UnitsSpec) -> String {
          total_stopping [{su}],csda_range [{ru}]\n"
     );
     for t in tables {
-        let (rho, n) = densities(t);
-        let symbol = element(t.ion().z()).map_or("?", |e| e.symbol);
-        for r in &t.rows {
-            let st = |x: f64| units.stopping.from_si(x, n, rho);
-            let range = r.range_m.map_or(String::new(), |m| {
-                format!("{:e}", units.range.from_si(m, rho))
-            });
+        let symbol = t.ion_symbol();
+        let target = csv_field(&t.target);
+        for r in t.output_rows(*units) {
+            let range = r.csda_range.map_or(String::new(), |v| format!("{v:e}"));
             s.push_str(&format!(
-                "{symbol},{},{:e},{:e},{:e},{:e},{range}\n",
-                csv_field(&t.target),
-                r.energy_ev,
-                st(r.electronic),
-                st(r.nuclear),
-                st(r.electronic + r.nuclear),
+                "{symbol},{target},{:e},{:e},{:e},{:e},{range}\n",
+                r.energy_ev, r.electronic_stopping, r.nuclear_stopping, r.total_stopping,
             ));
         }
     }
@@ -662,8 +695,6 @@ pub fn table_json(input: &TableInput, tables: &[Table]) -> Result<String> {
         .map(|t| {
             let (rho, n) = densities(t);
             let ion = t.ion();
-            let symbol = element(ion.z()).map_or("?", |e| e.symbol);
-            let st = |x: f64| units.stopping.from_si(x, n, rho);
             // `resolved.models()` and `resolved.stopping_tables` are the
             // resolved input's whole-table manifest; this entry is one
             // (ion, target) pair. A `user-table` entry is listed here only
@@ -743,21 +774,9 @@ pub fn table_json(input: &TableInput, tables: &[Table]) -> Result<String> {
                     })
                 })
                 .collect();
-            let rows: Vec<Value> = t
-                .rows
-                .iter()
-                .map(|r| {
-                    json!({
-                        "energy_ev": r.energy_ev,
-                        "electronic_stopping": st(r.electronic),
-                        "nuclear_stopping": st(r.nuclear),
-                        "total_stopping": st(r.electronic + r.nuclear),
-                        "csda_range": r.range_m.map(|m| units.range.from_si(m, rho)),
-                    })
-                })
-                .collect();
+            let rows: Vec<_> = t.output_rows(*units).collect();
             json!({
-                "ion": { "symbol": symbol, "z": ion.z(), "mass_amu": ion.mass_amu() },
+                "ion": { "symbol": t.ion_symbol(), "z": ion.z(), "mass_amu": ion.mass_amu() },
                 "target": {
                     "name": t.target,
                     "mass_density_kg_m3": rho,
@@ -789,6 +808,15 @@ pub fn table_json(input: &TableInput, tables: &[Table]) -> Result<String> {
         .map_err(Into::into)
 }
 
+/// Publish a complete set of stopping tables, with the JSON summary last.
+pub fn write(out: &Path, input: &TableInput, tables: &[Table]) -> Result<()> {
+    let json = table_json(input, tables)?;
+    std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+    let set = OutputSet::begin(out, JSON_FILE, json)?;
+    set.write(CSV_FILE, table_csv(tables, &input.units))?;
+    set.publish()
+}
+
 /// Run `lindhard stopping-table`. Nothing is written unless every table was
 /// computed.
 pub fn run(a: &StoppingTableArgs) -> Result<()> {
@@ -808,11 +836,7 @@ pub fn run(a: &StoppingTableArgs) -> Result<()> {
             eprintln!("warning: {w}");
         }
     }
-    let json = table_json(&input, &tables)?;
-    std::fs::create_dir_all(&a.out).with_context(|| format!("creating {}", a.out.display()))?;
-    let set = OutputSet::begin(&a.out, JSON_FILE, json)?;
-    set.write(CSV_FILE, table_csv(&tables, &input.units))?;
-    set.publish()?;
+    write(&a.out, &input, &tables)?;
     eprintln!(
         "{} tables, {} energies each; wrote {}",
         tables.len(),
