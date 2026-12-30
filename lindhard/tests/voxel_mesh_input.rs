@@ -588,6 +588,29 @@ fn tuning_is_reported_per_voxel() {
 }
 
 #[test]
+fn a_voxel_region_names_its_palette_entry() {
+    let dir = scratch("palette-key");
+    // The first voxel takes the last palette entry; Al is unused.
+    let text = electron_toml(
+        "[target.voxels]\ndims = [2, 1, 1]\nspacing_nm = [10.0, 10.0, 10.0]\n\
+         materials = [\"Si\", \"Al\", \"Cu\"]\n\
+         [[target.voxels.boxes]]\nmaterial = 2\nlo = [0, 0, 0]\nhi = [1, 1, 1]\n",
+    );
+    match electron(&dir, &text) {
+        Err(InputError::Invalid { field, message }) => {
+            assert_eq!(field, "target.voxels.materials[2]");
+            assert!(message.contains("\"Cu\""), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let supplied = text + "[electron.materials.Cu]\noptical_elf = \"synthetic_plasmon_elf.toml\"\n";
+    let r = electron(&dir, &supplied).unwrap();
+    let names: Vec<&str> = r.materials.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["Cu", "Si"]);
+    assert_eq!(r.layer_material, [0, 1]);
+}
+
+#[test]
 fn material_records_repeated_per_voxel_are_bounded() {
     let dir = scratch("bytes");
     let voxels = "[target.voxels]\ndims = [10000, 1, 1]\nspacing_nm = [1.0, 1.0, 1.0]\n\
