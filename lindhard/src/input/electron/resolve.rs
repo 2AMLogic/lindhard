@@ -36,13 +36,6 @@ use crate::input::resolved::BytesReader;
 
 type FileReader<'a> = dyn Fn(&str, &str) -> Result<(String, super::DataFile), InputError> + 'a;
 
-type ResolvedTarget = (
-    Target,
-    Vec<ResolvedLayer>,
-    Vec<String>,
-    Vec<super::DataFile>,
-);
-
 const NM: f64 = 1e-9;
 
 /// XORed into the run seed for the exposure tally's landing-offset stream.
@@ -599,12 +592,12 @@ impl ElectronInput {
                 .map_err(|err| invalid(format!("materials.{name}"), err.to_string()))?;
         }
 
-        let (target, layers, fields, mesh_files) = self.resolve_target(read_bytes)?;
+        let (target, parts) = self.resolve_target(read_bytes)?;
 
         let (materials, layer_material) =
-            self.resolve_layer_materials(read_file, &layers, &fields, needs_bands, &mut warnings)?;
+            self.resolve_layer_materials(read_file, &parts, needs_bands, &mut warnings)?;
 
-        let elastic = resolve_elastic(&e.elastic, &layers)?;
+        let elastic = resolve_elastic(&e.elastic, &parts.layers)?;
 
         let inelastic = resolve_inelastic(e, &materials, &mut echo)?;
 
@@ -631,8 +624,8 @@ impl ElectronInput {
         Ok(ResolvedElectron {
             input: echo,
             target,
-            mesh_files,
-            layers,
+            mesh_files: parts.mesh_files,
+            layers: parts.layers,
             layer_material,
             materials,
             config,
@@ -712,9 +705,12 @@ impl ElectronInput {
     /// target that is not a layer stack needs `boundary = "transparent"` (the
     /// step barrier is applied to the face normal of a stack). Dose and
     /// exposure tallies and bremsstrahlung input require a layer stack.
-    /// Returns the target, its regions in order, the input key of each region's
-    /// material for error messages, and the mesh files read.
-    fn resolve_target(&self, read_bytes: &BytesReader<'_>) -> Result<ResolvedTarget, InputError> {
+    /// Returns the target and its parts: the regions in order, the input keys
+    /// of their materials for error messages, and the mesh files read.
+    fn resolve_target(
+        &self,
+        read_bytes: &BytesReader<'_>,
+    ) -> Result<(Target, TargetParts), InputError> {
         let tg = &self.target;
         if let Some(name) = check_target_kind(tg)?.non_stack_name() {
             if self.electron.transport.boundary != BoundaryChoice::Transparent {
@@ -757,7 +753,7 @@ impl ElectronInput {
         let mut parts = TargetParts::resolve(&self.materials, tg, read_bytes)?;
         // Each named definition has its own electron tables, bands and channels.
         let target = build_target(&mut parts, |a, b| a.source == b.source)?;
-        Ok((target, parts.layers, parts.fields, parts.mesh_files))
+        Ok((target, parts))
     }
 
     /// Electron data, one entry per material name the target uses. Returns
@@ -765,18 +761,17 @@ impl ElectronInput {
     fn resolve_layer_materials(
         &self,
         read_file: &FileReader<'_>,
-        layers: &[ResolvedLayer],
-        fields: &[String],
+        parts: &TargetParts,
         needs_bands: bool,
         warnings: &mut Vec<String>,
     ) -> Result<(Vec<ResolvedElectronMaterial>, Vec<usize>), InputError> {
         let e = &self.electron;
         let mut materials: Vec<ResolvedElectronMaterial> = Vec::new();
-        let mut layer_material = Vec::with_capacity(layers.len());
-        for (l, field) in layers.iter().zip(fields) {
+        let mut layer_material = Vec::with_capacity(parts.layers.len());
+        for (region, l) in parts.layers.iter().enumerate() {
             if l.source == "inline" {
                 return Err(invalid(
-                    field,
+                    parts.field(region),
                     "an electron run needs a named material (a [materials] key or an \
                      element symbol), so that [electron.materials.<name>] can give its \
                      electron data",
@@ -790,7 +785,7 @@ impl ElectronInput {
             let mfield = format!("electron.materials.{name}");
             let spec = e.materials.get(name).ok_or_else(|| {
                 invalid(
-                    field,
+                    parts.field(region),
                     format!(
                         "material {name:?} has no electron data; add [{mfield}] with at \
                          least optical_elf"

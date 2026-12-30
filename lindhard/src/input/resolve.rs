@@ -433,14 +433,13 @@ impl Input {
 
         self.apply_energy_overrides(&mut parts.layers, &parts.fields)?;
         let mut tuning = self.apply_tuning(sets, &mut parts.layers, &mut warnings)?;
-        // Tuning acts on the palette of a voxel target, and the report is per
-        // region: keep the voxel-to-palette map that `build_target` consumes.
-        let cells = parts.voxels.as_ref().map(|v| v.cells.clone());
-
         let target = build_target(&mut parts, |a, b| a.material == b.material)?;
-        if let (Some(report), Some(cells)) = (tuning.as_mut(), cells) {
+        // Tuning acts on the palette of a voxel target, and the report is per
+        // region.
+        if let (Some(report), Some(v)) = (tuning.as_mut(), &parts.voxels) {
             // One component per palette entry (single-element materials).
-            report.components = cells
+            report.components = v
+                .cells
                 .iter()
                 .enumerate()
                 .map(|(layer, &p)| TunedEnergy {

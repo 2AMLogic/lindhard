@@ -657,6 +657,17 @@ impl TargetParts {
         Ok(parts)
     }
 
+    /// The input key of region `region`'s material, for error messages, once
+    /// [`build_target`] has run. A voxel region looks its key up through the
+    /// voxel-to-palette map; in other targets regions and keys correspond.
+    pub(crate) fn field(&self, region: usize) -> &str {
+        let i = self
+            .voxels
+            .as_ref()
+            .map_or(region, |v| v.cells[region] as usize);
+        &self.fields[i]
+    }
+
     fn push_material(
         &mut self,
         materials: &BTreeMap<String, MaterialSpec>,
@@ -724,13 +735,14 @@ fn check_entry_point(g: &dyn Geometry, field: &str) -> Result<(), InputError> {
 /// Regions sharing a transport material (as `same_material` defines it for the
 /// caller's engine) share one material of the geometry, so faces between them
 /// do not interrupt a flight. The geometry's materials are in order of first
-/// appearance by region. For a voxel target, `parts.layers` and `parts.fields`
-/// are replaced by one entry per voxel.
+/// appearance by region. For a voxel target, `parts.layers` is replaced by one
+/// entry per voxel, while `parts.fields` stays one entry per palette material;
+/// [`TargetParts::field`] gives a region's key for every target kind.
 pub(crate) fn build_target(
     parts: &mut TargetParts,
     same_material: impl Fn(&ResolvedLayer, &ResolvedLayer) -> bool,
 ) -> Result<Target, InputError> {
-    if let Some(v) = parts.voxels.take() {
+    if let Some(v) = &parts.voxels {
         // Each voxel gets a copy of its material record, here and in the
         // summary, so bound the total before the first copy.
         check_expanded_bytes(
@@ -767,11 +779,6 @@ pub(crate) fn build_target(
             .cells
             .iter()
             .map(|&p| parts.layers[p as usize].clone())
-            .collect();
-        parts.fields = v
-            .cells
-            .iter()
-            .map(|&p| parts.fields[p as usize].clone())
             .collect();
         Ok(Target::Voxels(g))
     } else if !parts.meshes.is_empty() {
