@@ -1,0 +1,174 @@
+//! Checks of the point-detector estimate of
+//! `examples/point_detector/mod.rs` (issue #566).
+
+#[path = "../examples/point_detector/mod.rs"]
+mod point_detector;
+
+use lindhard::electron::transport::{
+    BremsPhoton, ElectronState, ElectronTally, Face, Fate, PhotonOutcome,
+};
+use point_detector::{Acceptance, Batch, PointDetector};
+
+fn acceptance() -> Acceptance {
+    Acceptance {
+        window_ev: [2000.0, 25_000.0],
+        exclude_ev: vec![[7000.0, 9000.0]],
+        detector_polar_deg: 45.0,
+        detector_azimuth_deg: 0.0,
+        ring_deg: [40.0, 50.0],
+    }
+}
+
+/// One history of one photon emitted at `depth` by an electron moving along
+/// `u`, leaving the run by `outcome`.
+fn score(
+    a: &Acceptance,
+    mu: f64,
+    k: f64,
+    depth: f64,
+    u: [f64; 3],
+    outcome: PhotonOutcome,
+) -> Batch {
+    let attenuation = move |_: f64| mu;
+    let mut tally = PointDetector::new(a, &attenuation);
+    let state = ElectronState {
+        region: 0,
+        pos: [depth, 0.0, 0.0],
+        dir: u,
+        energy_ev: 1000.0,
+        layer: 0,
+    };
+    tally.bremsstrahlung(
+        &state,
+        &BremsPhoton {
+            energy_ev: k,
+            position: state.pos,
+            direction: [-1.0, 0.0, 0.0],
+            outcome,
+        },
+    );
+    tally.end_history(0, Fate::Stopped);
+    tally.into_batches().remove(0)
+}
+
+fn absorbed() -> PhotonOutcome {
+    PhotonOutcome::Absorbed {
+        deposits: Vec::new(),
+    }
+}
+
+#[test]
+fn detector_direction_is_at_right_angles_to_the_beam() {
+    let n = acceptance().detector();
+    let beam = [
+        std::f64::consts::FRAC_1_SQRT_2,
+        std::f64::consts::FRAC_1_SQRT_2,
+        0.0,
+    ];
+    assert!((n[0] * beam[0] + n[1] * beam[1] + n[2] * beam[2]).abs() < 1e-15);
+    assert!(n[0] < 0.0 && n[1] > 0.0);
+    // The ring of the ring-average comparison.
+    assert!((acceptance().ring_solid_angle_sr() - 0.774).abs() < 5e-4);
+}
+
+#[test]
+fn score_is_the_dipole_pattern_times_the_attenuation() {
+    let a = acceptance();
+    let (k, mu, depth) = (5000.0, 1.0e5, 2.0e-6);
+    let n = a.detector();
+    let base = k * 3.0 / (16.0 * std::f64::consts::PI)
+        * (-mu * depth / std::f64::consts::FRAC_1_SQRT_2).exp();
+    // Electron moving at the detector: pattern 1 + 1; across it: 1 + 0.
+    let along = score(&a, mu, k, depth, n, absorbed());
+    let across = score(&a, mu, k, depth, [0.0, 0.0, 1.0], absorbed());
+    assert!((along.detector_ev_per_sr / (2.0 * base) - 1.0).abs() < 1e-12);
+    assert!((across.detector_ev_per_sr / base - 1.0).abs() < 1e-12);
+    assert_eq!(along.emitted, 1);
+}
+
+#[test]
+fn ring_average_matches_a_direct_quadrature() {
+    let a = acceptance();
+    let (k, mu, depth) = (4000.0, 3.0e5, 3.0e-6);
+    let u = [0.48, -0.6, 0.64];
+    let got = score(&a, mu, k, depth, u, absorbed()).ring_ev_per_sr;
+    let (lo, hi) = (50f64.to_radians().cos(), 40f64.to_radians().cos());
+    let (nc, np) = (2000, 360);
+    let mut sum = 0.0;
+    for i in 0..nc {
+        let c = lo + (hi - lo) * (i as f64 + 0.5) / nc as f64;
+        let s = (1.0 - c * c).sqrt();
+        for j in 0..np {
+            let phi = std::f64::consts::TAU * j as f64 / np as f64;
+            let dot = -c * u[0] + s * phi.cos() * u[1] + s * phi.sin() * u[2];
+            sum += (1.0 + dot * dot) * (-mu * depth / c).exp();
+        }
+    }
+    let want = k * 3.0 / (16.0 * std::f64::consts::PI) * sum / (nc * np) as f64;
+    assert!((got / want - 1.0).abs() < 1e-6, "{got} {want}");
+}
+
+#[test]
+fn window_and_exclusion_are_half_open() {
+    let a = acceptance();
+    for (k, inside) in [
+        (1999.0, false),
+        (2000.0, true),
+        (7000.0, false),
+        (8999.0, false),
+        (9000.0, true),
+        (25_000.0, false),
+    ] {
+        let b = score(&a, 0.0, k, 0.0, [1.0, 0.0, 0.0], absorbed());
+        assert_eq!(b.emitted == 1, inside, "{k}");
+        assert_eq!(b.detector_ev_per_sr > 0.0, inside, "{k}");
+    }
+}
+
+#[test]
+fn escapes_in_the_ring_are_split_by_whether_they_scattered() {
+    let a = acceptance();
+    let escaped = |energy_ev, direction: [f64; 3]| PhotonOutcome::Escaped {
+        face: Face::Front,
+        energy_ev,
+        direction,
+        cos_exit: std::f64::consts::FRAC_1_SQRT_2,
+        deposits: Vec::new(),
+    };
+    // `score` emits along -x.
+    let straight = score(
+        &a,
+        0.0,
+        5000.0,
+        0.0,
+        [1.0, 0.0, 0.0],
+        escaped(5000.0, [-1.0, 0.0, 0.0]),
+    );
+    assert_eq!((straight.ring_uncollided, straight.ring_scattered), (1, 0));
+    let turned = score(
+        &a,
+        0.0,
+        5000.0,
+        0.0,
+        [1.0, 0.0, 0.0],
+        escaped(4900.0, [-0.6, 0.8, 0.0]),
+    );
+    assert_eq!((turned.ring_uncollided, turned.ring_scattered), (0, 1));
+    assert_eq!(turned.ring_scattered_ev, 4900.0);
+}
+
+#[test]
+fn chunks_stay_separate_and_in_order() {
+    let a = acceptance();
+    let mu = |_: f64| 0.0;
+    let mut total = PointDetector::new(&a, &mu);
+    for n in [2, 3] {
+        let mut chunk = PointDetector::new(&a, &mu);
+        for i in 0..n {
+            chunk.end_history(i, Fate::Stopped);
+        }
+        total.merge(chunk);
+    }
+    let histories: Vec<u64> = total.into_batches().iter().map(|b| b.histories).collect();
+    assert_eq!(histories, [2, 3]);
+}
