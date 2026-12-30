@@ -55,27 +55,25 @@ The counting estimate is the inverse square root of the accepted photon
 count. It assumes independent Poisson arrivals of equal energy and omits
 variation in photon energy and correlations within a history.
 
-`--detector` scores every emitted photon toward the detector itself (a
-next-event estimate, `lindhard/examples/point_detector/mod.rs`), so the
-angular acceptance is the detector's. It counts uncollided photons; the
-scattered part is measured in the polar ring of the same run.
+`--detector` scores the uncollided yield along the central ray of the
+detector aperture (a next-event estimate,
+`lindhard/examples/point_detector/mod.rs`). The scattered share is counted
+in the polar ring of the same run. The Al point ratios are 0.76 to 0.97.
+The comparison over the full aperture remains unresolved at all five energies.
 
 Only targets with optical data in the tree can be run; today that is Al.
 
-Ratios are reported against the 25% tolerance. Al is not reproduced at the
-detector and the two-element criterion remains open. `--check` fails only on a
-missing or inconsistent result.
+Ring and sector ratios are reported against the 25% tolerance. The two-element
+criterion remains open. `--check` fails on a missing or inconsistent result.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
 import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -534,19 +532,18 @@ def detector_binary() -> Path:
     return path.resolve()
 
 
-def simulate_detector(binary: Path, point: dict, histories: int) -> dict:
+def simulate_detector(binary: lindhard_cli.SweepBinary, point: dict, histories: int) -> dict:
     label = run_id(point, DETECTOR_MODEL) + "_detector"
     workdir = RUNS / label
     workdir.mkdir(parents=True, exist_ok=True)
     inp = workdir / "input.toml"
     # The input's relative data path is that of a run directory, like this one.
     inp.write_text(input_toml(point, histories, DETECTOR_MODEL))
-    args = [str(binary), str(inp), "--window",
+    args = [str(inp), "--window",
             *(repr(edge * 1000.0) for edge in point["window_kev"])]
     for a, b in point.get("exclude_kev") or []:
         args += ["--exclude", repr(a * 1000.0), repr(b * 1000.0)]
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    proc = subprocess.run(args, capture_output=True, text=True)
+    proc = lindhard_cli.invoke(binary, args)
     if proc.returncode != 0:
         lindhard_cli.die(f"{DETECTOR_EXAMPLE} failed on {label}:\n{proc.stderr}")
     out = json.loads(proc.stdout)
@@ -564,7 +561,7 @@ def simulate_detector(binary: Path, point: dict, histories: int) -> dict:
         "cutoff_ev": out["cutoff_ev"],
         "seed": out["seed"],
         "version": out["version"],
-        "binary_sha256": digest,
+        "binary_sha256": binary.sha256,
         "detector_polar_deg": 45.0,
         "detector_azimuth_deg": 0.0,
         "ring_polar_deg": [POLAR_LO_DEG, POLAR_HI_DEG],
@@ -576,13 +573,15 @@ def simulate_detector(binary: Path, point: dict, histories: int) -> dict:
 
 
 def consistent_detector_sums(sums: dict, window_kev: list[float]) -> bool:
-    """Whole counts, scores only from scored emissions, and ring counts that can
-    supply their energies from inside the window."""
+    """Check whether the photon counts can supply the reported scores and energies."""
     if not all(dataset_checks.is_number(sums.get(k)) and sums[k] >= 0 for k in DETECTOR_SUMS):
         return False
     if not all(type(sums[k]) is int for k in DETECTOR_COUNTS):
         return False
-    if sums["emitted"] == 0 and (sums["detector_ev_per_sr"] or sums["ring_ev_per_sr"]):
+    # The dipole density is at most 3/(8π) per steradian, and attenuation
+    # only reduces it. The same upper bound applies to its ring average.
+    max_score = sums["emitted"] * (window_kev[1] * 1000.0) * (3.0 / (8.0 * math.pi))
+    if max(sums["detector_ev_per_sr"], sums["ring_ev_per_sr"]) > max_score * (1.0 + 1e-9):
         return False
     # An uncollided photon leaves with its emission energy, so it was scored.
     # A scattered one may have entered the window from outside it.
@@ -603,8 +602,8 @@ def check_detector(datasets: list[dict]) -> int:
     errs += [f"no result for {key}" for key in points if key not in have]
     errs += [f"unexpected or duplicate result for {key}" for key in set(have)
              if key not in points or have.count(key) > 1]
-    if len({(r.get("version"), r.get("binary_sha256")) for r in runs}) != 1:
-        errs.append("the comparison requires one build")
+    if (error := build_error(runs)) is not None:
+        errs.append(error)
     for r in runs:
         p = points.get((r["target"], r["energy_ev"]))
         if p is None:
@@ -686,7 +685,7 @@ def write_detector_results(path: Path, runs: list[dict]) -> dict:
         ),
         "runs": runs,
     }
-    path.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    write_json_atomically(path, result)
     return result
 
 
@@ -732,6 +731,19 @@ def matches(value, expected: float) -> bool:
     return dataset_checks.is_number(value) and math.isclose(value, expected, rel_tol=1e-12)
 
 
+def build_error(runs: list[dict]) -> str | None:
+    # A git description alone cannot distinguish two builds from a dirty tree.
+    first = runs[0] if runs else {}
+    version = first.get("version")
+    digest = first.get("binary_sha256")
+    if not (isinstance(version, str) and version.strip()
+            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
+        return "missing build version or invalid executable SHA-256"
+    if any(r.get("version") != version or r.get("binary_sha256") != digest for r in runs):
+        return "the comparison requires one lindhard build"
+    return None
+
+
 def check(datasets: list[dict], sector: bool = False) -> int:
     path = SECTOR_RESULTS if sector else RESULTS
     if not path.is_file():
@@ -743,16 +755,8 @@ def check(datasets: list[dict], sector: bool = False) -> int:
     if len(have) != len(runs):
         print("error: duplicate bremsstrahlung run", file=sys.stderr)
         return 1
-    # A git description alone cannot distinguish two builds from a dirty tree.
-    first = runs[0] if runs else {}
-    version = first.get("version")
-    digest = first.get("binary_sha256")
-    if not (isinstance(version, str) and version.strip()
-            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
-        print("error: missing build version or invalid executable SHA-256", file=sys.stderr)
-        return 1
-    if any(r.get("version") != version or r.get("binary_sha256") != digest for r in runs):
-        print("error: the comparison requires one lindhard build", file=sys.stderr)
+    if (error := build_error(runs)) is not None:
+        print(f"error: {error}", file=sys.stderr)
         return 1
     failed = False
     points = runnable_points(datasets)
@@ -883,6 +887,11 @@ def write_results(path: Path, runs: list[dict], sector: bool = False) -> dict:
             f". The sector_ fields keep, of that ring, the exit azimuths within {SECTOR_HALF_DEG:g} "
             "degrees of the detector's (its ratio range adds the measurement and counting "
             "uncertainties in quadrature)")
+    write_json_atomically(path, result)
+    return result
+
+
+def write_json_atomically(path: Path, result: dict) -> None:
     tmp = tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False
     )
@@ -894,7 +903,6 @@ def write_results(path: Path, runs: list[dict], sector: bool = False) -> dict:
         staged.replace(path)
     finally:
         staged.unlink(missing_ok=True)
-    return result
 
 
 def main() -> int:
@@ -967,12 +975,14 @@ def main() -> int:
         if check(datasets) or check(datasets, sector=True) or check_detector(datasets):
             return 1
     if a.run and a.detector:
-        binary = detector_binary()
+        binary = lindhard_cli.SweepBinary(detector_binary())
         runs = []
         for p in wanted:
             n = DETECTOR_HISTORIES[p["energy_ev"]] if a.histories is None else a.histories
             print(f"running {p['target']} at {p['energy_ev']} eV ({n} histories)...", flush=True)
             runs.append(simulate_detector(binary, p, n))
+        if (error := build_error(runs)) is not None:
+            lindhard_cli.die(error)
         results = write_detector_results(output, runs)
         print(f"wrote {output}")
         print(detector_table(results))

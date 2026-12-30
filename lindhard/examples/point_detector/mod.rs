@@ -23,6 +23,7 @@
 use lindhard::electron::transport::{
     BremsPhoton, ElectronState, ElectronTally, Face, Fate, PhotonOutcome,
 };
+use lindhard::input::electron::ResolvedElectron;
 use serde::Serialize;
 
 /// Gauss-Legendre nodes and weights on `[-1, 1]`, 4 points.
@@ -32,6 +33,21 @@ const GAUSS: [(f64, f64); 4] = [
     (0.339_981_043_584_856_3, 0.652_145_154_862_546_1),
     (0.861_136_311_594_052_6, 0.347_854_845_137_453_85),
 ];
+
+/// Check the geometry assumed by attenuation and the beam used by `Transport::run`.
+pub(crate) fn validate_setup(run: &ResolvedElectron) -> Result<(), &'static str> {
+    if !run
+        .target
+        .stack()
+        .is_some_and(|stack| stack.layers().len() == 1 && stack.back_face_m().is_none())
+    {
+        return Err("the target must be a single semi-infinite material");
+    }
+    if !run.beam.is_point() {
+        return Err("the beam must be a point beam at the origin without divergence");
+    }
+    Ok(())
+}
 
 /// What is scored: the photon energy window and the two acceptances.
 #[derive(Debug, Clone)]

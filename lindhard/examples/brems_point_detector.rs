@@ -10,7 +10,7 @@
 //! `LO`, `HI`, `A` and `B` are photon energies in eV. The detector is at 45
 //! degrees from the front-face normal at azimuth 0, and the ring is 40 to 50
 //! degrees. The input must be one material filling the half space, with a
-//! point beam. Prints JSON.
+//! point beam at the origin without divergence. Prints JSON.
 
 #[path = "point_detector/mod.rs"]
 mod point_detector;
@@ -45,9 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = std::fs::read_to_string(path)?;
     let input = ElectronInput::from_toml_str(&text)?;
     let r = input.resolve_in(path.parent().unwrap_or(Path::new(".")))?;
-    if r.layers.len() != 1 {
-        return Err("the target must be a single semi-infinite material".into());
-    }
+    point_detector::validate_setup(&r)?;
     let tables = assemble::material_tables(&r)?;
     let engine = assemble::transport(&r, &tables)?;
     let Engine::Stack(transport) = &engine else {

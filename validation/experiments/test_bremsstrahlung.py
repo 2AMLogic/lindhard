@@ -506,6 +506,58 @@ class PointDetector(unittest.TestCase):
             with self.subTest(edit=edit.__name__):
                 self.assertIn("missing or invalid sums", self.check_edited(edit))
 
+    def test_detector_and_ring_scores_cannot_exceed_the_emissions(self):
+        def too_few_emissions(runs):
+            sums = runs[0]["sums"]
+            sums["emitted"] = sums["ring_uncollided"]
+
+        self.assertIn("missing or invalid sums", self.check_edited(too_few_emissions))
+
+        window = [2.0, 5.0]
+        sums = dict.fromkeys(bs.DETECTOR_SUMS, 0)
+        sums.update(histories=1, emitted=1)
+        limit = 5000.0 * 3.0 / (8.0 * math.pi)
+        for key in ["detector_ev_per_sr", "ring_ev_per_sr"]:
+            with self.subTest(key=key):
+                self.assertTrue(bs.consistent_detector_sums({**sums, key: limit * (1.0 + 1e-12)}, window))
+                self.assertFalse(bs.consistent_detector_sums({**sums, key: limit * 1.01}, window))
+
+    def test_missing_invalid_and_mixed_builds_fail(self):
+        def no_identity(runs):
+            for run in runs:
+                del run["version"], run["binary_sha256"]
+
+        self.assertIn("missing build version or invalid executable SHA-256",
+                      self.check_edited(no_identity))
+        for key, value in [("version", " "), ("binary_sha256", "g" * 64)]:
+            with self.subTest(key=key):
+                def invalid(runs):
+                    for run in runs:
+                        run[key] = value
+
+                self.assertIn("missing build version or invalid executable SHA-256",
+                              self.check_edited(invalid))
+
+        def mixed(runs):
+            runs[-1]["binary_sha256"] = "0" * 64
+
+        self.assertIn("requires one lindhard build", self.check_edited(mixed))
+
+    def test_failed_write_preserves_published_detector_results(self):
+        def fail_after_writing(_result, stream, **_kwargs):
+            stream.write("{\n")
+            raise OSError("short write")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "d.json"
+            previous = bs.DETECTOR_RESULTS.read_bytes()
+            output.write_bytes(previous)
+            with patch.object(bs.json, "dump", side_effect=fail_after_writing), \
+                    self.assertRaisesRegex(OSError, "short write"):
+                bs.write_detector_results(output, [])
+            self.assertEqual(output.read_bytes(), previous)
+            self.assertEqual(list(Path(tmp).iterdir()), [output])
+
     def test_a_run_cannot_write_another_modes_results(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {name: Path(tmp) / f"{name}.json"
@@ -551,7 +603,7 @@ class PointDetector(unittest.TestCase):
             done = subprocess.CompletedProcess([], 0, stdout=json.dumps(out), stderr="")
             with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp) / "runs"), \
                     patch.object(bs, "detector_binary", return_value=Path(sys.executable)), \
-                    patch.object(bs.subprocess, "run", return_value=done), \
+                    patch.object(bs.lindhard_cli.subprocess, "run", return_value=done), \
                     patch.object(sys, "argv", ["b", "--run", "--detector", "--energies", str(point["energy_ev"]),
                                                "--histories", "200", "--output", str(Path(tmp) / "d.json")]), \
                     redirect_stdout(io.StringIO()) as stdout:
@@ -562,12 +614,44 @@ class PointDetector(unittest.TestCase):
         run = json.loads(bs.DETECTOR_RESULTS.read_text())["runs"][0]
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(sys, "argv", ["b", "--run", "--detector", "--output", str(Path(tmp) / "d.json")]), \
-                patch.object(bs, "detector_binary", return_value=Path("unused")), \
+                patch.object(bs, "detector_binary", return_value=Path(sys.executable)), \
                 patch.object(bs, "simulate_detector", return_value=run) as detector, \
                 patch.object(bs, "simulate", side_effect=AssertionError("ring run")), \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(bs.main(), 0)
         self.assertEqual(detector.call_count, len(bs.runnable_points(bs.load_datasets())))
+
+    def test_replaced_executable_stops_the_sweep_before_publishing(self):
+        simulate = bs.simulate_detector
+        histories = 100
+        batch = {**dict.fromkeys(bs.DETECTOR_SUMS, 0), "histories": histories}
+        payload = {"histories": histories, "brems_model": bs.DETECTOR_MODEL, "cutoff_ev": 2000.0,
+                   "seed": 1, "version": "0", "batches": [batch]}
+        done = subprocess.CompletedProcess([], 0, stdout=json.dumps(payload), stderr="")
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "detector"
+            replacement = Path(tmp) / "detector-new"
+            output = Path(tmp) / "d.json"
+            binary.write_bytes(b"first build")
+            replacement.write_bytes(b"next build")
+            output.write_text("published")
+
+            def simulate_and_replace(*args):
+                row = simulate(*args)
+                replacement.replace(binary)
+                return row
+
+            argv = ["b", "--run", "--detector", "--histories", str(histories), "--output", str(output)]
+            with patch.object(bs, "RUNS", Path(tmp) / "runs"), \
+                    patch.object(bs, "detector_binary", return_value=binary), \
+                    patch.object(bs, "simulate_detector", side_effect=simulate_and_replace), \
+                    patch.object(bs.lindhard_cli.subprocess, "run", return_value=done) as launch, \
+                    patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()), \
+                    redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                bs.main()
+            self.assertIn("changed during the sweep", err.getvalue())
+            launch.assert_called_once()
+            self.assertEqual(output.read_text(), "published")
 
     def test_fields_from_known_sums(self):
         point = {"energy_kev_per_sr_electron": 1e-3, "unc_rel": 0.09}

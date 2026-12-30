@@ -59,10 +59,10 @@ or an operator ruling, not on agent work.
 
 - **Bremsstrahlung in electron runs (#566)**, the one `loom:very-important`
   item. The channel is on `main`. With the opt-in Elwert factor, the Al yields
-  toward the detector (a point-detector score of the emitted photons) are
-  0.76 to 0.97 of the single-detector measurement. These are point values with a
-  sensitivity range, not a bound, so Al reproduction is not established. A second element needs
-  optical data for Ti, Zr, Mo or W, or another absolute measured yield.
+  along the detector aperture's central ray are 0.76 to 0.97 of the measured
+  yields. Reproduction over the full aperture remains unresolved at all five
+  energies. A second element needs optical data for Ti, Zr, Mo or W, or another
+  absolute measured yield.
 
 Nothing else open can be started by an agent today. Every other open issue is
 held, all but one of them on an input listed under "Blocked and waiting". The

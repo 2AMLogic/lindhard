@@ -1437,9 +1437,9 @@ Values are pooled over all histories, ± the batch-means standard error (10 batc
   SE yields δ(E), resist-exposure PSF measurements (PMMA on Si: a recorded
   gap, #151, below), and the thick-target bremsstrahlung yield of Al at 5 to
   25 keV (An et al. 2018, with Elwert ring-average ratios of 0.88 to 0.97
-  against the measurement; point ratios toward the detector 0.76 to 0.97, a
-  sensitivity study with no verdict). Al reproduction is not established and a
-  second element is open (#566, below).
+  against the measurement and point ratios of 0.76 to 0.97 along the central
+  ray). Reproduction over the Al detector aperture is unresolved at all five
+  energies and a second element is open (#566, below).
 
 Datasets live in `validation/data/` with the schema and rules in
 [`../validation/data/README.md`](../validation/data/README.md);
@@ -4356,7 +4356,7 @@ vary with azimuth. The azimuth-binned runs below compare the yield per
 steradian in the full ring with the yield averaged over a sector around
 the detector.
 
-The point-detector runs match the detector's direction instead
+The point-detector runs score the central ray of the detector's aperture
 (`bremsstrahlung.py --run --detector`, which drives the example
 `brems_point_detector`, built with `cargo build --release -p lindhard
 --example brems_point_detector`). They use the same physics and seed.
@@ -4367,8 +4367,8 @@ attenuation coefficient
 ([`point_detector/mod.rs`](../lindhard/examples/point_detector/mod.rs)).
 Photons that scatter before leaving are not scored. Their share is counted
 in the polar ring of the same run, from the transport's own record of whether
-each photon interacted. The score is taken along the central ray of the
-detector's aperture, not averaged over its 0.00335 sr.
+each photon interacted. Averaging the score over the 0.00335 sr aperture
+remains open.
 
 Selection, all of it made after the ring and sector results were seen:
 
@@ -4531,14 +4531,14 @@ Limits of the estimate:
   deviation. The simulation's is the standard error over 100 chunks of
   histories. Neither includes model error.
 
-**What is missing for the criterion (two elements).** Al does not pass at
-10 to 25 keV. The dataset's other targets, Ti, Zr, Mo
-and W, have no optical energy-loss function in the tree
-(it has Al, Au, Cu, Si, C and Al₂O₃), so only Al can be run. Au has optical
-data but no absolute measured yield in the tree: the thick-target
-measurements of Gonzales and Williams on Ag and Au (Phys. Rev. A 84, 052726
-(2011); AIP Conf. Proc. 1525, 114 (2013), arXiv:1304.1853; both read) are
-relative. A comparison for a second element needs optical data for one of Ti,
+**What is missing for the criterion (two elements).** Al still needs a yield
+over the detector aperture or a quantitative bound at all five energies.
+The dataset's other targets, Ti, Zr, Mo and W, have no optical energy-loss
+function in the tree (it has Al, Au, Cu, Si, C and Al₂O₃), so only Al can be
+run. The tree has optical data for Au. The thick-target Ag and Au measurements
+of Gonzales and Williams are relative (Phys. Rev. A 84, 052726 (2011) and AIP
+Conf. Proc. 1525, 114 (2013), arXiv:1304.1853, both read). A comparison for a
+second element needs optical data for one of Ti,
 Zr, Mo, W (admitted under the data rules, with a second read) or an absolute
 measured yield for Au, Cu, Si or C. A heavy second element is a harder test: the
 Elwert integral is furthest above ESTAR there (up to 2 at 10 keV).

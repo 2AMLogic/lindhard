@@ -4,14 +4,78 @@
 #[path = "../examples/point_detector/mod.rs"]
 mod point_detector;
 
+use std::path::Path;
+
 use lindhard::electron::transport::{
     BremsPhoton, ElectronState, ElectronTally, Face, Fate, PhotonOutcome,
 };
 use lindhard::geometry::Stack;
+use lindhard::input::electron::{ElectronInput, ResolvedElectron};
 use lindhard::material::Material;
 use lindhard::photon::{PhotonSource, PhotonTable, PhotonTransport};
 use lindhard::rng::stream;
 use point_detector::{Acceptance, Batch, PointDetector};
+
+fn resolve_setup(beam: &str, target: &str) -> ResolvedElectron {
+    let input = format!(
+        r#"
+[electron.beam]
+energy_ev = 5000.0
+{beam}
+
+[electron.transport]
+cutoff_ev = 50.0
+
+[electron.elastic]
+potential = "thomas-fermi-yukawa"
+
+[electron.materials.Si]
+optical_elf = "synthetic_plasmon_elf.toml"
+
+{target}
+
+[run]
+histories = 10
+seed = 1
+"#
+    );
+    let example_data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/electron");
+    ElectronInput::from_toml_str(&input)
+        .unwrap()
+        .resolve_in(&example_data)
+        .unwrap()
+}
+
+const SUBSTRATE: &str = "[target]\nsubstrate = \"Si\"";
+
+#[test]
+fn the_setup_requires_one_semi_infinite_material() {
+    assert_eq!(
+        point_detector::validate_setup(&resolve_setup("", SUBSTRATE)),
+        Ok(())
+    );
+    let foil = "[[target.layers]]\nmaterial = \"Si\"\nthickness_nm = 1.0";
+    for target in [foil.to_owned(), format!("{SUBSTRATE}\n{foil}")] {
+        assert_eq!(
+            point_detector::validate_setup(&resolve_setup("", &target)),
+            Err("the target must be a single semi-infinite material")
+        );
+    }
+}
+
+#[test]
+fn the_setup_rejects_beam_settings_the_example_cannot_use() {
+    for beam in [
+        "landing_nm = [1.0, 0.0]",
+        "[electron.beam.profile]\nmodel = \"disc\"\nradius_nm = 1.0",
+        "[electron.beam.divergence]\nmodel = \"uniform-cone\"\nhalf_angle_deg = 10.0",
+    ] {
+        assert_eq!(
+            point_detector::validate_setup(&resolve_setup(beam, SUBSTRATE)),
+            Err("the beam must be a point beam at the origin without divergence")
+        );
+    }
+}
 
 fn acceptance() -> Acceptance {
     Acceptance {
