@@ -452,6 +452,70 @@ class Sector(unittest.TestCase):
                 self.assertTrue(bs.consistent_sector(row, measured))
 
 
+class PointDetector(unittest.TestCase):
+    def check_edited(self, edit) -> str:
+        data = json.loads(bs.DETECTOR_RESULTS.read_text())
+        edit(data["runs"])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "DETECTOR_RESULTS", Path(tmp) / "d.json"):
+            bs.DETECTOR_RESULTS.write_text(json.dumps(data))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(bs.check_detector(bs.load_datasets()), 1)
+        return err.getvalue()
+
+    def test_committed_results_match_the_dataset(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(bs.check_detector(bs.load_datasets()), 0)
+
+    def test_a_missing_point_fails(self):
+        self.assertIn("no result for", self.check_edited(lambda runs: runs.pop()))
+
+    def test_an_edited_ratio_yield_or_sum_fails(self):
+        for key in ["ratio", "uncollided_detector_kev_per_sr_electron", "ratio_range"]:
+            with self.subTest(key=key):
+                def edit(runs):
+                    runs[0][key] = [1.0, 1.0] if key == "ratio_range" else 1.0
+                self.assertIn(f"inconsistent `{key}`", self.check_edited(edit))
+
+        def edit_sum(runs):
+            runs[0]["sums"]["detector_ev_per_sr"] *= 1.1
+        self.assertIn("inconsistent `ratio`", self.check_edited(edit_sum))
+
+    def test_too_few_histories_fail(self):
+        def edit(runs):
+            runs[0]["sums"]["histories"] = 1000
+        self.assertIn("too few histories", self.check_edited(edit))
+
+    def test_a_detector_run_does_not_start_the_ring_runs(self):
+        run = json.loads(bs.DETECTOR_RESULTS.read_text())["runs"][0]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(sys, "argv", ["b", "--run", "--detector", "--output", str(Path(tmp) / "d.json")]), \
+                patch.object(bs, "detector_binary", return_value=Path("unused")), \
+                patch.object(bs, "simulate_detector", return_value=run) as detector, \
+                patch.object(bs, "simulate", side_effect=AssertionError("ring run")), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(bs.main(), 0)
+        self.assertEqual(detector.call_count, len(bs.runnable_points(bs.load_datasets())))
+
+    def test_fields_from_known_sums(self):
+        point = {"energy_kev_per_sr_electron": 1e-3, "unc_rel": 0.09}
+        sums = dict(histories=1000, emitted=10, detector_ev_per_sr=900.0, ring_ev_per_sr=1000.0,
+                    ring_uncollided_ev=200.0, ring_scattered_ev=10.0, ring_uncollided=4,
+                    ring_scattered=1)
+        got = bs.detector_fields(sums, 0.12, point)
+        self.assertAlmostEqual(got["detector_over_ring"], 0.9)
+        self.assertAlmostEqual(got["scattered_over_uncollided"], 0.05)
+        self.assertAlmostEqual(got["ratio"], 0.945)
+        self.assertAlmostEqual(got["ratio_range"][0], 0.9 * 0.85)
+        self.assertAlmostEqual(got["ratio_range"][1], 0.99 * 1.15)
+
+    def test_batch_standard_error(self):
+        batch = dict.fromkeys(bs.DETECTOR_SUMS, 0)
+        batches = [{**batch, "histories": 10, "detector_ev_per_sr": v} for v in [1.0, 3.0]]
+        sums, se = bs.batch_sums(batches)
+        self.assertEqual(sums["detector_ev_per_sr"], 4.0)
+        self.assertAlmostEqual(se, 0.5)
+
+
 class Results(unittest.TestCase):
     def test_committed_results_match_the_dataset(self):
         self.assertTrue(bs.RESULTS.is_file(), "missing committed bremsstrahlung results")

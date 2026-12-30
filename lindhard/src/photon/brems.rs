@@ -67,11 +67,11 @@
 //! η_i = Z √(Ry/T),   η_f = Z √(Ry/(T − k))
 //! ```
 //!
-//! It is off by default. With it, the Al thick-target ring-average yields at
-//! 5 to 25 keV are 0.88 to 0.97 of the single-detector measurement. The
-//! angular bias of that comparison is unquantified, leaving the detector
-//! comparison open (`docs/validation.md`). The factor gives a finite cross
-//! section at the tip `k → T`. Nothing in it is fitted. The paper's accuracy
+//! It is off by default. With it, the Al thick-target yields toward the
+//! detector at 5 to 25 keV are 0.81 to 1.05 of the single-detector
+//! measurement, not all within 25 % once uncertainties are included
+//! (`docs/validation.md`). The factor gives a finite cross section at the tip
+//! `k → T`. Nothing in it is fitted. The paper's accuracy
 //! estimate at `γ² = Z² Ry/(k_B T_plasma) ≤ 0.1` (eq. (32), §§3–4) is for
 //! thermally averaged hydrogen and helium at photon energies near
 //! `k_B T_plasma`. In Al, `η_i²` and `η_f²` depend on the electron energies

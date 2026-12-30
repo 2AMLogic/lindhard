@@ -1090,6 +1090,7 @@ def level3_bremsstrahlung() -> str:
         f"\n\n**Result.** With lindhard `{runs[0]['version']}`, the "
         + " and the ".join(ranges) + ". These are ring averages, not detector results."
         + level3_bremsstrahlung_sector()
+        + level3_bremsstrahlung_detector()
     )
 
 
@@ -1126,6 +1127,33 @@ def level3_bremsstrahlung_sector() -> str:
         + bremsstrahlung.sector_table(results)
         + f"\n\nWith lindhard `{runs[0]['version']}`, " + "; ".join(summary) + ". Per-run values: "
         "`validation/experiments/bremsstrahlung_sector_results.json`."
+    )
+
+
+def level3_bremsstrahlung_detector() -> str:
+    """The point-detector comparison, from
+    validation/experiments/bremsstrahlung_detector_results.json."""
+    if not bremsstrahlung.DETECTOR_RESULTS.exists():
+        return ""
+    results = json.loads(bremsstrahlung.DETECTOR_RESULTS.read_text())
+    runs = results["runs"]
+    ratios = [run["ratio"] for run in runs]
+    failed = ", ".join(f"{run['energy_ev'] / 1000.0:g}" for run in runs
+                       if not bremsstrahlung.detector_within_tolerance(run))
+    inside = sum(map(bremsstrahlung.detector_within_tolerance, runs))
+    return (
+        "\n\n**At the detector's angle.** A next-event score of every emitted photon gives the "
+        "uncollided yield toward the detector's direction. *Detector / ring* is that yield over "
+        "the same score averaged over the polar ring. *Scattered / uncollided* is counted in the "
+        "ring. *Detector / measured* adds it once. *Range* adds the measurement uncertainty and "
+        "the standard error in quadrature, and lets the scattered fraction at the detector be 0 "
+        "to twice the ring's.\n\n"
+        + bremsstrahlung.detector_table(results)
+        + f"\n\nWith lindhard `{runs[0]['version']}`, `{runs[0]['brems_model']}` detector ratios "
+        f"range from {min(ratios):.2f} to {max(ratios):.2f}, with the full range within tolerance "
+        f"at {inside} of {len(runs)} points"
+        + (f" (not at {failed} keV)" if failed else "")
+        + ". Per-run values: `validation/experiments/bremsstrahlung_detector_results.json`."
     )
 
 
