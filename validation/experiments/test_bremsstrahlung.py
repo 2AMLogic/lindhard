@@ -485,6 +485,79 @@ class PointDetector(unittest.TestCase):
             runs[0]["sums"]["histories"] = 1000
         self.assertIn("too few histories", self.check_edited(edit))
 
+    def test_impossible_counts_fail(self):
+        def no_emissions(runs):
+            runs[0]["sums"].update(emitted=0, ring_scattered=0)
+
+        def no_scattered_photons(runs):
+            runs[0]["sums"].update(ring_scattered=0, ring_scattered_ev=8899.0)
+
+        def too_few_uncollided(runs):
+            runs[0]["sums"]["ring_uncollided"] = 1
+
+        def more_uncollided_than_emitted(runs):
+            runs[0]["sums"]["emitted"] = runs[0]["sums"]["ring_uncollided"] - 1
+
+        def fractional(runs):
+            runs[0]["sums"]["emitted"] += 0.5
+
+        for edit in [no_emissions, no_scattered_photons, too_few_uncollided,
+                     more_uncollided_than_emitted, fractional]:
+            with self.subTest(edit=edit.__name__):
+                self.assertIn("missing or invalid sums", self.check_edited(edit))
+
+    def test_a_run_cannot_write_another_modes_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {name: Path(tmp) / f"{name}.json"
+                     for name in ["RESULTS", "SECTOR_RESULTS", "DETECTOR_RESULTS"]}
+            modes = {"RESULTS": [], "SECTOR_RESULTS": ["--sector"], "DETECTOR_RESULTS": ["--detector"]}
+            for name, flags in modes.items():
+                for other in set(paths) - {name}:
+                    paths[other].write_text("published")
+                    args = ["b", "--run", *flags, "--energies", "5000", "--output", str(paths[other])]
+                    with self.subTest(mode=name, output=other), patch.multiple(bs, **paths), \
+                            patch.object(sys, "argv", args), \
+                            patch.object(bs, "detector_binary", side_effect=AssertionError("started")), \
+                            patch.object(bs.lindhard_cli, "lindhard_binary", side_effect=AssertionError("started")), \
+                            redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                        bs.main()
+                    self.assertIn("reserved", err.getvalue())
+                    self.assertEqual(paths[other].read_text(), "published")
+
+    def test_detector_selections_are_honoured_or_rejected(self):
+        for args, message in [(["--models", "kramers-born"], "elwert-born only"),
+                              (["--sector"], "separate comparisons")]:
+            with self.subTest(args=args), patch.object(sys, "argv", ["b", "--run", "--detector", *args]), \
+                    patch.object(bs, "detector_binary", side_effect=AssertionError("started")), \
+                    redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                bs.main()
+            self.assertIn(message, err.getvalue())
+        # A requested check runs first, and its failure stops the runs.
+        with patch.object(sys, "argv", ["b", "--check", "--run", "--detector"]), \
+                patch.object(bs, "check_detector", return_value=1) as check, \
+                patch.object(bs, "detector_binary", side_effect=AssertionError("started")), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(bs.main(), 1)
+        check.assert_called_once()
+
+    def test_a_sparse_partial_run_is_written_and_tabulated(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        empty = dict.fromkeys(bs.DETECTOR_SUMS, 0)
+        one = {**empty, "histories": 100, "emitted": 1, "detector_ev_per_sr": 500.0,
+               "ring_ev_per_sr": 600.0}
+        for batches in [[one, {**empty, "histories": 100}], [{**empty, "histories": 100}] * 2]:
+            out = {"histories": 200, "brems_model": bs.DETECTOR_MODEL, "cutoff_ev": 2000.0,
+                   "seed": 1, "version": "0", "batches": batches}
+            done = subprocess.CompletedProcess([], 0, stdout=json.dumps(out), stderr="")
+            with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp) / "runs"), \
+                    patch.object(bs, "detector_binary", return_value=Path(sys.executable)), \
+                    patch.object(bs.subprocess, "run", return_value=done), \
+                    patch.object(sys, "argv", ["b", "--run", "--detector", "--energies", str(point["energy_ev"]),
+                                               "--histories", "200", "--output", str(Path(tmp) / "d.json")]), \
+                    redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(bs.main(), 0)
+            self.assertIn("| — |", stdout.getvalue())
+
     def test_a_detector_run_does_not_start_the_ring_runs(self):
         run = json.loads(bs.DETECTOR_RESULTS.read_text())["runs"][0]
         with tempfile.TemporaryDirectory() as tmp, \

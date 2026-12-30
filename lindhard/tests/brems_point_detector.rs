@@ -7,6 +7,10 @@ mod point_detector;
 use lindhard::electron::transport::{
     BremsPhoton, ElectronState, ElectronTally, Face, Fate, PhotonOutcome,
 };
+use lindhard::geometry::Stack;
+use lindhard::material::Material;
+use lindhard::photon::{PhotonSource, PhotonTable, PhotonTransport};
+use lindhard::rng::stream;
 use point_detector::{Acceptance, Batch, PointDetector};
 
 fn acceptance() -> Acceptance {
@@ -128,12 +132,13 @@ fn window_and_exclusion_are_half_open() {
 #[test]
 fn escapes_in_the_ring_are_split_by_whether_they_scattered() {
     let a = acceptance();
-    let escaped = |energy_ev, direction: [f64; 3]| PhotonOutcome::Escaped {
+    let escaped = |energy_ev, direction: [f64; 3], uncollided| PhotonOutcome::Escaped {
         face: Face::Front,
         energy_ev,
         direction,
         cos_exit: std::f64::consts::FRAC_1_SQRT_2,
         deposits: Vec::new(),
+        uncollided,
     };
     // `score` emits along -x.
     let straight = score(
@@ -142,7 +147,7 @@ fn escapes_in_the_ring_are_split_by_whether_they_scattered() {
         5000.0,
         0.0,
         [1.0, 0.0, 0.0],
-        escaped(5000.0, [-1.0, 0.0, 0.0]),
+        escaped(5000.0, [-1.0, 0.0, 0.0], true),
     );
     assert_eq!((straight.ring_uncollided, straight.ring_scattered), (1, 0));
     let turned = score(
@@ -151,10 +156,74 @@ fn escapes_in_the_ring_are_split_by_whether_they_scattered() {
         5000.0,
         0.0,
         [1.0, 0.0, 0.0],
-        escaped(4900.0, [-0.6, 0.8, 0.0]),
+        escaped(4900.0, [-0.6, 0.8, 0.0], false),
     );
     assert_eq!((turned.ring_uncollided, turned.ring_scattered), (0, 1));
     assert_eq!(turned.ring_scattered_ev, 4900.0);
+}
+
+/// The transport normalises the emission direction, so a photon that leaves
+/// without interacting can carry an exit direction that differs from it in the
+/// last bits. It is still uncollided.
+#[test]
+fn an_oblique_direct_escape_from_the_transport_is_uncollided() {
+    let material = Material::from_atom_fractions(&[(13, 1.0)], Some(2700.0)).unwrap();
+    let stack = Stack::new(vec![(material, 1.0)], None).unwrap();
+    let table = PhotonTable::standard();
+    let transport = PhotonTransport::new(&stack, &table).unwrap();
+    // A unit direction 45 degrees from the outward normal that normalising
+    // changes.
+    let normalised = |d: [f64; 3]| {
+        let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        d.map(|v| v / n)
+    };
+    let direction = (0..1000)
+        .map(|i| {
+            let (s, c) = (f64::from(i) * 1e-3).sin_cos();
+            let h = std::f64::consts::FRAC_1_SQRT_2;
+            [-h, h * c, h * s]
+        })
+        .find(|&d| normalised(d) != d)
+        .expect("some direction changes on normalising");
+    let source = PhotonSource {
+        energy_ev: 5000.0,
+        position: Some([1.0e-12, 0.0, 0.0]),
+        direction,
+    };
+    let outcome = transport.trace(&source, &mut stream(1, 0), None);
+    let PhotonOutcome::Escaped {
+        direction: exit,
+        uncollided,
+        ..
+    } = &outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert!(*uncollided);
+    assert_ne!(*exit, direction);
+
+    let a = acceptance();
+    let attenuation = |_: f64| 0.0;
+    let mut tally = PointDetector::new(&a, &attenuation);
+    let state = ElectronState {
+        region: 0,
+        pos: [1.0e-12, 0.0, 0.0],
+        dir: [1.0, 0.0, 0.0],
+        energy_ev: 1000.0,
+        layer: 0,
+    };
+    tally.bremsstrahlung(
+        &state,
+        &BremsPhoton {
+            energy_ev: source.energy_ev,
+            position: state.pos,
+            direction,
+            outcome,
+        },
+    );
+    tally.end_history(0, Fate::Stopped);
+    let batch = tally.into_batches().remove(0);
+    assert_eq!((batch.ring_uncollided, batch.ring_scattered), (1, 0));
 }
 
 #[test]

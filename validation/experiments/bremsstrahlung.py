@@ -115,6 +115,7 @@ DETECTOR_HISTORIES = {5000.0: 10_000_000, 10_000.0: 4_000_000, 15_000.0: 2_000_0
                       20_000.0: 2_000_000, 25_000.0: 2_000_000}
 DETECTOR_SUMS = ["histories", "emitted", "detector_ev_per_sr", "ring_ev_per_sr",
                  "ring_uncollided_ev", "ring_scattered_ev", "ring_uncollided", "ring_scattered"]
+DETECTOR_COUNTS = ["histories", "emitted", "ring_uncollided", "ring_scattered"]
 
 # The polar bin containing the detector direction, integrated over all azimuths.
 POLAR_LO_DEG, POLAR_HI_DEG = 40.0, 50.0
@@ -477,9 +478,10 @@ def consistent_sector(run: dict, measured: float) -> bool:
     return True
 
 
-def detector_fields(sums: dict, se_rel: float, point: dict) -> dict:
-    """The yields, scattered fraction, ratio and ratio range of one
-    point-detector run, from its sums over histories."""
+def detector_fields(sums: dict, se_rel: float | None, point: dict) -> dict:
+    """The yields, scattered fraction, ratio and sensitivity range of one
+    point-detector run, from its sums over histories. A statistic the run is
+    too sparse to give is None."""
     n = sums["histories"]
     omega = solid_angle_sr(POLAR_LO_DEG, POLAR_HI_DEG)
     detector = sums["detector_ev_per_sr"] / n / 1000.0
@@ -498,8 +500,11 @@ def detector_fields(sums: dict, se_rel: float, point: dict) -> dict:
     }
     if scattered is None:
         return {**out, "ratio": None, "ratio_range": None}
-    # The scattered photons at the detector's azimuth are not scored. The ring
-    # fraction is added once, and the range lets it be from nothing to twice.
+    # The scattered photons at the detector are not scored. The ring fraction is
+    # added once, and the range varies it from nothing to twice. That is a
+    # sensitivity study, not a bound on the scattered part at the detector.
+    if se_rel is None:
+        return {**out, "ratio": detector * (1.0 + scattered) / measured, "ratio_range": None}
     u = math.hypot(point["unc_rel"], se_rel)
     return {
         **out,
@@ -509,13 +514,13 @@ def detector_fields(sums: dict, se_rel: float, point: dict) -> dict:
     }
 
 
-def batch_sums(batches: list[dict]) -> tuple[dict, float]:
+def batch_sums(batches: list[dict]) -> tuple[dict, float | None]:
     """Totals over the chunks of a run and the relative standard error of the
-    detector score from their spread."""
+    detector score from their spread (None with no score or a single chunk)."""
     sums = {key: sum(b[key] for b in batches) for key in DETECTOR_SUMS}
     total, n, m = sums["detector_ev_per_sr"], sums["histories"], len(batches)
     if m < 2 or total <= 0:
-        raise ValueError("too few batches or no detector score for a standard error")
+        return sums, None
     spread = sum((b["detector_ev_per_sr"] - total * b["histories"] / n) ** 2 for b in batches)
     return sums, math.sqrt(spread * m / (m - 1)) / total
 
@@ -570,10 +575,21 @@ def simulate_detector(binary: Path, point: dict, histories: int) -> dict:
     }
 
 
-def detector_within_tolerance(run: dict) -> bool:
-    r = run["ratio_range"]
-    return (r is not None and r[0] >= 1.0 - REPRODUCTION_TOLERANCE
-            and r[1] <= 1.0 + REPRODUCTION_TOLERANCE)
+def consistent_detector_sums(sums: dict, window_kev: list[float]) -> bool:
+    """Whole counts, scores only from scored emissions, and ring counts that can
+    supply their energies from inside the window."""
+    if not all(dataset_checks.is_number(sums.get(k)) and sums[k] >= 0 for k in DETECTOR_SUMS):
+        return False
+    if not all(type(sums[k]) is int for k in DETECTOR_COUNTS):
+        return False
+    if sums["emitted"] == 0 and (sums["detector_ev_per_sr"] or sums["ring_ev_per_sr"]):
+        return False
+    # An uncollided photon leaves with its emission energy, so it was scored.
+    # A scattered one may have entered the window from outside it.
+    if sums["ring_uncollided"] > sums["emitted"]:
+        return False
+    return all(energy_fits_window(sums[f"{kind}_ev"], sums[kind], window_kev)
+               for kind in ("ring_uncollided", "ring_scattered"))
 
 
 def check_detector(datasets: list[dict]) -> int:
@@ -594,7 +610,7 @@ def check_detector(datasets: list[dict]) -> int:
         if p is None:
             continue
         sums = r.get("sums") or {}
-        if (not all(dataset_checks.is_number(sums.get(k)) and sums[k] >= 0 for k in DETECTOR_SUMS)
+        if (not consistent_detector_sums(sums, p["window_kev"])
                 or not dataset_checks.is_number(r.get("detector_standard_error_rel"))
                 or not 0 < r["detector_standard_error_rel"] < 1):
             errs.append(f"{r['id']}: missing or invalid sums or standard error")
@@ -632,18 +648,23 @@ def check_detector(datasets: list[dict]) -> int:
 
 
 def detector_table(results: dict) -> str:
+    def cell(value, spec: str) -> str:
+        return "—" if value is None else format(value, spec)
+
     lines = [
-        "| Target | Spectrum | E₀ (keV) | Histories | Emitted photons | Standard error | Detector / ring | Scattered / uncollided | Detector / measured | Range | Within 0.75–1.25 |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Target | Spectrum | E₀ (keV) | Histories | Emitted photons | Standard error | Detector / ring | Scattered / uncollided | Detector / measured | Sensitivity range |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in results["runs"]:
+        se = r["detector_standard_error_rel"]
+        bounds = r["ratio_range"]
+        span = "—" if bounds is None else f"{bounds[0]:.2f}–{bounds[1]:.2f}"
         lines.append(
             f"| {r['target']} | {r['brems_model']} | {r['energy_ev'] / 1000.0:g} "
             f"| {r['sums']['histories']:,} | {r['sums']['emitted']:,} "
-            f"| {r['detector_standard_error_rel'] * 100:.1f}% | {r['detector_over_ring']:.3f} "
-            f"| {r['scattered_over_uncollided']:.3f} | {r['ratio']:.2f} "
-            f"| {r['ratio_range'][0]:.2f}–{r['ratio_range'][1]:.2f} "
-            f"| {'yes' if detector_within_tolerance(r) else 'no'} |"
+            f"| {'—' if se is None else f'{se * 100:.1f}%'} | {cell(r['detector_over_ring'], '.3f')} "
+            f"| {cell(r['scattered_over_uncollided'], '.3f')} | {cell(r['ratio'], '.2f')} "
+            f"| {span} |"
         )
     return "\n".join(lines)
 
@@ -657,10 +678,12 @@ def write_detector_results(path: Path, runs: list[dict]) -> dict:
             "intervals. A next-event score of every emitted photon (dipole pattern about the "
             "electron's direction, attenuation to the face) gives the uncollided part; the "
             "scattered fraction counted in the 40 to 50 degree ring of the same run is added. "
-            "The ratio range adds the measurement uncertainty and the standard error in "
-            "quadrature and lets the scattered fraction at the detector be 0 to twice the ring's"
+            "The ratio range is a sensitivity study, not a bound: it adds the measurement "
+            "uncertainty and the standard error in quadrature and varies the scattered "
+            "fraction from 0 to twice the ring's. The score is the central ray of the "
+            "measured 0.00335 sr aperture and the scattered fraction is not measured there, "
+            "so these results decide no reproduction criterion"
         ),
-        "reproduction_tolerance": REPRODUCTION_TOLERANCE,
         "runs": runs,
     }
     path.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
@@ -895,49 +918,40 @@ def main() -> int:
         return 2
     datasets = load_datasets()
     points = runnable_points(datasets)
-    required = SECTOR_MODELS if a.sector else MODELS
+    if a.detector and a.sector:
+        ap.error("--detector and --sector are separate comparisons")
+    if a.detector and a.models and set(a.models) != {DETECTOR_MODEL}:
+        ap.error(f"the detector comparison runs {DETECTOR_MODEL} only")
+    required = (DETECTOR_MODEL,) if a.detector else SECTOR_MODELS if a.sector else MODELS
     a.models = a.models or required
     if a.output is not None and not a.run:
         ap.error("--output requires --run")
-    if a.run and a.detector:
-        wanted = [p for p in points
-                  if (a.targets is None or p["target"] in a.targets)
-                  and (a.energies is None or p["energy_ev"] in a.energies)]
-        output = a.output or DETECTOR_RESULTS
-        if not wanted:
-            ap.error("no runnable points match the selection")
-        incomplete = len(wanted) != len(points) or a.histories is not None
-        if incomplete and output.resolve() == DETECTOR_RESULTS.resolve():
-            ap.error("a partial run or --histories requires --output")
-        binary = detector_binary()
-        runs = []
-        for p in wanted:
-            histories = a.histories or DETECTOR_HISTORIES[p["energy_ev"]]
-            print(f"running {p['target']} at {p['energy_ev']} eV ({histories} histories)...",
-                  flush=True)
-            runs.append(simulate_detector(binary, p, histories))
-        print(detector_table(write_detector_results(output, runs)))
-        return 0
     if a.run:
         wanted = [
             p for p in points
             if (a.targets is None or p["target"] in a.targets)
             and (a.energies is None or p["energy_ev"] in a.energies)
         ]
-        committed = SECTOR_RESULTS if a.sector else RESULTS
+        mode = "detector" if a.detector else "sector" if a.sector else "ring"
+        reserved = {"ring": RESULTS, "sector": SECTOR_RESULTS, "detector": DETECTOR_RESULTS}
+        committed = reserved[mode]
         output = a.output or committed
         destination = output.resolve()
-        other_results = RESULTS if a.sector else SECTOR_RESULTS
-        if destination == other_results.resolve():
-            ap.error(f"{other_results} is reserved for {'ring' if a.sector else 'sector'} runs")
+        for other, path in reserved.items():
+            if other != mode and destination == path.resolve():
+                ap.error(f"{path} is reserved for {other} runs")
         if not wanted:
             ap.error("no runnable points match the selection")
-        minimum_histories = histories_of(a.sector)
-        histories = minimum_histories if a.histories is None else a.histories
-        if histories < 1:
+        if a.histories is not None and a.histories < 1:
             ap.error("--histories must be positive")
-        incomplete = (len(wanted) != len(points) or set(a.models) != set(required)
-                      or histories < minimum_histories)
+        if a.detector:
+            # Any --histories is a different run from the published one.
+            incomplete = len(wanted) != len(points) or a.histories is not None
+        else:
+            minimum_histories = histories_of(a.sector)
+            histories = minimum_histories if a.histories is None else a.histories
+            incomplete = (len(wanted) != len(points) or set(a.models) != set(required)
+                          or histories < minimum_histories)
         if incomplete and destination == committed.resolve():
             ap.error("a partial or reduced-statistics run requires --output separate from the committed results")
         if not output.parent.is_dir() or output.is_dir():
@@ -952,7 +966,17 @@ def main() -> int:
     if a.check:
         if check(datasets) or check(datasets, sector=True) or check_detector(datasets):
             return 1
-    if a.run:
+    if a.run and a.detector:
+        binary = detector_binary()
+        runs = []
+        for p in wanted:
+            n = DETECTOR_HISTORIES[p["energy_ev"]] if a.histories is None else a.histories
+            print(f"running {p['target']} at {p['energy_ev']} eV ({n} histories)...", flush=True)
+            runs.append(simulate_detector(binary, p, n))
+        results = write_detector_results(output, runs)
+        print(f"wrote {output}")
+        print(detector_table(results))
+    elif a.run:
         binary = lindhard_cli.SweepBinary(lindhard_cli.lindhard_binary())
         runs = []
         for model, p in ((m, p) for m in MODELS if m in a.models for p in wanted):

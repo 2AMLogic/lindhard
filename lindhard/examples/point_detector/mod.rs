@@ -150,8 +150,8 @@ impl<'a> PointDetector<'a> {
         let PhotonOutcome::Escaped {
             face: Face::Front,
             energy_ev,
-            direction,
             cos_exit,
+            uncollided,
             ..
         } = &photon.outcome
         else {
@@ -162,8 +162,9 @@ impl<'a> PointDetector<'a> {
         if !(polar >= lo && polar < hi && self.acceptance.accepts(*energy_ev)) {
             return;
         }
-        // An interaction changes the direction (and Compton the energy too).
-        if *direction == photon.direction && *energy_ev == photon.energy_ev {
+        // The transport's own collision state: it normalises the emission
+        // direction, so an exit direction need not equal it bit for bit.
+        if *uncollided {
             self.current.ring_uncollided += 1;
             self.current.ring_uncollided_ev += energy_ev;
         } else {

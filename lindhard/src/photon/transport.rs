@@ -91,6 +91,10 @@ pub enum PhotonOutcome {
         /// The recoil-electron deposits made before it left, in order. With
         /// `energy_ev` they sum to its energy at emission.
         deposits: Vec<PhotonDeposit>,
+        /// Whether it left without any interaction, coherent scattering
+        /// included (as `direction` carries the source direction normalised,
+        /// comparing directions does not tell).
+        uncollided: bool,
     },
     /// It ended in the target, and these are all the deposits it made there,
     /// in order: the recoil electron of each incoherent scattering
@@ -377,6 +381,7 @@ impl PhotonMaterials {
                             direction: dir,
                             cos_exit,
                             deposits,
+                            uncollided,
                         };
                     }
                 },
