@@ -520,24 +520,8 @@ impl AtomicElastic {
         energy_ev: &[f64],
         solver: SolverOptions,
     ) -> Result<Self, ElasticTableError> {
-        check_grid(energy_ev)?;
-        let results: Vec<Result<AtomicElasticRow, ElasticError>> = energy_ev
-            .par_iter()
-            .map(|&e| AtomicElasticRow::solve(pot, e, solver))
-            .collect();
-        let mut rows = Vec::with_capacity(results.len());
-        for (r, &e) in results.into_iter().zip(energy_ev) {
-            rows.push(r.map_err(|source| ElasticTableError::Solve {
-                z,
-                energy_ev: e,
-                source,
-            })?);
-        }
-        Ok(Self {
-            z,
-            potential: description.to_string(),
-            solver,
-            rows,
+        Self::solve_grid(z, description, energy_ev, solver, |e| {
+            AtomicElasticRow::solve(pot, e, solver)
         })
     }
 
@@ -563,15 +547,27 @@ impl AtomicElastic {
         if corrections.is_none() {
             return Self::compute(z, pot, description, energy_ev, solver);
         }
+        Self::solve_grid(z, description, energy_ev, solver, |e| {
+            let corrected = CorrectedPotential::new(pot, density, e, corrections)?;
+            let pw = corrected.solver(solver)?.partial_waves()?;
+            Ok(AtomicElasticRow::from_partial_waves(e, &pw))
+        })
+    }
+
+    /// Check the grid, run `solve` at every energy in parallel and build the
+    /// result. The error reported is the one at the lowest failing energy.
+    fn solve_grid(
+        z: u8,
+        description: &str,
+        energy_ev: &[f64],
+        solver: SolverOptions,
+        solve: impl Fn(f64) -> Result<AtomicElasticRow, ElasticError> + Send + Sync,
+    ) -> Result<Self, ElasticTableError> {
         check_grid(energy_ev)?;
-        let results: Vec<Result<AtomicElasticRow, ElasticError>> = energy_ev
-            .par_iter()
-            .map(|&e| {
-                let corrected = CorrectedPotential::new(pot, density, e, corrections)?;
-                let pw = corrected.solver(solver)?.partial_waves()?;
-                Ok(AtomicElasticRow::from_partial_waves(e, &pw))
-            })
-            .collect();
+        // Collect every result before inspecting any: a fallible parallel
+        // collect could report a different energy on different thread counts.
+        let results: Vec<Result<AtomicElasticRow, ElasticError>> =
+            energy_ev.par_iter().map(|&e| solve(e)).collect();
         let mut rows = Vec::with_capacity(results.len());
         for (r, &e) in results.into_iter().zip(energy_ev) {
             rows.push(r.map_err(|source| ElasticTableError::Solve {
