@@ -12,8 +12,8 @@ use std::sync::OnceLock;
 use lindhard::electron::data::{ElectronDataError, SamplingAxis, CACHE_FORMAT_VERSION};
 use lindhard::electron::elastic::table::{
     build_elastic_table, combine, default_energy_grid, default_probability_grid, log_energy_grid,
-    mean_one_minus_cos, AtomicElastic, ElasticTableError, ElasticTableOptions, PotentialSource,
-    SalvatDhfsTable, ThomasFermiYukawa, DEFAULT_REFINE_TOLERANCE,
+    mean_one_minus_cos, AtomicElastic, AtomicElasticRow, ElasticTableError, ElasticTableOptions,
+    PotentialSource, SalvatDhfsTable, ThomasFermiYukawa, DEFAULT_REFINE_TOLERANCE,
 };
 use lindhard::electron::elastic::{ElasticError, ScreenedPotential, SolverOptions};
 use lindhard::material::Material;
@@ -413,6 +413,45 @@ fn corrected_atomic_results_feed_the_table() {
     let m = Material::from_atom_fractions(&[(14, 1.0)], None).unwrap();
     let t = combine(&m, &[x], &default_probability_grid(), None).unwrap();
     assert!(t.model().contains("exchange on (test)"));
+}
+
+#[test]
+fn solve_errors_name_the_lowest_failing_energy() {
+    use lindhard::electron::elastic::Corrections;
+    // Too few partial waves for the upper energies, enough for the lowest.
+    let opts = SolverOptions {
+        max_l: 40,
+        ..SolverOptions::default()
+    };
+    let grid = [20.0, 5.0e3, 1.0e4, 2.0e4];
+    let y = ThomasFermiYukawa::yukawa(14).unwrap();
+    let exchange = Corrections {
+        exchange: true,
+        correlation_polarization: None,
+    };
+    for threads in [1, 2] {
+        let (plain, corrected) = with_threads(threads, || {
+            (
+                AtomicElastic::compute(14, &y, "test", &grid, opts),
+                AtomicElastic::compute_corrected(14, &y, &y, "test", &grid, &exchange, opts),
+            )
+        });
+        for r in [plain, corrected] {
+            match r {
+                Err(ElasticTableError::Solve {
+                    z: 14,
+                    energy_ev,
+                    source: ElasticError::NotConverged(40),
+                }) => assert_eq!(energy_ev, 5.0e3, "{threads} threads"),
+                other => panic!("expected a solve error, got {other:?}"),
+            }
+        }
+    }
+    // The lowest energy solves, and every one above it fails on its own.
+    assert!(AtomicElasticRow::solve(&y, grid[0], opts).is_ok());
+    for &e in &grid[1..] {
+        assert!(AtomicElasticRow::solve(&y, e, opts).is_err(), "{e} eV");
+    }
 }
 
 #[test]
