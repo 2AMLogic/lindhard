@@ -10,7 +10,9 @@
 //! purpose. The classes are created at import time with two bases each, which
 //! `create_exception!` cannot express, and looked up when an error is raised.
 
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use std::path::Path;
+
+use pyo3::exceptions::{PyFileNotFoundError, PyOSError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple, PyType};
 
@@ -65,6 +67,27 @@ fn raise(name: &str, msg: String) -> PyErr {
 /// An invalid configuration.
 pub(crate) fn input(msg: impl std::fmt::Display) -> PyErr {
     raise("InputError", msg.to_string())
+}
+
+/// A file that could not be accessed: `FileNotFoundError` if it does not
+/// exist, `OSError` otherwise, naming the path.
+pub(crate) fn io_err(path: &Path, e: std::io::Error) -> PyErr {
+    let msg = format!("{}: {e}", path.display());
+    if e.kind() == std::io::ErrorKind::NotFound {
+        PyFileNotFoundError::new_err(msg)
+    } else {
+        PyOSError::new_err(msg)
+    }
+}
+
+/// Read a TOML input file and parse it; a parse failure is an `InputError`
+/// naming the path.
+pub(crate) fn read_toml<T, E: std::fmt::Display>(
+    path: &Path,
+    parse: impl FnOnce(&str) -> Result<T, E>,
+) -> PyResult<T> {
+    let text = std::fs::read_to_string(path).map_err(|e| io_err(path, e))?;
+    parse(&text).map_err(|e| input(format!("{}: invalid input: {e}", path.display())))
 }
 
 /// A failed run, with the full context chain (outermost first) as the CLI

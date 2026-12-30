@@ -119,13 +119,7 @@ pub(crate) fn to_dict<'py>(
 /// `RunResult.write`) into a dict of NumPy arrays.
 #[pyfunction]
 pub(crate) fn read_damage_export(py: Python<'_>, path: PathBuf) -> PyResult<Bound<'_, PyDict>> {
-    let text = std::fs::read_to_string(&path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            pyo3::exceptions::PyFileNotFoundError::new_err(format!("{}: {e}", path.display()))
-        } else {
-            pyo3::exceptions::PyOSError::new_err(format!("{}: {e}", path.display()))
-        }
-    })?;
+    let text = std::fs::read_to_string(&path).map_err(|e| errors::io_err(&path, e))?;
     let (r, p) = VoxelReport::read_export_csv(&text)
         .map_err(|e| errors::input(format!("{}: {e}", path.display())))?;
     to_dict(py, &r, &p)
