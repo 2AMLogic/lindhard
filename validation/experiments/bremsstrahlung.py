@@ -366,7 +366,7 @@ def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int,
             return None
         return summary
 
-    summary, reused = lindhard_cli.run_dir(
+    summary, reused, _ = lindhard_cli.run_dir(
         workdir, input_toml(point, histories, model, sector), launch, SUMMARY, read_summary,
         f"{label} ({histories} histories)", binary_id=binary.sha256, data_files=[optical_elf(point)],
     )

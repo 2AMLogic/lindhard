@@ -270,8 +270,8 @@ def run_one(binary: Path | lindhard_cli.SweepBinary, binary_id: str, text: str, 
     prints = elf_fingerprints(text)
     if prints is None:
         lindhard_cli.die(f"cannot fingerprint the optical_elf files of {workdir / lindhard_cli.INPUT_NAME}")
-    s, reused = lindhard_cli.run_dir(workdir, text, launch, SUMMARY, read_summary, workdir.name,
-                                     binary_id=binary_id, data_files=list(prints), reuse=reuse)
+    s, reused, _ = lindhard_cli.run_dir(workdir, text, launch, SUMMARY, read_summary, workdir.name,
+                                        binary_id=binary_id, data_files=list(prints), reuse=reuse)
     if reused:
         print(f"  reusing {workdir.name}", file=sys.stderr)
     r = s["results"]

@@ -260,9 +260,10 @@ def _lock_run_directory(workdir: Path):
 
 def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summary_name: str,
             read_summary: Callable[[Path], dict | None], label: str, binary_id: str | None = None,
-            data_files: Iterable[Path | str] = (), *, reuse: bool = True) -> tuple[dict, bool]:
+            data_files: Iterable[Path | str] = (), *, reuse: bool = True) -> tuple[dict, bool, dict]:
     """Make a `lindhard` run in `workdir`, reusing the finished one there when
-    the contract allows; return its summary and whether it was reused.
+    the contract allows. Return its summary, whether it was reused, and the
+    fingerprints validated for that summary while holding the directory lock.
 
     The run directory holds the input `input.toml` (written from `text`), the
     output directory `out/` and its summary `out/<summary_name>`. `launch(inp,
@@ -290,7 +291,7 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
         if reuse and binary_id is not None:
             s = reusable(workdir, text, summary_name, read_summary, want)
             if s is not None:
-                return s, True
+                return s, True, want
         manifest.unlink(missing_ok=True)  # invalidate before touching the outputs
         summary.unlink(missing_ok=True)  # the next launch must produce its own summary
         inp.write_text(text)
@@ -336,7 +337,7 @@ def run_dir(workdir: Path, text: str, launch: Callable[[Path, Path], None], summ
             tmp = workdir / (MANIFEST_NAME + ".tmp")
             tmp.write_text(json.dumps(record, indent=2) + "\n")
             os.replace(tmp, manifest)
-        return s, False
+        return s, False, want
 
 
 def run(problem: dict, workdir: Path, binary: Path | SweepBinary | None = None,
@@ -357,8 +358,8 @@ def run(problem: dict, workdir: Path, binary: Path | SweepBinary | None = None,
         if proc.returncode != 0:
             die(f"lindhard failed on {problem['id']}:\n{proc.stderr}")
 
-    s, _ = run_dir(workdir, text, launch, "summary.json", _read_summary, problem["id"],
-                   binary_id=binary_id, data_files=problem.get("stopping_tables") or [])
+    s, _, _ = run_dir(workdir, text, launch, "summary.json", _read_summary, problem["id"],
+                      binary_id=binary_id, data_files=problem.get("stopping_tables") or [])
     r = s["results"]
     sputtered = r["recoils"]["sputtered"]
     return {

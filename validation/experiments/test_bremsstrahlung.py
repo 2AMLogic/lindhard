@@ -884,6 +884,40 @@ class Results(unittest.TestCase):
 
 
 class ApertureResults(unittest.TestCase):
+    def test_fresh_and_reused_scores_keep_the_validated_optical_digest(self):
+        p, model = aperture.cases([base()])[0]
+        n = aperture.HISTORIES[p["target"]][p["energy_ev"]]
+        sums = dict(histories=n, emitted=1, collisions=0, direct_ev_per_sr=2.0,
+                    scattered_ev_per_sr=0.0, history_score_squared=4.0)
+        payload = {**aperture.setup(p, model), "sums": sums, "version": "fixture"}
+        done = subprocess.CompletedProcess([], 0, stdout=json.dumps(payload))
+        cli = aperture.cli
+        binary = cli.SweepBinary(Path(sys.executable))
+        run_dir = cli.run_dir
+
+        with tempfile.TemporaryDirectory() as tmp:
+            elf = Path(tmp) / "optical.toml"
+
+            def replace_after_validation(*args, **kwargs):
+                completed = run_dir(*args, **kwargs)
+                elf.write_bytes(b"replacement")
+                return completed
+
+            with (patch.object(bs, "RUNS", Path(tmp) / "runs"),
+                  patch.object(bs, "optical_elf", return_value=elf),
+                  patch.object(cli, "invoke", return_value=done) as launch,
+                  patch.object(cli, "run_dir", side_effect=replace_after_validation)):
+                for case in ("fresh", "reused"):
+                    with self.subTest(case=case):
+                        # Restore the original input so the second call hits the cache.
+                        elf.write_bytes(b"original")
+                        digest = cli.sha256_file(elf)
+                        row = aperture.simulate(binary, p, model)
+                        launch.assert_called_once()
+                        self.assertEqual(row["elf_sha256"], digest)
+                        with self.assertRaisesRegex(ValueError, "optical input differs"):
+                            aperture.check_run(row, p, model)
+
     def test_all_and_only_eligible_measurements_for_both_spectra(self):
         d = base()
         cases = aperture.cases([d])

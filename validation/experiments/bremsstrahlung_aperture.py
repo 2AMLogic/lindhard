@@ -154,14 +154,15 @@ def simulate(binary, p, model):
         except (KeyError, TypeError, ValueError, OSError):
             return None
 
-    elf = bs.optical_elf(p)
-    raw, reused = cli.run_dir(bs.RUNS / label, bs.input_toml(p, n, model), launch, name,
-                              read, label, binary_id=binary.sha256, data_files=[elf])
+    raw, reused, fingerprints = cli.run_dir(
+        bs.RUNS / label, bs.input_toml(p, n, model), launch, name, read, label,
+        binary_id=binary.sha256, data_files=[bs.optical_elf(p)],
+    )
     if reused:
         print(f"reused {label}", flush=True)
     raw.pop("software")
-    return {**raw, "target": p["target"], "binary_sha256": binary.sha256,
-            "elf_sha256": cli.sha256_file(elf), **derived(raw["sums"], p)}
+    return {**raw, "target": p["target"], "binary_sha256": fingerprints["binary_sha256"],
+            "elf_sha256": fingerprints["data_files"][0]["sha256"], **derived(raw["sums"], p)}
 
 
 def table(result):
