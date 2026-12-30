@@ -4352,7 +4352,8 @@ escaping energy per steradian at the detector's single azimuth equals the
 all-azimuth average. Solid-angle normalization leaves this difference in
 angular acceptance. With an oblique beam the dipole emission pattern can
 vary with azimuth, and the tally integrates over it. The angular bias in
-the escaped energy after photon transport has yet to be quantified.
+the escaped energy after photon transport is estimated below with
+azimuth-binned runs, at statistics too low to bound it.
 
 <!-- validation:level3-bremsstrahlung:begin -->
 | Target | Spectrum | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard (ring average) | Ring / measured | Histories | Accepted photons | Approx. counting uncertainty |
@@ -4370,15 +4371,41 @@ the escaped energy after photon transport has yet to be quantified.
 
 Energy of the bremsstrahlung photons leaving the front face per incident electron and per steradian, averaged over the 40 to 50 degree polar ring at all azimuths (0.774 sr), over the photon-energy window less its excluded intervals. The measurement covers a 0.00335 sr detector at one azimuth. The approximate counting uncertainty is 1/√N for N accepted photons, assuming independent Poisson arrivals of equal energy. It omits the spread in photon energies and correlations within a history. Per-run values: `validation/experiments/bremsstrahlung_results.json`; datasets: `validation/data/bremsstrahlung/`; provenance: [`data-provenance.md`](data-provenance.md).
 
-**Result.** With lindhard `v0.1.0-106-ga41dac4d`, the `kramers-born` ring-average yields range from 0.46 to 0.61 of the measured yields (0 of 5 ratios within 25% of unity) and the `elwert-born` ring-average yields range from 0.88 to 0.97 of the measured yields (5 of 5 ratios within 25% of unity). The angular bias in the escaped energy is unquantified, so the Al detector comparison remains open.
+**Result.** With lindhard `v0.1.0-106-ga41dac4d`, the `kramers-born` ring-average yields range from 0.46 to 0.61 of the measured yields (0 of 5 ratios within 25% of unity) and the `elwert-born` ring-average yields range from 0.88 to 0.97 of the measured yields (5 of 5 ratios within 25% of unity). These are ring averages, not detector results.
+
+**Toward the detector.** The same ring, keeping exit azimuths within 45 degrees of the detector's. *Sector / ring* is the angular bias of the ring average; *Range* is the sector ratio less and plus the measurement and counting uncertainties added in quadrature.
+
+| Target | Spectrum | E₀ (keV) | Histories | Ring / measured | Sector photons | Sector / ring | Sector / measured | Range | Within 0.75–1.25 |
+|---|---|---|---|---|---|---|---|---|---|
+| Al | elwert-born | 5 | 4,000,000 | 0.77 | 5 | 1.50 | 1.16 | 0.63–1.69 | no |
+| Al | elwert-born | 10 | 4,000,000 | 0.83 | 19 | 1.14 | 0.94 | 0.71–1.17 | no |
+| Al | elwert-born | 15 | 4,000,000 | 0.86 | 27 | 0.92 | 0.80 | 0.63–0.97 | no |
+| Al | elwert-born | 20 | 4,000,000 | 0.96 | 36 | 0.70 | 0.67 | 0.54–0.79 | no |
+| Al | elwert-born | 25 | 4,000,000 | 0.87 | 51 | 0.92 | 0.79 | 0.66–0.93 | no |
+
+With lindhard `v0.1.0-111-gc154f105`, `elwert-born` sector ratios range from 0.67 to 1.16, with the full range within tolerance at 0 of 5 points (not at 5, 10, 15, 20, 25 keV). Per-run values: `validation/experiments/bremsstrahlung_sector_results.json`.
 <!-- validation:level3-bremsstrahlung:end -->
 
 The five Born simulated yields are those of the earlier Born-only rerun
 (revision `eeadf89c`), bit for bit. At 5 keV the Elwert run has only 41
 accepted photons (16 % counting uncertainty). The 15 to 25 keV points
-exclude 7 to 9 keV in both the simulation and the measurement. Establishing
-reproduction for Al requires a detector-matched energy tally or a quantitative
-bound on the angular bias. The two-element criterion in #566 remains open.
+exclude 7 to 9 keV in both the simulation and the measurement.
+
+**The sector runs.** `bremsstrahlung.py --run --sector` bins the exit azimuth
+(`[electron.tally.photon] azimuth_bins = 8`) and keeps the azimuths within 45
+degrees of the detector's, on the specular side. The sector's width, the model
+(`elwert-born` only) and the history count were fixed before any sector result
+was seen. The count, 4 million per point, is what fitted the CPU time
+available, not what the comparison needs. No point has its full range within
+25 % of unity, so **Al is not reproduced at the detector**. The per-point
+sector / ring values run from 0.70 to 1.50 and rest on 5 to 51 photons, where
+the 1/√N estimate is rough. Pooled over the five energies, a sum chosen after
+seeing the points, the sector holds 138 of the ring's 603 accepted photons
+(23 %, against 25 % for no azimuthal bias). That does not resolve a bias, and
+it does not exclude one large enough to matter at 25 keV. The sector also spans
+90 degrees of azimuth and 10 degrees of polar angle, so it is still much wider
+than the detector. A narrower acceptance at a useful counting uncertainty needs
+many times these histories. The two-element criterion in #566 remains open.
 
 **Limits of the Al ring-average comparison.**
 

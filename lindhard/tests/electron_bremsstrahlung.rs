@@ -1092,7 +1092,13 @@ fn an_azimuth_grid_splits_the_joint_spectrum_and_changes_nothing_else() {
     let front = |r: &ElectronReport| r.photons.as_ref().unwrap().front.clone().unwrap();
     let (a, b) = (front(&split), front(&plain));
     assert!(b.joint_spectrum.iter().all(|c| c.azimuth_deg.is_none()));
-    assert!(a.joint_spectrum.len() > b.joint_spectrum.len());
+    let azimuths: std::collections::BTreeSet<i64> = a
+        .joint_spectrum
+        .iter()
+        .map(|c| c.azimuth_deg.expect("split")[0].round() as i64)
+        .collect();
+    assert!(azimuths.len() > 1, "{azimuths:?}");
+    assert!(a.joint_spectrum.len() >= b.joint_spectrum.len());
     for cell in &b.joint_spectrum {
         let parts = a
             .joint_spectrum
@@ -1103,6 +1109,8 @@ fn an_azimuth_grid_splits_the_joint_spectrum_and_changes_nothing_else() {
         assert!((sum - cell.sum_ev).abs() <= 1e-9 * cell.sum_ev);
     }
     let mut merged = split.clone();
+    // The echoed configuration is the one intended difference.
+    merged.metadata.config.photon.as_mut().unwrap().azimuth = None;
     let (m, q) = (
         merged.photons.as_mut().unwrap(),
         plain.photons.as_ref().unwrap(),

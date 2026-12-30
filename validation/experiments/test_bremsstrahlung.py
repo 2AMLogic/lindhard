@@ -383,6 +383,50 @@ class Inputs(unittest.TestCase):
         self.assertEqual(bs.energy_window_text(point), "2–15")
 
 
+class Sector(unittest.TestCase):
+    @staticmethod
+    def cell(azimuth, energy):
+        return {**DetectorEnergy.cell(energy), "azimuth_deg": [azimuth, azimuth + 45]}
+
+    def test_only_the_azimuths_about_the_detector_are_kept(self):
+        cells = [self.cell(a, 2250) for a in range(-180, 180, 45)]
+        point = {"window_kev": [2, 5]}
+        front = {"joint_spectrum": cells}
+        self.assertEqual(bs.detector_yield(front, point), (8 * 2250, 8))
+        self.assertEqual(bs.detector_yield(front, point, 45.0), (2 * 2250, 2))
+
+    def test_a_spectrum_without_azimuth_bins_is_refused(self):
+        front = {"joint_spectrum": [DetectorEnergy.cell(2250)]}
+        with self.assertRaisesRegex(ValueError, "no azimuth bins"):
+            bs.detector_yield(front, {"window_kev": [2, 5]}, 45.0)
+
+    def test_only_sector_runs_bin_the_azimuth(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        self.assertNotIn("azimuth_bins", bs.input_toml(point, 100))
+        self.assertIn("azimuth_bins = 8\n", bs.input_toml(point, 100, sector=True))
+
+    def check_edited(self, edit) -> str:
+        data = json.loads(bs.SECTOR_RESULTS.read_text())
+        edit(data["runs"])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "SECTOR_RESULTS", Path(tmp) / "s.json"):
+            bs.SECTOR_RESULTS.write_text(json.dumps(data))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(bs.check(bs.load_datasets(), sector=True), 1)
+        return err.getvalue()
+
+    def test_committed_sector_results_match_the_dataset(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(bs.check(bs.load_datasets(), sector=True), 0)
+
+    def test_a_missing_sector_point_fails(self):
+        self.assertIn("no result for Al", self.check_edited(lambda runs: runs.pop()))
+
+    def test_an_inconsistent_sector_ratio_fails(self):
+        def edit(runs):
+            runs[0]["sector_ratio"] = 1.0
+        self.assertIn("inconsistent azimuth-sector", self.check_edited(edit))
+
+
 class Results(unittest.TestCase):
     def test_committed_results_match_the_dataset(self):
         self.assertTrue(bs.RESULTS.is_file(), "missing committed bremsstrahlung results")

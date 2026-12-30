@@ -20,8 +20,8 @@ Standard library only.
                                      The default for a full run is
                                      validation/experiments/bremsstrahlung_results.json.
     bremsstrahlung.py --run --sector
-                           the same runs with the exit azimuth binned, written
-                           to bremsstrahlung_sector_results.json
+                           the elwert-born runs with the exit azimuth binned,
+                           written to bremsstrahlung_sector_results.json
     bremsstrahlung.py --markdown     print the table that validation/
                                      update_docs.py splices into
                                      docs/validation.md
@@ -34,6 +34,8 @@ less its `exclude_kev`). The generation cutoff is the window's lower edge.
 Scattering can reduce a photon's energy below that edge. The joint spectrum
 records the actual exit energy summed in each energy and polar bin. Sum the
 accepted bins and divide by their solid angle (0.774 sr).
+
+`--sector` keeps the exit azimuths within 45 degrees of the detector's.
 
 The measured observable is the yield at a single azimuth (45 degrees from the
 surface normal, 90 degrees from a 45-degree incident beam, 0.00335 sr detector
@@ -82,6 +84,9 @@ AZIMUTH_BINS = 8
 # 90 degrees from the incident beam on the specular side, which is azimuth 0
 # (the beam's `azimuth_deg`). Fixed before any sector result was seen.
 SECTOR_HALF_DEG = 45.0
+# Only the model that reproduces the ring average is run toward the detector;
+# the Born spectrum already falls below the tolerance over the ring.
+SECTOR_MODELS = ["elwert-born"]
 # Histories per point of the sector runs: what fitted one CPU-hour for the five
 # energies, not what the comparison needs. Fixed before any sector result.
 SECTOR_HISTORIES = 4_000_000
@@ -504,11 +509,12 @@ def check(datasets: list[dict], sector: bool = False) -> int:
         return 1
     failed = False
     points = runnable_points(datasets)
-    expected = {(p["target"], p["energy_ev"], m) for p in points for m in MODELS}
+    models = SECTOR_MODELS if sector else MODELS
+    expected = {(p["target"], p["energy_ev"], m) for p in points for m in models}
     for target, energy_ev, model in sorted(set(have) - expected, key=str):
         print(f"error: unexpected result for {target} at {energy_ev} eV ({model})", file=sys.stderr)
         failed = True
-    for p, model in ((p, m) for m in MODELS for p in points):
+    for p, model in ((p, m) for m in models for p in points):
         r = have.get((p["target"], p["energy_ev"], model))
         if r is None:
             print(f"error: no result for {p['target']} at {p['energy_ev']} eV ({model})",
@@ -654,7 +660,7 @@ def main() -> int:
     ap.add_argument("--histories", type=int, help="histories per point, for --run")
     ap.add_argument("--targets", nargs="+")
     ap.add_argument("--energies", nargs="+", type=float)
-    ap.add_argument("--models", nargs="+", choices=MODELS, default=MODELS)
+    ap.add_argument("--models", nargs="+", choices=MODELS)
     ap.add_argument("--output", type=Path, help="results destination for --run")
     a = ap.parse_args()
     if not (a.datasets or a.check or a.run or a.markdown):
@@ -662,6 +668,8 @@ def main() -> int:
         return 2
     datasets = load_datasets()
     points = runnable_points(datasets)
+    required = SECTOR_MODELS if a.sector else MODELS
+    a.models = a.models or required
     if a.output is not None and not a.run:
         ap.error("--output requires --run")
     if a.run:
@@ -676,7 +684,7 @@ def main() -> int:
             ap.error("no runnable points match the selection")
         if a.histories is not None and a.histories < 1:
             ap.error("--histories must be positive")
-        incomplete = (len(wanted) != len(points) or set(a.models) != set(MODELS)
+        incomplete = (len(wanted) != len(points) or set(a.models) != set(required)
                       or (a.histories is not None
                           and any(a.histories < histories_of(a.sector) for p in wanted)))
         if incomplete and output.resolve() == committed.resolve():
