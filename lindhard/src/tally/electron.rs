@@ -50,15 +50,13 @@
 //!   of electrons that fell below the stopping threshold (an electron range
 //!   distribution), and the same moments for the primaries alone
 //!   ([`PrimaryStoppingPoints`]: the penetration depth of stopped primaries).
-//! - **Bremsstrahlung photons** (with the electron transport's bremsstrahlung
-//!   channel on, off by default). Every photon the `bremsstrahlung` hook
-//!   reports is counted where it ended: its energy spectrum by exit face (an
+//! - **Emitted photons** (characteristic and bremsstrahlung, opt-in). Every photon is counted where it ended: its energy spectrum by exit face (an
 //!   energy histogram per face, and optionally the energy per polar-angle bin
 //!   from the outward normal), and the photon-borne energy it left in each
 //!   layer, which is kept apart from the electron-borne deposits. See
 //!   [`PhotonEmission`].
 //! - **Energy balance.** The incident energy plus the Fermi-sea source equals
-//!   the deposited, escaped, trapped, barrier and bremsstrahlung terms, see
+//!   the deposited, escaped, trapped, barrier and radiated terms, see
 //!   [the energy balance](#the-energy-balance) and [`ElectronEnergyBudget`].
 //! - **Table coverage.** A numerical diagnostic, not a physical result: per
 //!   layer and channel, how many rate evaluations of the transport read the
@@ -142,7 +140,7 @@
 //!
 //! ```text
 //! incident + fermi_sea = deposited + escaped + trapped + barrier
-//!                      + bremsstrahlung (with the bremsstrahlung channel on)
+//!                      + bremsstrahlung + characteristic
 //! ```
 //!
 //! - `barrier` is the sum of `-ΔU` over every face transmission (the
@@ -174,20 +172,20 @@
 //!   where it is trapped (the `polaron` deposit). The balance is then
 //!   `incident + fermi_sea + phonon_absorbed = deposited + escaped + trapped +
 //!   barrier`, with `deposited` including `phonon_emitted` and `polaron` (and
-//!   `+ bremsstrahlung` with the bremsstrahlung channel on).
+//!   `+ bremsstrahlung + characteristic` with photons).
 //!   Polaron traps are not counted in the stopping points, which are
 //!   electrons that fell below the stopping threshold.
 //!
-//! - With the bremsstrahlung channel on, `bremsstrahlung` is the energy the
-//!   electrons gave to photons (`ElectronEnergyBudget::bremsstrahlung_ev`). The
+//! - Electrons transfer energy to photons through `bremsstrahlung_ev` and
+//!   `characteristic_ev`. An Auger electron deposits its transition energy
+//!   locally. The local binding remainder is described in [`crate::electron::transport`]. The
 //!   photons are then followed, and their energy splits exactly into
 //!   `escaped` by face and the photon-borne deposits of [`PhotonEmission`]:
-//!   `bremsstrahlung = escaped_photons + deposited_photons` (to rounding; a
+//!   `bremsstrahlung + characteristic = escaped_photons + deposited_photons` (to rounding; a
 //!   photon that began outside the target is `missed`). The photon-borne
 //!   deposits are **not** in `deposited`, which stays electron-borne.
 //!
-//! Without a secondary model, the insulator channels and the bremsstrahlung
-//! channel, and without the step barrier, `fermi_sea` and `barrier` are zero
+//! Without a secondary model, the insulator channels and photon emission, and without the step barrier, `fermi_sea` and `barrier` are zero
 //! and the balance is `incident = deposited + escaped + trapped`.
 //!
 //! ## Deposits and the energy imparted
@@ -203,11 +201,11 @@
 //! electron balance:
 //!
 //! ```text
-//! incident - escaped = deposited + trapped + barrier + bremsstrahlung - fermi_sea - phonon_absorbed
+//! incident - escaped = deposited + trapped + barrier + bremsstrahlung + characteristic - fermi_sea - phonon_absorbed
 //! ```
 //!
 //! `escaped` and `deposited` count electrons only. The radiated
-//! `bremsstrahlung` (zero with the channel off) is split by the photon record
+//! energy (zero with both sources off) is split by the photon record
 //! into the energy photons deposit in the target and the energy that escapes
 //! as photons; the net energy imparted to the target is `incident - escaped`
 //! minus the escaped photon energy.
@@ -260,7 +258,7 @@ use super::voxel::{VoxelRecord, VoxelReport, VoxelTallyGrid};
 use crate::electron::secondary::{SecondaryEvent, SecondaryModel};
 use crate::electron::transport::{
     Boundary, BremsPhoton, ElectronState, ElectronTally, Face, Fate, GridCoverage, PhononEvent,
-    TableChannel, Transport,
+    RelaxationProduct, TableChannel, Transport,
 };
 use crate::geometry::Geometry;
 
@@ -336,8 +334,8 @@ pub enum ElectronTallyError {
     /// The exposure settings are invalid.
     #[error(transparent)]
     Exposure(#[from] ExposureError),
-    /// A by-region tally was asked of a transport with bremsstrahlung.
-    #[error("bremsstrahlung photon deposits are tallied per material, not by region")]
+    /// A by-region tally was asked of a transport with photon emission.
+    #[error("photon deposits are tallied per material, not by region")]
     BremsstrahlungByRegion,
 }
 
@@ -414,8 +412,7 @@ impl CylindricalGrid {
     }
 }
 
-/// Spectra of the emitted bremsstrahlung photons of a run with the
-/// bremsstrahlung channel on ([`ElectronTallyConfig::photon`]).
+/// Spectra of photons emitted by the electron transport ([`ElectronTallyConfig::photon`]).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PhotonSpectrumConfig {
     /// Energy of the photons leaving a face, eV.
@@ -461,7 +458,7 @@ pub struct ElectronTallyConfig {
     /// ([`super::exposure`]).
     #[serde(default)]
     pub exposure: Option<ExposureConfig>,
-    /// Spectra of the emitted bremsstrahlung photons (energy per face, and
+    /// Spectra of the emitted photons (energy per face, and
     /// energy per polar-angle bin); without it only the photon counts and
     /// energies are recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -551,8 +548,7 @@ pub struct FullElectronTally {
     charge: ChargeAcc,
     /// Rate evaluations against each table's energy grid.
     table_coverage: TableCoverageTally,
-    /// The bremsstrahlung photons (`None` when the transport has no
-    /// bremsstrahlung channel).
+    /// The emitted photons (`None` when both sources are off).
     photons: Option<PhotonAcc>,
     /// Per-history scratch, not part of the result and cleared at every
     /// history boundary: the last state seen of the current electron, for
@@ -584,7 +580,7 @@ impl FullElectronTally {
         transport: &Transport<G>,
         config: ElectronTallyConfig,
     ) -> Result<Self, ElectronTallyError> {
-        if transport.bremsstrahlung().is_some() {
+        if transport.bremsstrahlung().is_some() || transport.vacancy_relaxation() {
             return Err(ElectronTallyError::BremsstrahlungByRegion);
         }
         Self::with_grouping(transport, config, LayerGrouping::Region)
@@ -658,14 +654,15 @@ impl FullElectronTally {
                 .clone()
                 .map(|m| &transport.layer_tables()[m]),
         );
-        let photons = transport.bremsstrahlung().is_some().then(|| {
-            PhotonAcc::new(
-                transport.n_materials(),
-                config.photon.map(|p| p.energy),
-                config.photon.map(|p| p.polar),
-                config.photon.and_then(|p| p.azimuth),
-            )
-        });
+        let photons = (transport.bremsstrahlung().is_some() || transport.vacancy_relaxation())
+            .then(|| {
+                PhotonAcc::new(
+                    transport.n_materials(),
+                    config.photon.map(|p| p.energy),
+                    config.photon.map(|p| p.polar),
+                    config.photon.and_then(|p| p.azimuth),
+                )
+            });
         let thresholds = material_indices
             .map(|m| transport.stopping_thresholds_ev()[m])
             .collect();
@@ -777,6 +774,35 @@ impl FullElectronTally {
             species_z: Vec::new(),
             outside_defects: Vec::new(),
         })
+    }
+
+    fn book_secondary(
+        &mut self,
+        primary: &ElectronState,
+        liberated: bool,
+        followed: bool,
+        binding_ev: f64,
+        local_kinetic_ev: f64,
+    ) {
+        self.last = Some(*primary);
+        if liberated {
+            // A hole is left where the electron was lifted out. A liberated
+            // electron that is not followed was below the stopping threshold
+            // and is dropped here, so it stops where its hole is.
+            self.charge
+                .create(self.grouping.index(primary), primary.pos, self.in_secondary);
+            if !followed {
+                self.charge
+                    .stop(self.grouping.index(primary), primary.pos, true);
+            }
+        }
+        // `W = secondary + binding + deposited` (module docs): the created
+        // secondary is counted where it ends, a positive binding stays in
+        // the solid, a negative one is energy the liberated electron brings.
+        let local = local_kinetic_ev + binding_ev.max(0.0);
+        self.budget.inelastic += local;
+        self.budget.fermi_sea += (-binding_ev).max(0.0);
+        self.deposit(primary, local, DepositKind::Electronic);
     }
 
     /// Every energy deposit goes through here. `kind` picks the voxel field
@@ -919,7 +945,7 @@ impl FullElectronTally {
                 .photons
                 .as_ref()
                 .filter(|p| p.generated > 0)
-                .map(|p| p.report(h, self.budget.bremsstrahlung)),
+                .map(|p| p.report(h, self.budget.bremsstrahlung + self.budget.characteristic)),
         }
     }
 }
@@ -959,6 +985,43 @@ impl ElectronTally for FullElectronTally {
         }
     }
 
+    fn relaxed_shell(
+        &mut self,
+        after: &ElectronState,
+        _shell: &crate::electron::inelastic::InnerShell,
+        loss_ev: f64,
+        product: &RelaxationProduct,
+        secondary: Option<(&SecondaryEvent, Option<&ElectronState>)>,
+    ) {
+        let (radiated, auger) = match product {
+            RelaxationProduct::Photon(photon) => {
+                if let Some(p) = &mut self.photons {
+                    p.record(photon);
+                }
+                self.budget.characteristic += photon.energy_ev;
+                (photon.energy_ev, 0.0)
+            }
+            RelaxationProduct::Auger { energy_ev } => {
+                self.budget.auger_local += energy_ev;
+                (0.0, *energy_ev)
+            }
+        };
+        if let Some((event, created)) = secondary {
+            // The unrelaxed binding term is B-E_F. Only its remainder
+            // B-k-E_F stays local. As in ordinary secondary accounting,
+            // a negative value is drawn from the Fermi sea.
+            self.book_secondary(
+                after,
+                event.liberated,
+                created.is_some(),
+                event.binding_ev - (radiated + auger),
+                event.deposited_ev + auger,
+            );
+        } else {
+            self.inelastic(after, loss_ev - radiated);
+        }
+    }
+
     fn elastic(&mut self, after: &ElectronState, _theta: f64) {
         self.last = Some(*after);
     }
@@ -979,25 +1042,13 @@ impl ElectronTally for FullElectronTally {
         event: &SecondaryEvent,
         created: Option<&ElectronState>,
     ) {
-        self.last = Some(*primary);
-        if event.liberated {
-            // A hole is left where the electron was lifted out. A liberated
-            // electron that is not followed was below the stopping threshold
-            // and is dropped here, so it stops where its hole is.
-            self.charge
-                .create(self.grouping.index(primary), primary.pos, self.in_secondary);
-            if created.is_none() {
-                self.charge
-                    .stop(self.grouping.index(primary), primary.pos, true);
-            }
-        }
-        // `W = secondary + binding + deposited` (module docs): the created
-        // secondary is counted where it ends, a positive binding stays in
-        // the solid, a negative one is energy the liberated electron brings.
-        let local = event.deposited_ev + event.binding_ev.max(0.0);
-        self.budget.inelastic += local;
-        self.budget.fermi_sea += (-event.binding_ev).max(0.0);
-        self.deposit(primary, local, DepositKind::Electronic);
+        self.book_secondary(
+            primary,
+            event.liberated,
+            created.is_some(),
+            event.binding_ev,
+            event.deposited_ev,
+        );
     }
 
     fn phonon(

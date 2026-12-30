@@ -1,0 +1,78 @@
+{
+  "Al": {
+    "scores": {
+      "beam_energy_ev": 15000.0,
+      "collisions": 817,
+      "direct_per_sr": 101.64848267178704,
+      "emitted": 1378,
+      "first_positive_shell_row_ev": 4450.352570980265,
+      "histories": 1000000,
+      "history_score_squared": 7.560440189565083,
+      "scattered_per_sr": 0.19406486685939175,
+      "seed": 1,
+      "shell_rows_at_beam_ev_per_m": [
+        [
+          14063.437213960391,
+          21834.22391783507
+        ],
+        [
+          15778.335436851172,
+          21061.61439645972
+        ]
+      ],
+      "solid_angle_sr": 0.00335,
+      "vacancies": 37271,
+      "window_ev": [
+        1180.0,
+        1920.0
+      ],
+      "z": 13
+    },
+    "measured_per_electron": 9.005755052813818e-07,
+    "measurement_unc_per_electron": 8.174949170229108e-08,
+    "simulated_per_electron": 3.4117253425446554e-07,
+    "mc_se_per_electron": 9.204929443509635e-09,
+    "ratio": 0.378838345317717,
+    "ratio_unc": 0.03587578250093701,
+    "point_in_band": false,
+    "interval_in_band": false
+  },
+  "Ti": {
+    "scores": {
+      "beam_energy_ev": 15000.0,
+      "collisions": 0,
+      "direct_per_sr": 0.0,
+      "emitted": 0,
+      "first_positive_shell_row_ev": 17702.34867694092,
+      "histories": 1000000,
+      "history_score_squared": 0.0,
+      "scattered_per_sr": 0.0,
+      "seed": 1,
+      "shell_rows_at_beam_ev_per_m": [
+        [
+          14063.437213960391,
+          0.0
+        ],
+        [
+          15778.335436851172,
+          0.0
+        ]
+      ],
+      "solid_angle_sr": 0.00335,
+      "vacancies": 0,
+      "window_ev": [
+        4150.0,
+        5300.0
+      ],
+      "z": 22
+    },
+    "measured_per_electron": 3.875216928909436e-07,
+    "measurement_unc_per_electron": 3.4883777573844786e-08,
+    "simulated_per_electron": 0.0,
+    "mc_se_per_electron": 0.0,
+    "ratio": 0.0,
+    "ratio_unc": 0.0,
+    "point_in_band": false,
+    "interval_in_band": false
+  }
+}

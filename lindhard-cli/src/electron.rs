@@ -771,9 +771,9 @@ pub fn spectra_csv(report: &ElectronReport) -> String {
     out
 }
 
-/// `electron_photon_spectra.csv` (with `[electron.bremsstrahlung]` and a
+/// `electron_photon_spectra.csv` (with a photon source and a
 /// photon spectrum configuration): per face, the energy spectrum of the
-/// bremsstrahlung photons leaving it (eV; `value` is photons) and the photon
+/// photons leaving it (eV; `value` is photons) and the photon
 /// energy against the polar angle from the outward normal (degrees; `value`
 /// is eV). Densities are per primary per eV or per degree.
 pub fn photon_spectra_csv(report: &ElectronReport) -> Option<String> {

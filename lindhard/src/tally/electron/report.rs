@@ -65,7 +65,7 @@ pub struct ElectronReport {
     /// Empty in reports written before it existed.
     #[serde(default)]
     pub table_coverage: Vec<LayerTableCoverage>,
-    /// The bremsstrahlung photons generated in the run, their spectrum by
+    /// The characteristic and bremsstrahlung photons generated in the run, their spectrum by
     /// exit face and the photon-borne energy they deposited: `None` when the
     /// channel was off or no photon was generated (reports of runs without
     /// the channel are unchanged).
@@ -73,9 +73,7 @@ pub struct ElectronReport {
     pub photons: Option<PhotonEmission>,
 }
 
-/// The bremsstrahlung photons generated in a run with the bremsstrahlung
-/// channel on (module docs of [`crate::electron::transport`],
-/// "Bremsstrahlung").
+/// The photons from both emission channels in [`crate::electron::transport`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PhotonEmission {
     /// Photons generated.
@@ -83,7 +81,7 @@ pub struct PhotonEmission {
     /// Photons generated per primary.
     pub generated_per_primary: f64,
     /// Energy carried away from the electrons, eV: the source term of the
-    /// budget's `bremsstrahlung_ev`.
+    /// budget's `bremsstrahlung_ev + characteristic_ev`.
     pub radiated_ev: f64,
     /// Energy that left the target as photons, through any face, eV.
     pub escaped_ev: f64,
@@ -94,8 +92,8 @@ pub struct PhotonEmission {
     /// recoil and below-table absorptions together), eV.
     pub deposited_per_layer_ev: Vec<f64>,
     /// Photon-borne energy deposited over all layers by each channel, eV:
-    /// `(photoelectric, Compton recoil, below the photon table's lowest
-    /// energy)`. Every deposit of a photon counts, also those of its earlier
+    /// `(photoelectric, Compton recoil, outside the photon table energy
+    /// range)`. Every deposit of a photon counts, also those of its earlier
     /// scatterings.
     pub deposited_by_channel_ev: [f64; 3],
     /// Energy of photons that began outside the target, eV (an emission
@@ -131,7 +129,7 @@ pub struct PhotonSpectrumBin {
     pub sum_ev: f64,
 }
 
-/// Bremsstrahlung photons that left the target through one face.
+/// Emitted photons that left the target through one face.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PhotonFaceEmission {
     /// Photons.
@@ -269,8 +267,8 @@ pub struct ElectronEnergyBudget {
     /// Fermi-sea energy of liberated conduction electrons (`fermi_sea_ev`),
     /// so it can exceed the energy the beam imparted; the electron balance is
     /// `incident_ev - escaped_ev = deposited_ev + trapped_ev + barrier_ev +
-    /// bremsstrahlung_ev - fermi_sea_ev - phonon_absorbed_ev`. Of the radiated
-    /// `bremsstrahlung_ev`, part is deposited in the target by photons (not in
+    /// bremsstrahlung_ev + characteristic_ev - fermi_sea_ev - phonon_absorbed_ev`. Of the radiated
+    /// energy, part is deposited in the target by photons (not in
     /// `deposited_ev`) and part escapes as photons (not in `escaped_ev`); the
     /// net energy imparted excludes the escaping part (see
     /// [the module docs](super#deposits-and-the-energy-imparted)).
@@ -335,7 +333,14 @@ pub struct ElectronEnergyBudget {
     /// without the bremsstrahlung channel.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub bremsstrahlung_ev: f64,
-    /// `|deposited + escaped + trapped + barrier + bremsstrahlung, minus
+    /// Energy transferred to characteristic photons, eV.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub characteristic_ev: f64,
+    /// Kinetic energy of locally stopped Auger electrons, already accounted
+    /// for in the shell collision energy balance.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub local_auger_ev: f64,
+    /// `|deposited + escaped + trapped + barrier + bremsstrahlung + characteristic, minus
     /// incident, fermi_sea and phonon_absorbed| / (incident + fermi_sea +
     /// phonon_absorbed)` (0 with no incident energy).
     pub relative_imbalance: f64,

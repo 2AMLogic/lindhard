@@ -87,6 +87,29 @@
 //!   `E_F + ω - B_j` and leaves `B_j - E_F` in the solid
 //!   ([`crate::electron::secondary`], "Inner-shell events"). Layers default
 //!   to no shell channel, which is exactly the valence-only transport.
+//! - **First vacancy transition (opt-in for stacks).** With
+//!   [`Transport::with_vacancy_relaxation`], K-shell vacancies of C through Ti
+//!   at the EADL2017 binding energy use EPICS2017 MF 28 MT 533. The sum of
+//!   radiative transition probabilities (FTR) is the fluorescence yield.
+//!   Draw the branch, then draw a line in proportion to FTR within that
+//!   branch. ETR gives the kinetic energy `k` of the one product. We assume
+//!   isotropic line emission. Each photon starts in the vacancy's region at
+//!   its position and follows the same transport as a bremsstrahlung photon.
+//!   Lines outside the common photon table range deposit there in the cutoff
+//!   channel, including lines below 1 keV with the standard table. All draws
+//!   use the parent history's stream.
+//!
+//!   Auger electrons of every energy and photoelectrons stop locally. An
+//!   Auger deposits `k` at the vacancy. Photoabsorption deposits the whole
+//!   photon energy at absorption. The remaining hole energy after the first
+//!   transition stays local. With ordinary secondaries off, the primary
+//!   loss splits as `ω = (ω - B) + k + (B - k)`. With secondaries on it
+//!   splits as `ω = E_SE + k + (B - k - E_F)`. The last term follows the
+//!   ordinary binding convention: its positive part deposits locally and
+//!   its negative part draws from the Fermi sea. A below-cutoff ionisation
+//!   secondary also deposits its kinetic energy locally. Missing element,
+//!   shell or matching binding energy keeps the unrelaxed local deposit.
+//!   Photon absorption does not generate a new vacancy.
 //! - **Bremsstrahlung (opt-in for the whole run).** With
 //!   [`Transport::with_bremsstrahlung`] the generation of a photon above the
 //!   photon-energy cutoff is one more competing event of the free flight, at
@@ -320,7 +343,8 @@
 //! [`ElectronTally::phonon`] and [`ElectronTally::polaron_trapped`]. An
 //! inner-shell event calls [`ElectronTally::inelastic`] like a valence one,
 //! then [`ElectronTally::inner_shell`] with the shell, then (with a
-//! secondary model) [`ElectronTally::secondary`]. With the bremsstrahlung
+//! secondary model) [`ElectronTally::secondary`]. A sampled transition instead
+//! calls [`ElectronTally::relaxed_shell`], whose default forwards those hooks. With the bremsstrahlung
 //! channel on, each generated photon is reported once through
 //! [`ElectronTally::bremsstrahlung`], after the `step` of the flight that ends
 //! at its point of emission (and, for an emission on a face, before the face
@@ -345,6 +369,7 @@ use crate::geometry::{ExitOutcome, Flight, Geometry, Stack};
 use crate::photon::{BremsSampler, KramersBrems, PhotonMaterials, PhotonSource, PhotonTable};
 use crate::rng::{try_run_particles_range, uniform};
 
+mod relaxation;
 mod sampling;
 mod tally;
 mod types;
@@ -359,8 +384,9 @@ pub use crate::photon::{PhotonChannel, PhotonDeposit, PhotonOutcome};
 pub use tally::{ElectronTally, SummaryTally};
 pub use types::{
     Boundary, BoundaryModel, BremsMetadata, BremsPhoton, CutoffReference, ElectronState,
-    EscapeRule, Fate, GridCoverage, InnerShellMetadata, LayerMetadata, LayerTables, PhononEvent,
-    Primary, RunMetadata, TableChannel, TransportConfig, TransportError, TransportRun,
+    EmittedPhoton, EscapeRule, Fate, GridCoverage, InnerShellMetadata, LayerMetadata, LayerTables,
+    PhononEvent, Primary, RelaxationProduct, RunMetadata, TableChannel, TransportConfig,
+    TransportError, TransportRun,
 };
 
 pub(crate) use sampling::deflect_cs;
@@ -380,6 +406,8 @@ pub struct Transport<G = Stack> {
     channels: Vec<InsulatorChannels>,
     /// The bremsstrahlung channel (off by default).
     brems: Option<BremsChannel>,
+    /// The photon materials for line emission, and their provenance.
+    relaxation: Option<(PhotonMaterials, String)>,
     /// Inner-shell channel tables per layer (empty by default).
     shells: Vec<Vec<ShellChannelTable>>,
     bands: Option<Vec<BandStructure>>,
@@ -404,6 +432,18 @@ struct BremsChannel {
 }
 
 impl Transport<Stack> {
+    /// Enable EADL2017 single-vacancy relaxation at covered shell collisions.
+    /// Use the supplied photon interaction table throughout the layer stack.
+    pub fn with_vacancy_relaxation(mut self, table: &PhotonTable) -> Result<Self, TransportError> {
+        let materials =
+            PhotonMaterials::new(&self.geometry, table).map_err(|e| TransportError::Invalid {
+                what: "vacancy relaxation",
+                why: e.to_string(),
+            })?;
+        self.relaxation = Some((materials, table.provenance().to_owned()));
+        Ok(self)
+    }
+
     /// Check and assemble, without band parameters. `tables[i]` belongs to
     /// `stack.layers()[i]`. Fails if the configuration needs band parameters
     /// (a [`SecondaryModel`] other than `Off`, or the step barrier); use
@@ -600,6 +640,7 @@ impl<G: Geometry> Transport<G> {
             tables,
             channels,
             brems: None,
+            relaxation: None,
             shells,
             bands,
             inner,
@@ -784,6 +825,11 @@ impl<G: Geometry> Transport<G> {
         Ok(self)
     }
 
+    /// Whether single-vacancy relaxation is enabled.
+    pub fn vacancy_relaxation(&self) -> bool {
+        self.relaxation.is_some()
+    }
+
     /// The bremsstrahlung channel's settings, or `None` when it is off.
     pub fn bremsstrahlung(&self) -> Option<&BremsMetadata> {
         self.brems.as_ref().map(|b| &b.metadata)
@@ -905,6 +951,7 @@ impl<G: Geometry> Transport<G> {
                 })
                 .collect(),
             bremsstrahlung: self.brems.as_ref().map(|b| b.metadata.clone()),
+            vacancy_relaxation: self.relaxation.as_ref().map(|(_, source)| source.clone()),
         }
     }
 
@@ -1285,7 +1332,8 @@ impl<G: Geometry> Transport<G> {
                                 st.energy_ev -= w;
                                 st.dir = out.primary_dir;
                                 tally.inelastic(st, w);
-                                spawn_secondary(tally, st, &out, generation, pending);
+                                let created = queue_secondary(st, &out, generation, pending);
+                                tally.secondary(st, &out.event, created.as_ref());
                             }
                         }
                         if st.energy_ev < threshold {
@@ -1336,21 +1384,27 @@ impl<G: Geometry> Transport<G> {
                         let max_loss = self.max_loss_ev(st);
                         let u = uniform(rng);
                         let w = sample(sh.table(), at, u).max(b).min(max_loss);
-                        match self.config.secondaries {
-                            SecondaryModel::Off => {
-                                st.energy_ev -= w;
-                                tally.inelastic(st, w);
-                                tally.inner_shell(st, &shell, w);
-                            }
+                        let secondary = match self.config.secondaries {
+                            SecondaryModel::Off => None,
                             SecondaryModel::KieftBosch(opts) => {
                                 let band =
                                     &self.bands.as_ref().expect("checked in build")[st.layer];
-                                let out = kieft_bosch_shell(opts, band, b, st, w, threshold, rng);
-                                st.energy_ev -= w;
-                                st.dir = out.primary_dir;
-                                tally.inelastic(st, w);
-                                tally.inner_shell(st, &shell, w);
-                                spawn_secondary(tally, st, &out, generation, pending);
+                                Some(kieft_bosch_shell(opts, band, b, st, w, threshold, rng))
+                            }
+                        };
+                        st.energy_ev -= w;
+                        let created = secondary.as_ref().and_then(|out| {
+                            st.dir = out.primary_dir;
+                            queue_secondary(st, out, generation, pending)
+                        });
+                        let event = secondary.as_ref().map(|out| (&out.event, created.as_ref()));
+                        if let Some(product) = self.relax(tally, rng, st, shell) {
+                            tally.relaxed_shell(st, &shell, w, &product, event);
+                        } else {
+                            tally.inelastic(st, w);
+                            tally.inner_shell(st, &shell, w);
+                            if let Some((event, created)) = event {
+                                tally.secondary(st, event, created);
                             }
                         }
                         if st.energy_ev < threshold {
@@ -1444,15 +1498,71 @@ struct Rates {
 }
 
 impl<G: Geometry> Transport<G> {
-    /// Photon deposits with their regions mapped to the material layers.
-    fn layer_deposits(&self, deposits: Vec<PhotonDeposit>) -> Vec<PhotonDeposit> {
-        deposits
-            .into_iter()
-            .map(|d| PhotonDeposit {
-                region: self.geometry.material_index(d.region),
-                ..d
-            })
-            .collect()
+    fn relax<T: ElectronTally, R: Rng>(
+        &self,
+        tally: &mut T,
+        rng: &mut R,
+        st: &ElectronState,
+        shell: InnerShell,
+    ) -> Option<RelaxationProduct> {
+        let (materials, _) = self.relaxation.as_ref()?;
+        Some(match relaxation::sample(shell, rng)? {
+            relaxation::Emission::Auger(energy_ev) => RelaxationProduct::Auger { energy_ev },
+            relaxation::Emission::Photon(energy_ev) => {
+                let mu = 2.0 * uniform(rng) - 1.0;
+                let (sin, cos) = (std::f64::consts::TAU * uniform(rng)).sin_cos();
+                let radial = (1.0 - mu * mu).sqrt();
+                let direction = [mu, radial * cos, radial * sin];
+                RelaxationProduct::Photon(
+                    self.follow_photon(materials, tally, rng, st, energy_ev, direction),
+                )
+            }
+        })
+    }
+
+    fn follow_photon<T: ElectronTally, R: Rng>(
+        &self,
+        materials: &PhotonMaterials,
+        tally: &mut T,
+        rng: &mut R,
+        st: &ElectronState,
+        energy_ev: f64,
+        direction: [f64; 3],
+    ) -> EmittedPhoton {
+        let mut outcome = if energy_ev > materials.max_energy_ev() {
+            PhotonOutcome::Absorbed {
+                deposits: vec![PhotonDeposit {
+                    region: st.region,
+                    energy_ev,
+                    channel: PhotonChannel::Cutoff,
+                }],
+            }
+        } else {
+            materials.trace_from(
+                &self.geometry,
+                st.region,
+                &PhotonSource {
+                    energy_ev,
+                    position: Some(st.pos),
+                    direction,
+                },
+                rng,
+                |region, pos, dir, energy| tally.photon_collision(region, pos, dir, energy),
+            )
+        };
+        if let PhotonOutcome::Absorbed { deposits } | PhotonOutcome::Escaped { deposits, .. } =
+            &mut outcome
+        {
+            for deposit in deposits {
+                deposit.region = self.geometry.material_index(deposit.region);
+            }
+        }
+        EmittedPhoton {
+            energy_ev,
+            position: st.pos,
+            direction,
+            outcome,
+        }
     }
 
     /// Emit one photon at `st.pos`, in `st.region`, and follow it. Returns
@@ -1488,46 +1598,15 @@ impl<G: Geometry> Transport<G> {
             );
         }
         st.energy_ev -= photon.energy_ev;
-        let outcome = match channel.photons.trace_from(
-            &self.geometry,
-            st.region,
-            &PhotonSource {
-                energy_ev: photon.energy_ev,
-                position: Some(st.pos),
-                direction: photon.direction,
-            },
+        let emitted = self.follow_photon(
+            &channel.photons,
+            tally,
             rng,
-            |region, pos, dir, energy| tally.photon_collision(region, pos, dir, energy),
-        ) {
-            PhotonOutcome::Absorbed { deposits } => PhotonOutcome::Absorbed {
-                deposits: self.layer_deposits(deposits),
-            },
-            PhotonOutcome::Escaped {
-                face,
-                energy_ev,
-                direction,
-                cos_exit,
-                deposits,
-                uncollided,
-            } => PhotonOutcome::Escaped {
-                face,
-                energy_ev,
-                direction,
-                cos_exit,
-                deposits: self.layer_deposits(deposits),
-                uncollided,
-            },
-            other => other,
-        };
-        tally.bremsstrahlung(
             st,
-            &BremsPhoton {
-                energy_ev: photon.energy_ev,
-                position: st.pos,
-                direction: photon.direction,
-                outcome,
-            },
+            photon.energy_ev,
+            photon.direction,
         );
+        tally.bremsstrahlung(st, &emitted);
         if st.energy_ev < self.threshold[st.layer] {
             tally.stopped(st);
             return Ok(Some(Fate::Stopped));
@@ -1536,8 +1615,8 @@ impl<G: Geometry> Transport<G> {
     }
 }
 
-/// Hand the secondary of one inelastic event to the tally and, if it is to be
-/// followed, onto the queue: the tail shared by the valence and inner-shell
+/// Queue a transported secondary and return its state for the tally. Shared
+/// by the valence and inner-shell
 /// [`SecondaryModel::KieftBosch`] arms of `follow`.
 ///
 /// `st` is the primary **after** its loss and deflection, as every tally hook
@@ -1545,13 +1624,12 @@ impl<G: Geometry> Transport<G> {
 /// (no delocalisation, [`crate::electron::secondary`] module docs). One
 /// `pending.push` for both channels keeps the queue in a single order — the
 /// order the thread-count determinism invariant depends on.
-fn spawn_secondary<T: ElectronTally>(
-    tally: &mut T,
+fn queue_secondary(
     st: &ElectronState,
     out: &Outcome,
     generation: u32,
     pending: &mut Vec<Pending>,
-) {
+) -> Option<ElectronState> {
     let created = out.secondary.map(|(dir, energy_ev)| ElectronState {
         region: st.region,
         pos: st.pos,
@@ -1559,8 +1637,8 @@ fn spawn_secondary<T: ElectronTally>(
         energy_ev,
         layer: st.layer,
     });
-    tally.secondary(st, &out.event, created.as_ref());
     if let Some(s) = created {
         pending.push((s, generation + 1));
     }
+    created
 }

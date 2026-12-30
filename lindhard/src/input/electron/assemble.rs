@@ -159,6 +159,9 @@ pub enum ElectronAssemblyError {
         #[source]
         source: TransportError,
     },
+    /// Attaching single-vacancy relaxation failed.
+    #[error("electron.vacancy_relaxation: {0}")]
+    Relaxation(#[source] TransportError),
     /// Attaching the inner-shell channels of a material failed.
     #[error("electron.materials.{material}.inner_shells: layer {layer}: {source}")]
     InnerShells {
@@ -608,7 +611,13 @@ pub fn transport(
             }
             .map_err(|source| ElectronAssemblyError::Transport { source })?;
             let slots = r.layer_material.iter().copied().enumerate();
-            attach_channels(t, r, tables, slots).map(Engine::Stack)
+            let mut t = attach_channels(t, r, tables, slots)?;
+            if r.input.electron.vacancy_relaxation {
+                t = t
+                    .with_vacancy_relaxation(&PhotonTable::standard())
+                    .map_err(ElectronAssemblyError::Relaxation)?;
+            }
+            Ok(Engine::Stack(t))
         }
         Target::Csg(g) => by_material(g.clone(), r, tables).map(Engine::Csg),
         Target::Voxels(g) => by_material(g.clone(), r, tables).map(Engine::Voxels),

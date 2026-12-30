@@ -72,6 +72,8 @@ impl WeightedMoments {
 pub(super) struct Budget {
     pub(super) incident: f64,
     pub(super) bremsstrahlung: f64,
+    pub(super) characteristic: f64,
+    pub(super) auger_local: f64,
     pub(super) inelastic: f64,
     pub(super) residual: f64,
     pub(super) escaped_front: f64,
@@ -91,6 +93,8 @@ impl Budget {
     pub(super) fn merge(&mut self, o: &Budget) {
         self.incident += o.incident;
         self.bremsstrahlung += o.bremsstrahlung;
+        self.characteristic += o.characteristic;
+        self.auger_local += o.auger_local;
         self.inelastic += o.inelastic;
         self.residual += o.residual;
         self.escaped_front += o.escaped_front;
@@ -111,7 +115,12 @@ impl Budget {
         let escaped = self.escaped_front + self.escaped_back + self.escaped_side;
         let trapped = self.no_interaction + self.absorbed + self.event_cap;
         let source = self.incident + self.fermi_sea + self.phonon_absorbed;
-        let sink = deposited + escaped + trapped + self.barrier + self.bremsstrahlung;
+        let sink = deposited
+            + escaped
+            + trapped
+            + self.barrier
+            + self.bremsstrahlung
+            + self.characteristic;
         let relative_imbalance = if source > 0.0 {
             (sink - source).abs() / source
         } else {
@@ -120,6 +129,8 @@ impl Budget {
         ElectronEnergyBudget {
             incident_ev: self.incident,
             bremsstrahlung_ev: self.bremsstrahlung,
+            characteristic_ev: self.characteristic,
+            local_auger_ev: self.auger_local,
             deposited_ev: deposited,
             escaped_ev: escaped,
             trapped_ev: trapped,
@@ -143,7 +154,7 @@ impl Budget {
     }
 }
 
-/// Bremsstrahlung photons of the run that left through one face of the target.
+/// Emitted photons of the run that left through one face of the target.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PhotonFaceAcc {
     pub(super) count: u64,
@@ -245,7 +256,7 @@ impl PhotonFaceAcc {
     }
 }
 
-/// The bremsstrahlung photons of a run: how many were generated, how they
+/// The emitted photons of a run: how many were generated, how they
 /// ended, and the photon-borne energy they left in each layer.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PhotonAcc {
@@ -297,7 +308,7 @@ impl PhotonAcc {
         self.missed_ev += o.missed_ev;
     }
 
-    /// Book one photon of the `bremsstrahlung` hook by how it ended.
+    /// Book one emitted photon by how it ended.
     pub(super) fn record(&mut self, photon: &BremsPhoton) {
         self.generated += 1;
         match &photon.outcome {
@@ -339,8 +350,8 @@ impl PhotonAcc {
         }
     }
 
-    /// The plain-data result; `radiated_ev` is the budget's bremsstrahlung
-    /// term, which the escapes and deposits here split up.
+    /// The plain-data result; `radiated_ev` is the budget's combined radiated
+    /// energy, which the escapes and deposits here split up.
     pub(super) fn report(&self, histories: u64, radiated_ev: f64) -> PhotonEmission {
         let sum = |v: &[f64]| v.iter().sum::<f64>();
         let per_layer: Vec<f64> = self

@@ -639,3 +639,280 @@ fn radiation_closing_a_shell_leaves_it_unchosen() {
         assert!(run.tally.radiated_ev > 0.0);
     }
 }
+
+/// Synthetic collision rates on the existing grid, with real EADL transition
+/// energies. The dense finite slab exercises photon absorption and escape.
+fn relaxation_target(z: u8, b: f64, secondaries: bool, cutoff: f64) -> Transport {
+    use lindhard::material::Material;
+    let mat = Material::from_atom_fractions(&[(z, 1.0)], Some(2329e3)).unwrap();
+    let stack = Stack::new(vec![(mat, 5e-6)], None).unwrap();
+    let mut config = off(cutoff);
+    if secondaries {
+        config.secondaries = lindhard::electron::secondary::SecondaryModel::KIEFT_BOSCH;
+    }
+    let shell_table = table(
+        SamplingAxis::InelasticEnergyLoss,
+        MATERIAL,
+        [0., 0., 0., 0., 1e8],
+        |e, p| (b + 2000.0 * p).min(e),
+    );
+    Transport::with_band_structures(
+        stack,
+        vec![LayerTables {
+            elastic: elastic_isotropic(2e-8),
+            inelastic: valence_frac(3e-8, 0.2),
+        }],
+        vec![metal()],
+        config,
+    )
+    .unwrap()
+    .with_inner_shells(
+        0,
+        vec![ShellChannelTable::new(z, Subshell::K, b, PROVENANCE, shell_table).unwrap()],
+    )
+    .unwrap()
+}
+
+fn relaxation_report(t: &Transport, threads: usize) -> lindhard::tally::ElectronReport {
+    let mut cfg = ElectronTallyConfig::new(
+        Binning::new(0., 10000., 100).unwrap(),
+        Binning::new(0., std::f64::consts::FRAC_PI_2, 6).unwrap(),
+    );
+    cfg.photon = Some(lindhard::tally::PhotonSpectrumConfig {
+        energy: Binning::new(0., 10000., 1000).unwrap(),
+        polar: cfg.escape_polar,
+        azimuth: None,
+    });
+    with_threads(threads, || {
+        common::electron_report(t, 4000, 10000., 42, cfg)
+    })
+}
+
+#[test]
+fn characteristic_and_mixed_spectra_reconcile_at_all_thread_counts() {
+    use lindhard::photon::{KramersBrems, PhotonTable};
+    let data = PhotonTable::standard();
+    for secondaries in [false, true] {
+        let lines = relaxation_target(14, 1844., secondaries, 50.)
+            .with_vacancy_relaxation(&data)
+            .unwrap();
+        let mixed = lines
+            .clone()
+            .with_bremsstrahlung(KramersBrems::new(1000.).unwrap(), &data)
+            .unwrap();
+        for (t, brems) in [(&lines, false), (&mixed, true)] {
+            let r = relaxation_report(t, 1);
+            assert_eq!(r, relaxation_report(t, 2));
+            assert_eq!(r, relaxation_report(t, 8));
+            let b = r.budget;
+            assert_eq!(b.bremsstrahlung_ev > 0.0, brems);
+            assert!(b.characteristic_ev > 0.0 && b.local_auger_ev > 0.0);
+            let photons = r.photons.unwrap();
+            assert!(photons.deposited_ev > 0.0 && photons.escaped_ev > 0.0);
+            assert_eq!(
+                photons.radiated_ev,
+                b.bremsstrahlung_ev + b.characteristic_ev
+            );
+            assert!(
+                (photons.radiated_ev - photons.deposited_ev - photons.escaped_ev).abs()
+                    < 1e-8 * photons.radiated_ev
+            );
+            assert!(b.relative_imbalance < 1e-10);
+            let total_out = b.deposited_ev
+                + b.escaped_ev
+                + b.trapped_ev
+                + b.barrier_ev
+                + photons.escaped_ev
+                + photons.deposited_ev;
+            assert!((b.incident_ev + b.fermi_sea_ev - total_out).abs() < 1e-10 * b.incident_ev);
+            // The uncollided Si K-alpha doublet (1740.0 eV) exits through
+            // the front into the corresponding 10 eV bin in the shared tally.
+            let peak: u64 = photons
+                .front
+                .unwrap()
+                .joint_spectrum
+                .iter()
+                .filter(|bin| bin.energy_ev[0] <= 1740. && 1740. < bin.energy_ev[1])
+                .map(|bin| bin.count)
+                .sum();
+            assert!(peak > 0);
+        }
+    }
+}
+
+#[test]
+fn uncovered_or_mismatched_vacancies_keep_the_original_local_deposit() {
+    use lindhard::photon::PhotonTable;
+    let data = PhotonTable::standard();
+    for (z, b) in [(29, 8988.), (14, 1600.)] {
+        let off = relaxation_target(z, b, true, 50.);
+        let expected = relaxation_report(&off, 2);
+        let on = off.with_vacancy_relaxation(&data).unwrap();
+        assert_eq!(expected, relaxation_report(&on, 2));
+        assert!(expected.photons.is_none());
+        assert!(expected.budget.relative_imbalance < 1e-10);
+    }
+}
+
+#[test]
+fn photons_outside_the_interaction_table_and_low_energy_augers_stop_locally() {
+    use lindhard::photon::{data::Curve, PhotonTable};
+    let data = PhotonTable::standard();
+    // Carbon K lines are below 1 keV. All its Auger lines are below the
+    // chosen electron cutoff, irrespective of ordinary secondary generation.
+    for secondaries in [false, true] {
+        let t = relaxation_target(6, 288., secondaries, 350.)
+            .with_vacancy_relaxation(&data)
+            .unwrap();
+        let r = relaxation_report(&t, 2);
+        let p = r.photons.unwrap();
+        assert!(p.generated > 0 && r.budget.local_auger_ev > 0.0);
+        assert_eq!(p.deposited_by_channel_ev, [0., 0., p.radiated_ev]);
+        assert_eq!(p.escaped_ev, 0.);
+        assert!(r.budget.relative_imbalance < 1e-10);
+    }
+    // A user-supplied table can end below a line as well.
+    let mut si = data.atom(14).unwrap().clone();
+    let curve = Curve::new(vec![1000., 1400.], vec![1., 1.]).unwrap();
+    si.coherent = curve.clone();
+    si.incoherent = curve.clone();
+    si.photoelectric = curve;
+    let narrow = PhotonTable::new("synthetic silicon 1–1.4 keV", vec![si]).unwrap();
+    let t = relaxation_target(14, 1844., false, 50.)
+        .with_vacancy_relaxation(&narrow)
+        .unwrap();
+    let r = relaxation_report(&t, 2);
+    let p = r.photons.unwrap();
+    assert_eq!(p.deposited_by_channel_ev, [0., 0., p.radiated_ev]);
+    assert!(p.generated > 0 && r.budget.relative_imbalance < 1e-10);
+}
+
+// Same-host comparison of the public run metadata and full report.
+#[test]
+fn relaxation_off_matches_the_pre_567_shell_and_brems_runs() {
+    use lindhard::photon::{KramersBrems, PhotonTable};
+    use lindhard::tally::PhotonSpectrumConfig;
+    let r = 1e8;
+    let material =
+        lindhard::material::Material::from_atom_fractions(&[(14, 1.0)], Some(2329e3)).unwrap();
+    let base = Transport::new(
+        Stack::new(vec![(material, 5e-6)], None).unwrap(),
+        vec![LayerTables {
+            elastic: elastic_isotropic(2e-8),
+            inelastic: valence_frac(3e-8, 0.2),
+        }],
+        off(50.0),
+    )
+    .unwrap()
+    .with_inner_shells(
+        0,
+        vec![shell("K", 1844., [0., 0., 0., 0., r], 1844., 3000.)],
+    )
+    .unwrap();
+    let photons = PhotonTable::standard();
+    let cases = [
+        base.clone(),
+        base.with_bremsstrahlung(KramersBrems::new(1000.).unwrap(), &photons)
+            .unwrap(),
+    ];
+    for (i, t) in cases.iter().enumerate() {
+        let mut cfg = ElectronTallyConfig::new(
+            Binning::new(0., 10000., 50).unwrap(),
+            Binning::new(0., 1.57, 9).unwrap(),
+        );
+        cfg.photon = Some(PhotonSpectrumConfig {
+            energy: cfg.escape_energy,
+            polar: cfg.escape_polar,
+            azimuth: None,
+        });
+        let tally = FullElectronTally::new(t, cfg).unwrap();
+        let run = t
+            .run(42, 2000, 32, &Primary::normal(10000.), || tally.clone())
+            .unwrap();
+        let report = run.tally.report();
+        assert_eq!(report.fates.stopped, [630, 627][i]);
+        assert_eq!(
+            report.photons.as_ref().map_or(0, |p| p.generated),
+            [0, 45][i]
+        );
+        let want = [15530980.44709762, 15439058.399295382][i];
+        assert!((report.budget.inelastic_ev - want).abs() < 1e-9 * want);
+        let json = serde_json::to_string(&(run.metadata, report)).unwrap();
+        for absent in ["vacancy_relaxation", "characteristic_ev", "local_auger_ev"] {
+            assert!(!json.contains(absent));
+        }
+    }
+}
+
+#[derive(Default)]
+struct PartitionCheck {
+    start_ev: f64,
+    photons: u64,
+    augers: u64,
+    secondaries: u64,
+}
+
+impl ElectronTally for PartitionCheck {
+    fn step(&mut self, _: [f64; 3], end: &ElectronState, _: f64) {
+        self.start_ev = end.energy_ev;
+    }
+    fn relaxed_shell(
+        &mut self,
+        after: &ElectronState,
+        shell: &InnerShell,
+        w: f64,
+        product: &lindhard::electron::transport::RelaxationProduct,
+        secondary: Option<(&SecondaryEvent, Option<&ElectronState>)>,
+    ) {
+        use lindhard::electron::transport::RelaxationProduct;
+        let k = match product {
+            RelaxationProduct::Photon(p) => {
+                assert_eq!(after.pos, p.position);
+                self.photons += 1;
+                p.energy_ev
+            }
+            RelaxationProduct::Auger { energy_ev } => {
+                self.augers += 1;
+                *energy_ev
+            }
+        };
+        let b = shell.binding_energy_ev;
+        assert!(k > 0. && k <= b);
+        let (electron_ev, remainder_ev) = if let Some((event, created)) = secondary {
+            self.secondaries += 1;
+            let e = created.map_or(event.deposited_ev, |s| s.energy_ev);
+            assert!((e - (5. + w - b)).abs() < 1e-9);
+            (e, b - k - 5.)
+        } else {
+            (0., w - b + (b - k))
+        };
+        assert!((self.start_ev - after.energy_ev - electron_ev - k - remainder_ev).abs() < 1e-9);
+    }
+    fn merge(&mut self, other: Self) {
+        self.photons += other.photons;
+        self.augers += other.augers;
+        self.secondaries += other.secondaries;
+    }
+}
+
+#[test]
+fn primary_loss_accounts_for_the_ejecta_and_remaining_holes() {
+    let data = lindhard::photon::PhotonTable::standard();
+    for secondaries in [false, true] {
+        let t = relaxation_target(14, 1844., secondaries, 50.)
+            .with_vacancy_relaxation(&data)
+            .unwrap();
+        let check = t
+            .run(
+                15,
+                1000,
+                64,
+                &Primary::normal(10000.),
+                PartitionCheck::default,
+            )
+            .unwrap()
+            .tally;
+        assert!(check.photons > 0 && check.augers > 0);
+        assert_eq!(check.secondaries > 0, secondaries);
+    }
+}

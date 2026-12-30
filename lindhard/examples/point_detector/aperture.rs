@@ -9,7 +9,9 @@
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 use lindhard::constants::{ELECTRON_REST_ENERGY, ELEMENTARY_CHARGE, PLANCK, SPEED_OF_LIGHT};
-use lindhard::electron::transport::{BremsPhoton, ElectronState, ElectronTally, Fate};
+use lindhard::electron::transport::{
+    BremsPhoton, ElectronState, ElectronTally, Fate, RelaxationProduct,
+};
 use lindhard::photon::{AtomPhotonData, Curve};
 use lindhard::rng::{stream, uniform};
 use serde::Serialize;
@@ -104,15 +106,20 @@ impl PhaseFunction<'_> {
 #[derive(Default, Serialize)]
 pub(crate) struct Scores {
     pub(crate) histories: u64,
-    emitted: u64,
-    collisions: u64,
-    direct_ev_per_sr: f64,
-    scattered_ev_per_sr: f64,
+    #[serde(skip)]
+    pub(crate) vacancies: u64,
+    pub(crate) emitted: u64,
+    pub(crate) collisions: u64,
+    #[serde(rename = "direct_ev_per_sr")]
+    pub(crate) direct: f64,
+    #[serde(rename = "scattered_ev_per_sr")]
+    pub(crate) scattered: f64,
     /// Sum of squared total per-primary scores, (eV/sr)².
-    history_score_squared: f64,
+    pub(crate) history_score_squared: f64,
 }
 
 pub(crate) struct Aperture<'a> {
+    count_photons: bool,
     acceptance: &'a Acceptance,
     atom: &'a AtomPhotonData,
     mu: &'a (dyn Fn(f64) -> f64 + Sync),
@@ -130,6 +137,7 @@ impl<'a> Aperture<'a> {
         seed: u64,
     ) -> Self {
         Self {
+            count_photons: false,
             acceptance,
             atom,
             mu,
@@ -140,6 +148,12 @@ impl<'a> Aperture<'a> {
         }
     }
 
+    /// Count photons for the continuum-subtracted K-series measurement.
+    pub(crate) fn line_counts(mut self) -> Self {
+        self.count_photons = true;
+        self
+    }
+
     fn ray(&self, pos: [f64; 3]) -> ([f64; 3], f64) {
         // All contributions from a primary use the same sampled detector
         // point. Their covariance is retained in the per-history second moment.
@@ -147,11 +161,12 @@ impl<'a> Aperture<'a> {
         detector_ray(pos, disk_point(uniform(&mut rng), uniform(&mut rng)))
     }
 
-    fn escaped_energy(&self, k: f64, depth: f64, dir: [f64; 3]) -> f64 {
+    fn escaped_score(&self, k: f64, depth: f64, dir: [f64; 3]) -> f64 {
         if !self.acceptance.accepts(k) || dir[0] >= 0.0 {
             return 0.0;
         }
-        k * (-(self.mu)(k) * depth.max(0.0) / -dir[0]).exp()
+        let score = if self.count_photons { 1.0 } else { k };
+        score * (-(self.mu)(k) * depth.max(0.0) / -dir[0]).exp()
     }
 }
 
@@ -165,10 +180,31 @@ impl ElectronTally for Aperture<'_> {
         self.sums.emitted += 1;
         let (dir, weight) = self.ray(photon.position);
         let dipole = 3.0 / (16.0 * PI) * (1.0 + dot(after.dir, dir).powi(2));
-        let score =
-            weight * dipole * self.escaped_energy(photon.energy_ev, photon.position[0], dir);
-        self.sums.direct_ev_per_sr += score;
+        let score = weight * dipole * self.escaped_score(photon.energy_ev, photon.position[0], dir);
+        self.sums.direct += score;
         self.history_score += score;
+    }
+
+    fn relaxed_shell(
+        &mut self,
+        _: &ElectronState,
+        _: &lindhard::electron::inelastic::InnerShell,
+        _: f64,
+        product: &RelaxationProduct,
+        _: Option<(
+            &lindhard::electron::secondary::SecondaryEvent,
+            Option<&ElectronState>,
+        )>,
+    ) {
+        self.sums.vacancies += 1;
+        if let RelaxationProduct::Photon(photon) = product {
+            self.sums.emitted += 1;
+            let (dir, weight) = self.ray(photon.position);
+            let score =
+                weight / (4.0 * PI) * self.escaped_score(photon.energy_ev, photon.position[0], dir);
+            self.sums.direct += score;
+            self.history_score += score;
+        }
     }
 
     fn photon_collision(&mut self, _: usize, pos: [f64; 3], incoming: [f64; 3], k: f64) {
@@ -193,8 +229,8 @@ impl ElectronTally for Aperture<'_> {
                 z: f64::from(self.atom.z),
             };
             let (pdf, eps) = phase.density(dot(incoming, dir));
-            let score = weight * (sigma / total) * pdf * self.escaped_energy(k * eps, pos[0], dir);
-            self.sums.scattered_ev_per_sr += score;
+            let score = weight * (sigma / total) * pdf * self.escaped_score(k * eps, pos[0], dir);
+            self.sums.scattered += score;
             self.history_score += score;
         }
     }
@@ -206,10 +242,11 @@ impl ElectronTally for Aperture<'_> {
 
     fn merge(&mut self, other: Self) {
         self.sums.histories += other.sums.histories;
+        self.sums.vacancies += other.sums.vacancies;
         self.sums.emitted += other.sums.emitted;
         self.sums.collisions += other.sums.collisions;
-        self.sums.direct_ev_per_sr += other.sums.direct_ev_per_sr;
-        self.sums.scattered_ev_per_sr += other.sums.scattered_ev_per_sr;
+        self.sums.direct += other.sums.direct;
+        self.sums.scattered += other.sums.scattered;
         self.sums.history_score_squared += other.sums.history_score_squared;
     }
 }
@@ -308,7 +345,45 @@ mod tests {
         let thomson = 3.0 / (16.0 * PI) * (1.0 + dot(incoming, ray).powi(2));
         let want = weight * 8000.0 * thomson * 0.1 * (1e5 * pos[0] / ray[0]).exp();
         tally.photon_collision(0, pos, incoming, 8000.0);
-        assert!((tally.sums.scattered_ev_per_sr / want - 1.0).abs() < 1e-12);
+        assert!((tally.sums.scattered / want - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn line_score_is_a_photon_count_per_steradian() {
+        use lindhard::electron::data::Subshell;
+        use lindhard::electron::inelastic::InnerShell;
+        use lindhard::photon::PhotonOutcome;
+        let table = PhotonTable::standard();
+        let a = Acceptance {
+            window_ev: [1300.0, 1700.0],
+            exclude_ev: vec![],
+            detector_polar_deg: 45.0,
+            detector_azimuth_deg: 0.0,
+            ring_deg: [40.0, 50.0],
+        };
+        let mut tally = Aperture::new(&a, table.atom(13).unwrap(), &|_| 0.0, 1).line_counts();
+        let st = ElectronState {
+            pos: [0.0; 3],
+            dir: [1., 0., 0.],
+            energy_ev: 3000.,
+            layer: 0,
+            region: 0,
+        };
+        let line = RelaxationProduct::Photon(BremsPhoton {
+            energy_ev: 1487.,
+            direction: st.dir,
+            position: st.pos,
+            outcome: PhotonOutcome::Missed,
+        });
+        let shell = InnerShell {
+            z: 13,
+            subshell: Subshell::K,
+            binding_energy_ev: 1564.,
+        };
+        tally.relaxed_shell(&st, &shell, 1800., &line, None);
+        let (_, weight) = tally.ray(st.pos);
+        assert_eq!(tally.sums.vacancies, 1);
+        assert_eq!(tally.sums.direct, weight / (4.0 * PI));
     }
 
     #[test]
@@ -325,14 +400,14 @@ mod tests {
         let away = AXIS.map(|x| -x);
         // 7.5 keV, even backscattered, is still inside the excluded window.
         tally.photon_collision(0, [0.0; 3], away, 7500.0);
-        assert_eq!(tally.sums.scattered_ev_per_sr, 0.0);
+        assert_eq!(tally.sums.scattered, 0.0);
         // A 7.1 keV photon can enter the accepted band by backscattering.
         tally.photon_collision(0, [0.0; 3], away, 7100.0);
-        assert!(tally.sums.scattered_ev_per_sr > 0.0);
+        assert!(tally.sums.scattered > 0.0);
         tally.end_history(0, Fate::Stopped);
         assert_eq!(
             tally.sums.history_score_squared,
-            tally.sums.scattered_ev_per_sr.powi(2)
+            tally.sums.scattered.powi(2)
         );
     }
 }

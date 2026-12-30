@@ -57,10 +57,12 @@ pub struct ElectronSpec {
     /// Electron data of each material the target uses, by the name the
     /// target gives it (a `[materials]` key or an element symbol).
     pub materials: BTreeMap<String, ElectronMaterialSpec>,
-    /// Bremsstrahlung generation: off when the table is absent (the
-    /// default, and then no photon is generated and no result changes).
+    /// Enable bremsstrahlung generation by supplying this table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bremsstrahlung: Option<BremsSpec>,
+    /// Sample the first EADL2017 transition of a covered shell vacancy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vacancy_relaxation: bool,
     /// What the run records.
     #[serde(default)]
     pub tally: ElectronTallySpec,
@@ -851,15 +853,15 @@ pub struct ElectronTallySpec {
     /// species axis, so the per-species defect columns are empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voxel: Option<VoxelTallySpec>,
-    /// Spectra of the emitted bremsstrahlung photons
+    /// Spectra of the emitted photons
     /// ([`crate::tally::PhotonSpectrumConfig`]); the defaults when
-    /// `[electron.bremsstrahlung]` is given.
+    /// either photon source is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photon: Option<PhotonSpectrumSpec>,
 }
 
-/// `[electron.tally.photon]`: the spectra of the emitted bremsstrahlung
-/// photons by exit face (with `[electron.bremsstrahlung]` on).
+/// `[electron.tally.photon]`: the spectra of the emitted
+/// photons by exit face.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhotonSpectrumSpec {

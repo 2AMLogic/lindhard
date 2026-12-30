@@ -128,7 +128,7 @@ pub enum PhotonChannel {
     Photoelectric,
     /// The recoil electron of an incoherent scattering (`E - E'`).
     Compton,
-    /// Absorption below the table's lowest energy (the whole photon).
+    /// Local absorption outside the interaction table (the whole photon).
     Cutoff,
 }
 

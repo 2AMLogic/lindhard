@@ -60,9 +60,9 @@
 //! values; they are not converted to a solid-state, Fermi-referenced edge
 //! (no work-function or chemical shift is applied). The event's
 //! [`SecondaryEvent::binding_ev`] is `B_j - E_F`, positive for every shell
-//! that lies below the Fermi level, and the tallies keep it in the solid at
-//! the event (`tally::electron`): atomic relaxation (Auger electrons,
-//! fluorescence photons) is not transported.
+//! that lies below the Fermi level. By default the tallies deposit it at
+//! the event. With [vacancy relaxation](crate::electron::transport::Transport::with_vacancy_relaxation)
+//! enabled, part can leave the solid as a characteristic photon.
 //!
 //! **Limits.** The transport draws `ω` within `[B_j, E - E_F]` (`E` the
 //! primary's band-bottom energy), so `E_SE` lies in `[E_F, E - B_j]` and is

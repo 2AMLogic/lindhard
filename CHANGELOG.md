@@ -18,6 +18,8 @@ the crates use [Semantic Versioning](https://semver.org/) (`lindhard` and
 
 ### Added
 
+- `electron.vacancy_relaxation = true` samples the first EADL2017 transition of an electron-impact K vacancy in C through Ti. Characteristic photons share the by-face spectrum with bremsstrahlung. Auger electrons deposit at the vacancy. The absolute-yield comparison at 15 keV falls below the 25% agreement band for both Al and Ti ([validation](docs/validation.md#absolute-k-series-yields-of-al-and-ti-567)).
+
 - `ElectronTally::photon_collision` reports the incident state at each bremsstrahlung photon interaction. The finite-detector validation example uses it to score scattering into the measured aperture for Al and Ti (#566).
 - Validation (part of issue #566): a point-detector score of the bremsstrahlung toward the measuring detector (example `brems_point_detector`, `bremsstrahlung.py --run --detector`). With `elwert-born` the Al point yields are 0.76 to 0.97 of the measurement; their range quantifies sensitivity along the central ray.
 - `PhotonOutcome::Escaped` gains `uncollided`, true when the photon left without any interaction. **Breaking for library callers** that construct the variant or match it without `..`. Outputs are unchanged.

@@ -8,7 +8,8 @@
 //! is bit-identical at any thread count.
 
 use super::types::{
-    Boundary, BremsPhoton, ElectronState, Fate, GridCoverage, PhononEvent, TableChannel,
+    Boundary, BremsPhoton, ElectronState, Fate, GridCoverage, PhononEvent, RelaxationProduct,
+    TableChannel,
 };
 use crate::electron::inelastic::InnerShell;
 use crate::electron::secondary::SecondaryEvent;
@@ -61,7 +62,7 @@ pub trait ElectronTally: Send {
     /// ([`Transport::with_bremsstrahlung`](super::Transport::with_bremsstrahlung)).
     fn bremsstrahlung(&mut self, _after: &ElectronState, _photon: &BremsPhoton) {}
 
-    /// A transported bremsstrahlung photon reached an interaction in `region` at `position`
+    /// A transported photon reached an interaction in `region` at `position`
     /// (m), before the interaction type or outgoing direction is sampled.
     /// `direction` and `energy_ev` describe the incident photon. Called before
     /// the corresponding [`ElectronTally::bremsstrahlung`] outcome.
@@ -89,6 +90,25 @@ pub trait ElectronTally: Send {
     /// [`ElectronTally::inelastic`]). Not called for valence events. Comes
     /// before [`ElectronTally::secondary`].
     fn inner_shell(&mut self, _after: &ElectronState, _shell: &InnerShell, _w_ev: f64) {}
+
+    /// A shell collision with a sampled first relaxation transition. The
+    /// default forwards the ordinary collision and secondary hooks, with their
+    /// original gross loss and binding energies. A dose tally must divert the
+    /// energy of a line photon from that local deposit. Augers stay local.
+    fn relaxed_shell(
+        &mut self,
+        after: &ElectronState,
+        shell: &InnerShell,
+        loss_ev: f64,
+        _product: &RelaxationProduct,
+        secondary: Option<(&SecondaryEvent, Option<&ElectronState>)>,
+    ) {
+        self.inelastic(after, loss_ev);
+        self.inner_shell(after, shell, loss_ev);
+        if let Some((event, created)) = secondary {
+            self.secondary(after, event, created);
+        }
+    }
 
     /// Called right after [`ElectronTally::inelastic`] (and
     /// [`ElectronTally::inner_shell`], for a shell event) for every inelastic
@@ -256,6 +276,10 @@ pub struct SummaryTally {
     /// Energy carried off by bremsstrahlung photons, eV (zero with the
     /// channel off).
     pub radiated_ev: f64,
+    /// Characteristic photon energy, part of the gross inner-shell loss.
+    pub characteristic_ev: f64,
+    /// Local Auger kinetic energy, part of the gross inner-shell loss.
+    pub local_auger_ev: f64,
 }
 
 impl ElectronTally for SummaryTally {
@@ -264,6 +288,24 @@ impl ElectronTally for SummaryTally {
     }
     fn bremsstrahlung(&mut self, _after: &ElectronState, photon: &BremsPhoton) {
         self.radiated_ev += photon.energy_ev;
+    }
+    fn relaxed_shell(
+        &mut self,
+        after: &ElectronState,
+        shell: &InnerShell,
+        w: f64,
+        product: &RelaxationProduct,
+        secondary: Option<(&SecondaryEvent, Option<&ElectronState>)>,
+    ) {
+        self.inelastic(after, w);
+        self.inner_shell(after, shell, w);
+        match product {
+            RelaxationProduct::Photon(photon) => self.characteristic_ev += photon.energy_ev,
+            RelaxationProduct::Auger { energy_ev } => self.local_auger_ev += energy_ev,
+        }
+        if let Some((event, created)) = secondary {
+            self.secondary(after, event, created);
+        }
     }
     fn elastic(&mut self, _after: &ElectronState, _theta: f64) {
         self.elastic_events += 1;
@@ -351,6 +393,8 @@ impl ElectronTally for SummaryTally {
         self.event_capped += o.event_capped;
         self.polaron_trapped += o.polaron_trapped;
         self.radiated_ev += o.radiated_ev;
+        self.characteristic_ev += o.characteristic_ev;
+        self.local_auger_ev += o.local_auger_ev;
         self.secondaries += o.secondaries;
         self.secondaries_escaped += o.secondaries_escaped;
         self.secondaries_event_capped += o.secondaries_event_capped;

@@ -4609,6 +4609,71 @@ Limits of the historical central-ray estimate:
   deviation. The simulation's is the standard error over 100 chunks of
   histories. Neither includes model error.
 
+### Absolute K-series yields of Al and Ti (#567)
+
+**Both 15 keV point estimates fall below the required 0.75–1.25 band.**
+The first-transition implementation uses EADL2017 probabilities after the
+existing electron transport selects a vacancy. The benchmark counts photons
+in the unresolved Kα + Kβ group per incident electron reaching the nominal
+0.00335 sr detector. The cases and windows were [fixed before the
+run](../validation/experiments/characteristic_lines.md).
+
+| Thick target | Window (keV) | Measurement ± uncertainty (photons/electron) | Simulation ± MC SE (photons/electron) | Ratio ± combined uncertainty | Combined interval in band? |
+|---|---|---:|---:|---:|---|
+| Al | 1.18–1.92 | (9.006 ± 0.817) × 10⁻⁷ | (3.412 ± 0.092) × 10⁻⁷ | 0.379 ± 0.036 | No |
+| Ti | 4.15–5.30 | (3.875 ± 0.349) × 10⁻⁷ | 0 (zero shell rate) | 0 | No |
+
+An et al. publish absolute spectra per eV per sr per incident electron. We
+integrate the channels, subtract the straight continuum through the two
+sidebands and multiply the net yield by the detector solid angle. Moving
+the sidebands or narrowing the windows by one channel gives extraction
+uncertainties of 3.18 × 10⁻⁶ (Al) and 2.06 × 10⁻⁷ (Ti) photons/(sr electron).
+The measurement uncertainty combines these with the article's upper 9%
+estimate in quadrature. The ratio combines this and the per-primary Monte
+Carlo standard error as independent errors. The aperture normalization is
+common to measurement and simulation. The article gives 0.00335 ± 0.00017 sr
+from its detector calibration. The table uses the nominal aperture and the
+published absolute-intensity uncertainty. [Paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC5988503/)
+and [original spectra](https://doi.org/10.17632/5zx3459bj3.1).
+
+Both simulations use a 45° point beam, the specular 4 mm disk and the
+finite-aperture estimator above, with isotropic emission and unit photon
+weight. The optical input ends at the last pre-edge knot. One million Al
+histories made 37,271 K vacancies and 1,378 photons (3.697% compared with the
+tabulated 3.715% yield). The unattenuated isotropic production would give
+1.097 × 10⁻⁴ photons/(sr electron), already below the measured 2.688 × 10⁻⁴.
+The actual direct plus scattered score is 1.018 × 10⁻⁴.
+
+The Ti run made zero vacancies. Both table rows bracketing the beam (14.063
+and 15.778 keV) have zero K rate. The first positive row is at 17.702 keV.
+In the single-pole Penn model a pole at the K edge B can contribute only
+when `sqrt(2T) >= min_q (q/2 + ω_q(B)/q)` in atomic units with the benchmark's
+zero Fermi input (`electron::inelastic::penn`, dispersion and kinematics).
+For the Ti K binding of 4.970 keV the minimum incident energy is 17.287 keV.
+The Al minimum is 4.412 keV for B = 1.564 keV. The zero MC error for Ti
+reflects the zero model rate throughout these slowing-down histories.
+Neither changing the relaxation branching nor increasing the history count
+can generate a Ti line at this beam energy.
+
+[Run scores and uncertainties](../validation/experiments/characteristic_line_results.json)
+and [measured line integrals](../validation/data/relaxation/an2018_k_series.json).
+To reproduce from the repository root:
+
+```sh
+python3 validation/experiments/characteristic_lines.py --ingest "Tian's bremsstrahlung data.zip"
+CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p lindhard --example brems_point_detector
+python3 validation/experiments/characteristic_lines.py --run target/release/examples/brems_point_detector
+python3 validation/experiments/characteristic_lines.py --check
+```
+
+The runner writes each input TOML and its pre-edge ELF under
+`validation/oracle-runs/characteristic/`. The check reports the failed gate.
+The integration tests exercise the photon and electron energy balances and
+the spectra at 1, 2 and 8 threads. With relaxation off, the full serialized
+report and run metadata for the fixed-seed shell fixture matched commit
+`790c418c` byte-for-byte on x86-64 Linux, both alone and with bremsstrahlung
+(`relaxation_off_matches_the_pre_567_shell_and_brems_runs`).
+
 ## Reporting
 
 The tables above are the committed summary metrics. A release note states

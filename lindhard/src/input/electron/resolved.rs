@@ -313,6 +313,13 @@ impl ResolvedElectron {
                 ),
             });
         }
+        if self.input.electron.vacancy_relaxation {
+            m.push(ModelInfo {
+                role: "single-vacancy relaxation",
+                name: "eadl2017-first-transition",
+                citation: Cow::Borrowed("D. E. Cullen, EPICS2017 EADL, ENDF-6 MF 28 MT 533. Auger and photoelectrons deposit locally."),
+            });
+        }
         if self.materials.iter().any(|x| x.inner_shells.is_some()) {
             m.push(ModelInfo {
                 role: "inner-shell ionisation",

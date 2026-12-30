@@ -731,6 +731,12 @@ impl ElectronInput {
                     ),
                 ));
             }
+            if self.electron.vacancy_relaxation {
+                return Err(invalid(
+                    "electron.vacancy_relaxation",
+                    format!("needs a layer stack; {name} is unsupported"),
+                ));
+            }
             if self.electron.bremsstrahlung.is_some() {
                 return Err(invalid(
                     "electron.bremsstrahlung",
@@ -849,11 +855,11 @@ impl ElectronInput {
         .map_err(|err| invalid(format!("{f}.escape_polar_bins"), err.to_string()))?;
         let mut tally = ElectronTallyConfig::new(escape_energy, escape_polar);
         tally.se_bse_split_ev = ts.se_bse_split_ev;
-        let photon_on = e.bremsstrahlung.is_some();
+        let photon_on = e.bremsstrahlung.is_some() || e.vacancy_relaxation;
         if ts.photon.is_some() && !photon_on {
             return Err(invalid(
                 format!("{f}.photon"),
-                "only applies with an [electron.bremsstrahlung] table",
+                "only applies with an [electron.bremsstrahlung] table or electron.vacancy_relaxation",
             ));
         }
         if photon_on {
