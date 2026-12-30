@@ -80,6 +80,11 @@ directory holds measurements only.
   the scan (#314). Used only by the `au-elf-table6` row of
   `experiments/se_yield_candidates.py`. Power-law N_eff misses by -12 % and
   is pinned; the seams at 1.5 and 350 eV are not smooth and are pinned too.
+- **Optical ELF, Ti.** `optical/ti_elf_werner_henke.toml` joins the REELS ELF
+  of Werner et al. through 70.5 eV to the Henke atomic scattering factors
+  through 30 keV. `optical/ingest_ti.py` checks each input row against a
+  second read. The join and source editions are in
+  [the provenance ledger](../../docs/data-provenance.md).
 - **Optical ELF, Si:** `optical/si_elf_yang2019.toml`, the bulk ELF of Yang
   et al., Phys. Rev. B 100, 245209 (2019), from REELS, 0.5 to 199 eV,
   digitized from their Fig. 7 by `digitize/yang2019_si_elf.py`, with a second
@@ -99,7 +104,7 @@ directory holds measurements only.
   by `digitize/joy_se_yield_ingest.py` (#149); one file per original
   measurement, never merged. The compilation states no angle of incidence
   and no per-set secondary-energy cutoff; see the schema below.
-- **Thick-target bremsstrahlung yields, Al, Ti, Zr, Mo, W:** `bremsstrahlung/ttb_yield_an2018.json`, one dataset of 25 points (5 to 25 keV electrons at 45 degrees, photons read at 45 degrees from the surface normal; 18 points lie in windows free of characteristic lines, and for Al at 15 to 25 keV the window leaves out 7 to 9 keV, a peak at the position of Cu K alpha that is not a line of the target; 7 points carry a line group of the target or have no window), derived by `bremsstrahlung/ingest_an2018.py` from the published spectra of An et al. (2018), Mendeley Data (CC BY 4.0) (#566). Compared for Al only, the one target with optical data in the tree. Reproduction over the detector aperture remains unresolved at all five energies (`docs/validation.md`).
+- **Thick-target bremsstrahlung yields, Al, Ti, Zr, Mo, W:** `bremsstrahlung/ttb_yield_an2018.json`, one dataset of 25 points (5 to 25 keV electrons at 45 degrees, photons read at 45 degrees from the surface normal; 18 points lie in windows free of characteristic lines, and for Al at 15 to 25 keV the window leaves out 7 to 9 keV, a peak at the position of Cu K alpha that is not a line of the target; 7 points carry a line group of the target or have no window), derived by `bremsstrahlung/ingest_an2018.py` from the published spectra of An et al. (2018), Mendeley Data (CC BY 4.0) (#566). The finite-aperture comparison uses all five Al windows and the four Ti windows from 10 through 25 keV. [Results by energy and model](../../docs/validation.md).
 - **P and As in amorphous Si:** open gaps (#51). What was searched, and why
   the one source found could not be used, is in
   [`docs/data-provenance.md`](../../docs/data-provenance.md).
@@ -148,6 +153,8 @@ point. `id` is the file name, e.g. `ttb_yield_an2018`.
   "targets": ["Al"],
   "target_state": "as stated by the source",
   "incidence_deg": 45.0,
+  "detector": { "polar_deg": 45.0, "azimuth_deg": 0.0, "active_diameter_mm": 4.0,
+                "solid_angle_sr": 0.00335, "solid_angle_unc_sr": 0.00017 },
   "incidence_note": "what the source says about the beam, target and detector geometry",
   "observable": "what was measured, in which units, and what is integrated",
   "uncertainty_note": "the uncertainty the source states",

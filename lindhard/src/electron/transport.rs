@@ -1497,7 +1497,7 @@ impl<G: Geometry> Transport<G> {
                 direction: photon.direction,
             },
             rng,
-            None,
+            |region, pos, dir, energy| tally.photon_collision(region, pos, dir, energy),
         ) {
             PhotonOutcome::Absorbed { deposits } => PhotonOutcome::Absorbed {
                 deposits: self.layer_deposits(deposits),

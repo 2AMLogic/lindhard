@@ -12,8 +12,9 @@ analytic, code-to-code and published-measurement checks of
 [`docs/validation.md`](docs/validation.md), with deviations reported and not
 hidden.
 
-Status as of 2026-12-21, `main` @ `8e129b45`. This file orders the work. It is
-not the evidence: results of record are in
+Photon-channel status updated 2026-12-30 for #566. The other areas follow
+the 2026-12-21 snapshot at `8e129b45` and subsequent release notes.
+Results of record are in
 [`docs/validation.md`](docs/validation.md), data sources in
 [`docs/data-provenance.md`](docs/data-provenance.md), the design in
 [`docs/architecture.md`](docs/architecture.md) and shipped changes in
@@ -34,10 +35,10 @@ from the index on four platforms (#959). The release before it was
 [v0.0.1](https://github.com/2AMLogic/lindhard/releases/tag/v0.0.1)
 (2026-11-19).
 
-The table says, area by area, what is on `main` and what is open. Engine work
-is open in the photon channel: photon transport is on `main`, but
-bremsstrahlung (#566) is on `main` with its two-element yield check open, and
-characteristic x-rays and Auger electrons (#567) are filed and not built.
+Photon transport and electron bremsstrahlung are implemented. The opt-in
+Elwert spectrum meets the two-element absolute-yield criterion for Al and
+Ti in the measured detector aperture (#566). Characteristic x-rays and
+Auger electrons (#567) are the next photon-channel work.
 Model work is also open where a source is missing (#111, #634, #638). The rest
 of what is open is almost entirely validation against published measurements
 and data entry from printed sources, and most of it waits on a readable source
@@ -53,28 +54,24 @@ or an operator ruling, not on agent work.
 | Bindings (#28, closed) | Python package; WASM sessions and simulator, crystal targets included | Real-browser checks #469, #709; the page runs `[electron]` and `[dynamic]` input files ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)) |
 | SRIM/TRIM parity (#630) | `stopping = "srim"` loader, gas targets, depth profiles, quick damage mode, spectrum primaries, `stopping-table`, `import-trim`, `export-srim` | Book tables #633, #658; compounds #634; straggling beyond Bohr #638 |
 | Stopping-data library (#33, closed) | Loader, residual report, first primary-paper datasets | #497, #486, #503, #723; explorer #487 |
-| Photon channel (#548) | Photon transport, library-only and opt-in (#562) | Bremsstrahlung #566 (Al point yields toward the detector 0.76 to 0.97 of measured with Elwert, reproduction not established; second element open); characteristic x-rays and Auger #567 |
+| Photon channel (#548) | Photon transport (#562), bremsstrahlung generation and by-face spectra (#566). In the 0.00335 sr aperture, Elwert meets the 25% point-estimate criterion at all nine Al and Ti comparison points. The default Born spectrum falls below it at all nine. | Characteristic x-rays and Auger electrons #567 |
 
 ## Now
 
-- **Bremsstrahlung in electron runs (#566)**, the one `loom:very-important`
-  item. The channel is on `main`. With the opt-in Elwert factor, the Al yields
-  along the detector aperture's central ray are 0.76 to 0.97 of the measured
-  yields. Reproduction over the full aperture remains unresolved at all five
-  energies. A second element needs optical data for Ti, Zr, Mo or W, or another
-  absolute measured yield.
+- **Characteristic x-rays and Auger electrons (#567)** follow #566 and
+  share its emission hook. The #566 comparison covers Al at 5, 10, 15, 20
+  and 25 keV and Ti at 10, 15, 20 and 25 keV. With Elwert, the
+  simulated-to-measured ratios span 0.775–0.889 for Al and 0.941–1.076
+  for Ti. The combined uncertainty extends below the 0.75 limit for Al
+  at 10, 15, 20 and 25 keV. [Yields and uncertainties by energy](docs/validation.md#absolute-thick-target-bremsstrahlung-yields-of-al-and-ti-566)
 
-Nothing else open can be started by an agent today. Every other open issue is
-held, all but one of them on an input listed under "Blocked and waiting". The
-exception is #121 (under "Next"): its documentation has a reproducible case on
-the released CLI, and it waits on a scope decision, not on an input.
+Other work still depends on the inputs under "Blocked and waiting" and
+the scope decision for #121 under "Next".
 
 ## Next
 
 Each of these follows one named item.
 
-- **Characteristic x-rays and Auger electrons (#567)**: after #566, whose
-  emission hook it shares.
 - **SRIM book tables (#633) and the low-energy form check (#658)**: after the
   page scans are supplied; then compound corrections and the compound
   dictionary (#634).

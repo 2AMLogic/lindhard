@@ -1,6 +1,7 @@
 //! Checks of the point-detector estimate of
 //! `examples/point_detector/mod.rs` (issue #566).
 
+mod common;
 #[path = "../examples/point_detector/mod.rs"]
 mod point_detector;
 
@@ -14,7 +15,7 @@ use lindhard::input::electron::{ElectronInput, ResolvedElectron};
 use lindhard::material::Material;
 use lindhard::photon::{PhotonSource, PhotonTable, PhotonTransport};
 use lindhard::rng::stream;
-use point_detector::{Acceptance, Batch, PointDetector};
+use point_detector::{aperture, Acceptance, Batch, PointDetector};
 
 fn resolve_setup(beam: &str, target: &str) -> ResolvedElectron {
     let input = format!(
@@ -304,4 +305,65 @@ fn chunks_stay_separate_and_in_order() {
     }
     let histories: Vec<u64> = total.into_batches().iter().map(|b| b.histories).collect();
     assert_eq!(histories, [2, 3]);
+}
+
+#[test]
+fn aperture_window_is_finite_and_covered_by_the_generated_spectrum() {
+    let mut a = acceptance();
+    assert!(a.validate_window(2000.0).is_ok());
+    assert!(a.validate_window(2500.0).is_err());
+    for window in [
+        [2000.0, 2000.0],
+        [2000.0, f64::NAN],
+        [2000.0, f64::INFINITY],
+    ] {
+        a.window_ev = window;
+        assert!(a.validate_window(2000.0).is_err());
+    }
+    a.window_ev = [2000.0, 5000.0];
+    assert!(a.validate_window(2000.0).is_err()); // exclusion above the window
+}
+
+#[test]
+fn aperture_moments_are_bit_identical_across_threads() {
+    use lindhard::electron::transport::{Primary, Transport, TransportConfig};
+    use lindhard::photon::KramersBrems;
+
+    let table = PhotonTable::standard();
+    let stack =
+        Stack::semi_infinite(Material::from_atom_fractions(&[(13, 1.0)], Some(2699e3)).unwrap());
+    let engine = Transport::new(
+        stack,
+        vec![common::synthetic_scattering(2e-8, 3e-8, 0.1)],
+        TransportConfig::new(50.0),
+    )
+    .unwrap()
+    .with_bremsstrahlung(KramersBrems::new(2000.0).unwrap(), &table)
+    .unwrap();
+    let photons = PhotonTransport::new(engine.geometry(), &table).unwrap();
+    let mu = |k| photons.attenuation_coefficient(0, k);
+    let a = acceptance();
+    let run = |threads| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| {
+                let tally = engine
+                    .run(11, 2000, 16, &Primary::normal(20000.0), || {
+                        aperture::Aperture::new(&a, table.atom(13).unwrap(), &mu, 11)
+                    })
+                    .unwrap()
+                    .tally;
+                serde_json::to_string(&tally.sums).unwrap()
+            })
+    };
+    let one = run(1);
+    let sums: serde_json::Value = serde_json::from_str(&one).unwrap();
+    assert!(sums["direct_ev_per_sr"].as_f64().unwrap() > 0.0);
+    assert!(sums["scattered_ev_per_sr"].as_f64().unwrap() > 0.0);
+    assert_eq!(sums["histories"], 2000);
+    for threads in [2, 8] {
+        assert_eq!(one, run(threads));
+    }
 }

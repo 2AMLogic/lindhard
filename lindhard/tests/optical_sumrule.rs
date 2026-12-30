@@ -198,7 +198,19 @@ const SI_N_EFF_SHORT: &str = "measured: the table ends at 199 eV (Yang et al. 20
      and atomic scattering factors to 10 MeV (p. 13). A truncation, not a data error: the \
      perfect-screening sum, which the region above 199 eV hardly feeds, passes";
 
-const CASES: [Case; 6] = [
+const CASES: [Case; 7] = [
+    Case {
+        file: "ti_elf_werner_henke.toml",
+        z: 22.0,
+        z_over_a: 22.0 / 47.867,
+        density_g_cm3: 4.54,
+        p_eff_target: 1.0,
+        // Werner et al., Table 2, REELS with their high-energy extension.
+        authors_n_eff: 20.8,
+        cites: &["10.1063/1.3243762", "Table 11", "10.1006/adnd.1993.1013"],
+        min_top_ev: 30_000.0,
+        known_failures: &[],
+    },
     Case {
         file: "al_elf_hagemann1975.toml",
         z: 13.0,
