@@ -180,6 +180,13 @@ def build(zip_path: Path) -> dict:
         "targets": ["Al", "Ti", "Zr", "Mo", "W"],
         "target_state": "polished thick metallic targets (thick for the electrons), mounted in a Faraday cup in vacuum",
         "incidence_deg": 45.0,
+        "detector": {
+            "polar_deg": 45.0,
+            "azimuth_deg": 0.0,
+            "active_diameter_mm": 4.0,
+            "solid_angle_sr": 0.00335,
+            "solid_angle_unc_sr": 0.00017,
+        },
         "incidence_note": (
             "The electron beam entered vertically through the top hole of the Faraday cup and "
             "the targets were tilted by 45 degrees, so the beam met the surface at 45 degrees "

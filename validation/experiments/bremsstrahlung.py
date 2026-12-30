@@ -59,12 +59,13 @@ variation in photon energy and correlations within a history.
 detector aperture (a next-event estimate,
 `lindhard/examples/point_detector/mod.rs`). The scattered share is counted
 in the polar ring of the same run. The Al point ratios are 0.76 to 0.97.
-The comparison over the full aperture remains unresolved at all five energies.
+These central-ray results alone leave the full aperture unresolved.
 
-Only targets with optical data in the tree can be run; today that is Al.
+The historical ring, sector and central-ray sweeps select Al. The finite-aperture
+Al and Ti sweep is run by bremsstrahlung_aperture.py.
 
-Ring and sector ratios are reported against the 25% tolerance. The two-element
-criterion remains open. `--check` fails on a missing or inconsistent result.
+Ring and sector ratios are reported against the 25% tolerance. `--check`
+verifies the historical runs and the full-aperture comparison.
 """
 
 from __future__ import annotations
@@ -105,6 +106,7 @@ SECTOR_HISTORIES = 4_000_000
 
 # The point-detector runs.
 DETECTOR_RESULTS = HERE / "bremsstrahlung_detector_results.json"
+APERTURE_RESULTS = HERE / "bremsstrahlung_aperture_results.json"
 DETECTOR_MODEL = "elwert-born"
 DETECTOR_EXAMPLE = "brems_point_detector"
 # Histories per point, by energy in eV: more where emissions are rare. Fixed
@@ -123,9 +125,9 @@ ENERGY_BIN_EV = 500.0
 # Ratio simulated / measured that counts as a reproduction.
 REPRODUCTION_TOLERANCE = 0.25
 # Optical data in the tree, by target (validation/data/optical).
-OPTICAL_ELF = {"Al": "al_elf_hagemann1975.toml"}
-DENSITY_G_CM3 = {"Al": 2.6989}
-Z = {"Al": 13}
+OPTICAL_ELF = {"Al": "al_elf_hagemann1975.toml", "Ti": "ti_elf_werner_henke.toml"}
+DENSITY_G_CM3 = {"Al": 2.6989, "Ti": 4.54}
+Z = {"Al": 13, "Ti": 22}
 DEFAULT_HISTORIES = 10_000_000
 # Spectral models run at every point, by the name the summary records: the Born
 # spectrum (the default) and the Born spectrum with the Elwert factor.
@@ -162,6 +164,8 @@ def check_dataset(path: Path, d: dict, provenance: str) -> list[str]:
             errs.append(f"{tag}: `energy_ev` must be a positive number")
         if p.get("target") not in d.get("targets", []):
             errs.append(f"{tag}: `target` not in `targets`")
+        if p.get("target") in Z and p.get("z") != Z[p["target"]]:
+            errs.append(f"{tag}: atomic number differs from the target")
         if not isinstance(p.get("line_free"), bool):
             errs.append(f"{tag}: `line_free` must be true or false")
         if p.get("window_kev") is not None:
@@ -206,12 +210,12 @@ def load_datasets() -> list[dict]:
     return [d for _, d in dataset_checks.load_checked(files, check_dataset, "bremsstrahlung-yield")]
 
 
-def runnable_points(datasets: list[dict]) -> list[dict]:
-    """The line-free points of targets the tree has optical data for."""
+def runnable_points(datasets: list[dict], targets=("Al",)) -> list[dict]:
+    """Line-free points of selected targets. The three historical sweeps used Al."""
     out = []
     for d in datasets:
         for p in d["points"]:
-            if p["line_free"] and p.get("window_kev") and p["target"] in OPTICAL_ELF:
+            if p["line_free"] and p.get("window_kev") and p["target"] in targets:
                 out.append(p)
     return out
 
@@ -362,7 +366,7 @@ def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int,
             return None
         return summary
 
-    summary, reused = lindhard_cli.run_dir(
+    summary, reused, _ = lindhard_cli.run_dir(
         workdir, input_toml(point, histories, model, sector), launch, SUMMARY, read_summary,
         f"{label} ({histories} histories)", binary_id=binary.sha256, data_files=[optical_elf(point)],
     )
@@ -941,7 +945,8 @@ def main() -> int:
             and (a.energies is None or p["energy_ev"] in a.energies)
         ]
         mode = "detector" if a.detector else "sector" if a.sector else "ring"
-        reserved = {"ring": RESULTS, "sector": SECTOR_RESULTS, "detector": DETECTOR_RESULTS}
+        reserved = {"ring": RESULTS, "sector": SECTOR_RESULTS, "detector": DETECTOR_RESULTS,
+                    "aperture": APERTURE_RESULTS}
         committed = reserved[mode]
         output = a.output or committed
         destination = output.resolve()
@@ -969,10 +974,12 @@ def main() -> int:
             print(f"{d['id']}: {d['targets']}, {len(d['points'])} points "
                   f"({sum(1 for p in d['points'] if p['line_free'] and p.get('window_kev'))} line-free); "
                   f"{d['data_reference'].split(',')[0]}")
-        for p in points:
-            print(f"  runnable: {p['target']} {p['energy_ev']} eV, window {p['window_kev']} keV")
+        for p in runnable_points(datasets, OPTICAL_ELF):
+            print(f"  aperture: {p['target']} {p['energy_ev']} eV, window {energy_window_text(p)} keV")
     if a.check:
-        if check(datasets) or check(datasets, sector=True) or check_detector(datasets):
+        from bremsstrahlung_aperture import check as check_aperture
+        if (check(datasets) or check(datasets, sector=True) or check_detector(datasets)
+                or check_aperture(datasets)):
             return 1
     if a.run and a.detector:
         binary = lindhard_cli.SweepBinary(detector_binary())

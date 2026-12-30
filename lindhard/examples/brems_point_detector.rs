@@ -4,13 +4,15 @@
 //! `validation/experiments/bremsstrahlung.py --run --detector`.
 //!
 //! ```text
-//! brems_point_detector INPUT.toml --window LO HI [--exclude A B]...
+//! brems_point_detector INPUT.toml --window LO HI [--exclude A B]... [--aperture]
 //! ```
 //!
 //! `LO`, `HI`, `A` and `B` are photon energies in eV. The detector is at 45
 //! degrees from the front-face normal at azimuth 0, and the ring is 40 to 50
 //! degrees. The input must be one material filling the half space, with a
-//! point beam at the origin without divergence. Prints JSON.
+//! point beam at the origin without divergence. `--aperture` scores the
+//! energy reaching the entire An et al. detector disk from emission and
+//! scattering in an elemental target. Both modes print JSON.
 
 #[path = "point_detector/mod.rs"]
 mod point_detector;
@@ -20,15 +22,16 @@ use std::path::Path;
 use lindhard::input::electron::assemble::{self, Engine};
 use lindhard::input::electron::ElectronInput;
 use lindhard::photon::{PhotonTable, PhotonTransport};
-use point_detector::{Acceptance, PointDetector};
+use point_detector::{aperture, Acceptance, PointDetector};
 
 /// Chunks of a run: the batches the standard errors come from.
 const BATCHES: u64 = 100;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let usage = "brems_point_detector INPUT.toml --window LO HI [--exclude A B]...";
+    let usage = "brems_point_detector INPUT.toml --window LO HI [--exclude A B]... [--aperture]";
     let path = args.next().ok_or(usage)?;
+    let mut aperture = false;
     let mut window = None;
     let mut exclude = Vec::new();
     while let Some(flag) = args.next() {
@@ -36,6 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(args.next().ok_or(usage)?.parse()?)
         };
         match flag.as_str() {
+            "--aperture" => aperture = true,
             "--window" => window = Some([number()?, number()?]),
             "--exclude" => exclude.push([number()?, number()?]),
             _ => return Err(usage.into()),
@@ -62,6 +66,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ring_deg: [40.0, 50.0],
     };
     let histories = r.input.run.histories;
+    if aperture {
+        let channel = transport
+            .bremsstrahlung()
+            .ok_or("the aperture score requires bremsstrahlung")?;
+        acceptance.validate_window(channel.cutoff_ev)?;
+        let components = transport.geometry().layers()[0].material().components();
+        if components.len() != 1 {
+            return Err("the aperture score requires an elemental target".into());
+        }
+        let z = components[0].z();
+        let atom = table.atom(z).ok_or("missing photon cross sections")?;
+        let seed = r.input.run.seed;
+        let run = transport.run(
+            seed,
+            histories,
+            histories.div_ceil(BATCHES),
+            &r.primary,
+            || aperture::Aperture::new(&acceptance, atom, &mu, seed),
+        )?;
+        println!(
+            "{}",
+            serde_json::json!({
+                "format": "lindhard-brems-aperture/1",
+                "version": lindhard::VERSION,
+                "seed": seed,
+                "z": z,
+                "beam_energy_ev": r.input.electron.beam.energy_ev,
+                "brems_model": channel.model,
+                "cutoff_ev": channel.cutoff_ev,
+                "window_ev": acceptance.window_ev,
+                "exclude_ev": acceptance.exclude_ev,
+                "incidence_deg": r.input.electron.beam.tilt_deg,
+                "beam_azimuth_deg": r.input.electron.beam.azimuth_deg,
+                "detector_polar_deg": acceptance.detector_polar_deg,
+                "detector_azimuth_deg": acceptance.detector_azimuth_deg,
+                "solid_angle_sr": aperture::SOLID_ANGLE_SR,
+                "radius_m": aperture::RADIUS_M,
+                "sums": run.tally.sums,
+            })
+        );
+        return Ok(());
+    }
     let run = transport.run(
         r.input.run.seed,
         histories,

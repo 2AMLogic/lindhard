@@ -61,6 +61,19 @@ pub trait ElectronTally: Send {
     /// ([`Transport::with_bremsstrahlung`](super::Transport::with_bremsstrahlung)).
     fn bremsstrahlung(&mut self, _after: &ElectronState, _photon: &BremsPhoton) {}
 
+    /// A transported bremsstrahlung photon reached an interaction in `region` at `position`
+    /// (m), before the interaction type or outgoing direction is sampled.
+    /// `direction` and `energy_ev` describe the incident photon. Called before
+    /// the corresponding [`ElectronTally::bremsstrahlung`] outcome.
+    fn photon_collision(
+        &mut self,
+        _region: usize,
+        _position: [f64; 3],
+        _direction: [f64; 3],
+        _energy_ev: f64,
+    ) {
+    }
+
     /// An elastic collision deflected the electron by `theta` rad.
     fn elastic(&mut self, _after: &ElectronState, _theta: f64) {}
 

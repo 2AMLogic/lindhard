@@ -302,7 +302,14 @@ impl PhotonMaterials {
         tally: Option<&mut PhotonTally>,
     ) -> PhotonOutcome {
         let pos = source.position.unwrap_or_else(|| geometry.entry_point());
-        self.follow(geometry, geometry.locate(pos), source, rng, tally)
+        self.follow(
+            geometry,
+            geometry.locate(pos),
+            source,
+            rng,
+            tally,
+            |_, _, _, _| {},
+        )
     }
 
     /// [`PhotonTransport::trace`] for a photon that starts in `region`, which
@@ -314,9 +321,9 @@ impl PhotonMaterials {
         region: usize,
         source: &PhotonSource,
         rng: &mut R,
-        tally: Option<&mut PhotonTally>,
+        collision: impl FnMut(usize, V3, V3, f64),
     ) -> PhotonOutcome {
-        self.follow(geometry, Some(region), source, rng, tally)
+        self.follow(geometry, Some(region), source, rng, None, collision)
     }
 
     /// The history of one photon from `start`, the region of the source
@@ -328,6 +335,7 @@ impl PhotonMaterials {
         source: &PhotonSource,
         rng: &mut R,
         mut tally: Option<&mut PhotonTally>,
+        mut collision: impl FnMut(usize, V3, V3, f64),
     ) -> PhotonOutcome {
         if let Some(t) = tally.as_deref_mut() {
             t.n_histories += 1;
@@ -392,6 +400,7 @@ impl PhotonMaterials {
                         pos[1] + s * dir[1],
                         pos[2] + s * dir[2],
                     ];
+                    collision(region, pos, dir, e);
                     match self.interact(mat, e, rng) {
                         Interaction::Photoelectric => {
                             if let Some(t) = tally.as_deref_mut() {

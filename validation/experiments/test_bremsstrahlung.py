@@ -25,6 +25,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import bremsstrahlung as bs  # noqa: E402
+import bremsstrahlung_aperture as aperture  # noqa: E402
 
 sys.path.insert(0, str(bs.DATA))
 import ingest_an2018 as ingest  # noqa: E402
@@ -111,6 +112,10 @@ class CommittedDataset(unittest.TestCase):
         self.assertEqual(d["targets"], ["Al", "Ti", "Zr", "Mo", "W"])
         self.assertEqual(len(d["points"]), 25)
         self.assertEqual(d["incidence_deg"], 45.0)
+        self.assertEqual(d["detector"], {
+            "polar_deg": 45.0, "azimuth_deg": 0.0, "active_diameter_mm": 4.0,
+            "solid_angle_sr": 0.00335, "solid_angle_unc_sr": 0.00017,
+        })
         free = [p for p in d["points"] if p["line_free"]]
         self.assertEqual(len(free), 19)
         with_window = [p for p in free if p.get("window_kev")]
@@ -876,6 +881,110 @@ class Results(unittest.TestCase):
                 data["runs"][index][key] = value
                 bs.RESULTS.write_text(json.dumps(data))
                 self.assertEqual(bs.check(datasets), 1)
+
+
+class ApertureResults(unittest.TestCase):
+    def test_fresh_and_reused_scores_keep_the_validated_optical_digest(self):
+        p, model = aperture.cases([base()])[0]
+        n = aperture.HISTORIES[p["target"]][p["energy_ev"]]
+        sums = dict(histories=n, emitted=1, collisions=0, direct_ev_per_sr=2.0,
+                    scattered_ev_per_sr=0.0, history_score_squared=4.0)
+        payload = {**aperture.setup(p, model), "sums": sums, "version": "fixture"}
+        done = subprocess.CompletedProcess([], 0, stdout=json.dumps(payload))
+        cli = aperture.cli
+        binary = cli.SweepBinary(Path(sys.executable))
+        run_dir = cli.run_dir
+
+        with tempfile.TemporaryDirectory() as tmp:
+            elf = Path(tmp) / "optical.toml"
+
+            def replace_after_validation(*args, **kwargs):
+                completed = run_dir(*args, **kwargs)
+                elf.write_bytes(b"replacement")
+                return completed
+
+            with (patch.object(bs, "RUNS", Path(tmp) / "runs"),
+                  patch.object(bs, "optical_elf", return_value=elf),
+                  patch.object(cli, "invoke", return_value=done) as launch,
+                  patch.object(cli, "run_dir", side_effect=replace_after_validation)):
+                for case in ("fresh", "reused"):
+                    with self.subTest(case=case):
+                        # Restore the original input so the second call hits the cache.
+                        elf.write_bytes(b"original")
+                        digest = cli.sha256_file(elf)
+                        row = aperture.simulate(binary, p, model)
+                        launch.assert_called_once()
+                        self.assertEqual(row["elf_sha256"], digest)
+                        with self.assertRaisesRegex(ValueError, "optical input differs"):
+                            aperture.check_run(row, p, model)
+
+    def test_all_and_only_eligible_measurements_for_both_spectra(self):
+        d = base()
+        cases = aperture.cases([d])
+        expected = {(target, e * 1000, model)
+                    for target, energies in [("Al", [5, 10, 15, 20, 25]), ("Ti", [10, 15, 20, 25])]
+                    for e in energies for model in bs.MODELS}
+        self.assertEqual({(p["target"], p["energy_ev"], model) for p, model in cases}, expected)
+        # Removing both a measurement and its simulations cannot shrink the sweep.
+        d["points"].remove(next(p for p in d["points"] if p["target"] == "Ti" and p["energy_ev"] == 10000))
+        with self.assertRaisesRegex(ValueError, "eligible"):
+            aperture.cases([d])
+
+    def test_committed_aperture_results_and_damaged_copies(self):
+        raw = aperture.RESULTS.read_text()
+        datasets = bs.load_datasets()
+        aperture.verify(json.loads(raw), datasets)
+        for key in ("ratio", "ratio_unc", "standard_error_kev_per_sr_electron",
+                    "simulated_kev_per_sr_electron", "solid_angle_sr", "radius_m",
+                    "incidence_deg", "detector_azimuth_deg", "cutoff_ev"):
+            with self.subTest(key=key):
+                result = json.loads(raw)
+                result["runs"][0][key] += 1
+                with self.assertRaisesRegex(ValueError, key):
+                    aperture.verify(result, datasets)
+        for key in ("direct_ev_per_sr", "scattered_ev_per_sr", "history_score_squared", "histories"):
+            with self.subTest(key=key):
+                result = json.loads(raw)
+                result["runs"][0]["sums"][key] *= 2
+                with self.assertRaises(ValueError):
+                    aperture.verify(result, datasets)
+        for damage in ("missing", "duplicate"):
+            result = json.loads(raw)
+            result["runs"].pop()
+            if damage == "duplicate":
+                result["runs"].append(result["runs"][0])
+            with self.assertRaisesRegex(ValueError, "incomplete or duplicate"):
+                aperture.verify(result, datasets)
+
+    def test_elwert_reproduces_each_selected_absolute_yield_within_25_percent(self):
+        for r in json.loads(aperture.RESULTS.read_text())["runs"]:
+            if r["brems_model"] == "elwert-born":
+                with self.subTest(target=r["target"], beam_energy_ev=r["beam_energy_ev"]):
+                    self.assertLessEqual(abs(r["ratio"] - 1), bs.REPRODUCTION_TOLERANCE)
+
+    def test_one_contributing_primary_keeps_covariance_and_zeros(self):
+        p, _ = aperture.cases([base()])[0]
+        n = aperture.HISTORIES[p["target"]][p["energy_ev"]]
+        sums = dict(histories=n, emitted=1, collisions=1, direct_ev_per_sr=2.0,
+                    scattered_ev_per_sr=3.0, history_score_squared=25.0)
+        metrics = aperture.derived(sums, p)
+        mean = 5.0 / n / 1000
+        self.assertTrue(math.isclose(metrics["simulated_kev_per_sr_electron"], mean))
+        self.assertTrue(math.isclose(metrics["standard_error_kev_per_sr_electron"], mean))
+        # Omitting the cross term would claim two scoring primaries from one photon.
+        with self.assertRaisesRegex(ValueError, "second moment"):
+            aperture.derived(dict(sums, history_score_squared=13.0), p)
+
+    def test_combined_check_requires_the_aperture_file(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(aperture, "RESULTS", Path(tmp) / "absent"), \
+             patch.object(sys, "argv", ["b", "--check"]), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            self.assertEqual(bs.main(), 1)
+
+    def test_other_sweeps_cannot_publish_over_the_aperture_results(self):
+        for flags in ([], ["--sector"], ["--detector"]):
+            with patch.object(sys, "argv", ["b", "--run", *flags, "--output", str(aperture.RESULTS)]), \
+                 redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                bs.main()
 
 
 if __name__ == "__main__":

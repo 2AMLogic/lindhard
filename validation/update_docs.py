@@ -55,6 +55,7 @@ SBSI_MARKERS = ROOT / "validation" / "data" / "implant" / "titze2021_fig3_5e16.c
 sys.path.insert(0, str(ROOT / "validation" / "experiments"))
 import run as experiments  # noqa: E402  (energy_groups: the one grouping rule of the level-3 sputter runs)
 import se_yield  # noqa: E402  (secondary-electron yield tables, #149)
+import bremsstrahlung_aperture  # noqa: E402
 import bremsstrahlung  # noqa: E402  (thick-target bremsstrahlung yield table, #566)
 
 sys.path.append(str(ROOT / "validation" / "oracles"))
@@ -1058,10 +1059,8 @@ def level3_backscatter() -> str:
 
 
 def level3_bremsstrahlung() -> str:
-    """The thick-target bremsstrahlung yield of Al (#566), from
-    validation/experiments/bremsstrahlung_results.json: the energy yield averaged
-    over the polar ring against the measured energy yield at a single azimuth.
-    Report numerical ratios with the angular comparison still open."""
+    """Al and Ti yields over the measured aperture, followed by the historical
+    Al ring, sector and central-ray estimates (#566)."""
     if not BREMS_RESULTS.exists():
         return "No committed results yet: run `validation/experiments/bremsstrahlung.py --run`."
     results = bremsstrahlung.load_results()
@@ -1076,7 +1075,13 @@ def level3_bremsstrahlung() -> str:
             f"{bremsstrahlung.REPRODUCTION_TOLERANCE:.0%} of unity)"
         )
     return (
-        bremsstrahlung.table(results, bremsstrahlung.load_datasets())
+        "**Measured aperture.** Energy leaving the front face in keV per steradian per "
+        "incident electron, averaged over the detector’s 0.00335 sr acceptance. The ratio column "
+        "propagates the Monte Carlo standard error and the 9% measurement uncertainty. "
+        "The final column compares the point estimate to [0.75, 1.25].\n\n"
+        + bremsstrahlung_aperture.table(json.loads(bremsstrahlung.APERTURE_RESULTS.read_text()))
+        + "\n\n**Historical Al ring average.**\n\n"
+        + bremsstrahlung.table(results, bremsstrahlung.load_datasets())
         + "\n\nEnergy of the bremsstrahlung photons leaving the front face per incident "
         "electron and per steradian, averaged over the 40 to 50 degree polar ring at "
         "all azimuths (0.774 sr), over the photon-energy window less its excluded "
@@ -1149,8 +1154,8 @@ def level3_bremsstrahlung_detector() -> str:
         "tolerance.\n\n"
         + bremsstrahlung.detector_table(results)
         + f"\n\nWith lindhard `{runs[0]['version']}`, `{runs[0]['brems_model']}` detector point "
-        f"ratios range from {min(ratios):.2f} to {max(ratios):.2f}. The detector acceptance "
-        "criterion is unresolved at all these energies. Per-run values: "
+        f"ratios range from {min(ratios):.2f} to {max(ratios):.2f}. The sensitivity study "
+        "left the aperture comparison unresolved. Per-run values: "
         "`validation/experiments/bremsstrahlung_detector_results.json`."
     )
 

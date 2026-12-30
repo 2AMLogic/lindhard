@@ -20,6 +20,8 @@
 //! photons the run itself sent into the polar ring, split into uncollided and
 //! scattered, which measures the scattered part and checks the estimate.
 
+pub(crate) mod aperture;
+
 use lindhard::electron::transport::{
     BremsPhoton, ElectronState, ElectronTally, Face, Fate, PhotonOutcome,
 };
@@ -65,6 +67,25 @@ pub(crate) struct Acceptance {
 }
 
 impl Acceptance {
+    /// A scored window must be covered by the emitted spectrum. A photon
+    /// can lose energy by scattering, but it cannot move up into the window.
+    pub(crate) fn validate_window(&self, cutoff_ev: f64) -> Result<(), &'static str> {
+        let [lo, hi] = self.window_ev;
+        if !(lo.is_finite() && hi.is_finite() && cutoff_ev <= lo && lo < hi) {
+            return Err("the finite scoring window must start at or above the generation cutoff");
+        }
+        if self
+            .exclude_ev
+            .iter()
+            .any(|&[a, b]| !(lo <= a && a < b && b <= hi))
+        {
+            return Err(
+                "excluded intervals must have positive width and lie within the scoring window",
+            );
+        }
+        Ok(())
+    }
+
     fn accepts(&self, k_ev: f64) -> bool {
         k_ev >= self.window_ev[0]
             && k_ev < self.window_ev[1]

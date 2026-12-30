@@ -10,6 +10,13 @@
  ],
  "target_state": "polished thick metallic targets (thick for the electrons), mounted in a Faraday cup in vacuum",
  "incidence_deg": 45.0,
+ "detector": {
+  "polar_deg": 45.0,
+  "azimuth_deg": 0.0,
+  "active_diameter_mm": 4.0,
+  "solid_angle_sr": 0.00335,
+  "solid_angle_unc_sr": 0.00017
+ },
  "incidence_note": "The electron beam entered vertically through the top hole of the Faraday cup and the targets were tilted by 45 degrees, so the beam met the surface at 45 degrees from its normal. Photons were counted at 90 degrees from the incident beam direction, that is at 45 degrees from the surface normal on the specular side, by an ORTEC Si(Li) detector (SLP-04160; 4 mm active diameter, 12.7 um Be window, 160 eV FWHM at 5.9 keV, 31.01 eV per channel) about 6.12 cm from the target (solid angle 0.00335 sr).",
  "observable": "Absolute double-differential yield d^2N/(dk dOmega) of photons leaving the front face, per incident electron, in the detector direction: what escapes the target (not what is generated in it), target self-absorption included, charge collected on the Faraday cup and corrected for electrons escaping its apertures. Per point the photon yield and the energy yield are its integrals over the stated photon-energy window, less any `exclude_kev` interval.",
  "uncertainty_note": "The data article states a total uncertainty of 5 to 9 % at every energy except around the bremsstrahlung end points (statistics 2 to 8 %, efficiency calibration 5 %); 9 % is stored. No uncertainty is stated for the end-point region itself.",
