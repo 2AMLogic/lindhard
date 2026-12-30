@@ -1,5 +1,6 @@
 // The offline cache's service worker (web/sw.js), run in a stub of the
-// service-worker globals.
+// service-worker globals. sw.js is a template; the asset list the site build
+// fills in (scripts/deploy-site.sh) is a fixture here.
 //
 //   node --test lindhard-wasm/tests/node/sw.test.mjs
 
@@ -8,7 +9,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../../web/sw.js", import.meta.url), "utf8");
+const ASSETS = ["index.html", "simulator.html", "worker.js", "plots.js", "pkg/lindhard_wasm_bg.wasm"];
+const source = readFileSync(new URL("../../web/sw.js", import.meta.url), "utf8")
+  .replace("__BUILD_ID__", "test")
+  .replace("__ASSETS__", JSON.stringify(ASSETS));
 const ORIGIN = "https://example.test";
 const SCOPE = `${ORIGIN}/calculator/`;
 
@@ -62,7 +66,8 @@ test("install stores plain responses where the host redirected", async () => {
   assert.equal(page.headers.get("content-type"), "text/html");
   assert.equal(await page.text(), `page ${SCOPE}simulator.html`);
   for (const [url, res] of store) assert.equal(res.redirected, false, url);
-  assert.ok(store.size >= 10, "every precache entry is stored");
+  const expected = ["./", ...ASSETS].map((u) => new URL(u, SCOPE).href);
+  assert.deepEqual([...store.keys()].sort(), expected.sort(), "every precache entry is stored");
 });
 
 test("install fails when a precached file is missing", async () => {

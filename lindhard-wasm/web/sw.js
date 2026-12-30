@@ -6,31 +6,14 @@
 // the wasm-bindgen glue, the .wasm) pass through here, which is why this is a
 // service worker and not a Cache API call from the page.
 //
-// BUILD_ID is replaced by scripts/deploy-site.sh with a hash of the files, so
-// every changed deploy gets a new cache name and `activate` deletes the old
-// ones. Served unreplaced (local dev), it is a fixed name: reload twice.
+// This file is a template: scripts/deploy-site.sh writes the served sw.js,
+// filling in the list of the calculator's shipped files and BUILD_ID, a hash of
+// them, so every changed deploy gets a new cache name and `activate` deletes
+// the old ones. Offline support is part of the assembled site only.
 const BUILD_ID = "__BUILD_ID__";
 const CACHE = `lindhard-calculator-${BUILD_ID}`;
-const PRECACHE = [
-  "./",
-  "index.html",
-  "simulator.html",
-  "simulator.js",
-  "worker.js",
-  "toml_model.js",
-  "run_view.js",
-  "plots.js",
-  "file_run.js",
-  "file_view.js",
-  "e_10keV_si.toml",
-  "e_10keV_resist_on_si.toml",
-  "synthetic_plasmon_elf.toml",
-  "as_1keV_si_film.toml",
-  "tokens.css",
-  "chrome.css",
-  "pkg/lindhard_wasm.js",
-  "pkg/lindhard_wasm_bg.wasm",
-];
+// "./" is the directory URL of index.html, a second name for one file.
+const PRECACHE = ["./", ...__ASSETS__];
 
 // A host may answer "simulator.html" with a redirect to "simulator" (Cloudflare
 // Pages does). A response that followed a redirect must not answer a

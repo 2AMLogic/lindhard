@@ -179,8 +179,9 @@ worker if Stop is pressed then.
 The page's static ion runs come from its form (`web/toml_model.js`). Electron
 and dynamic runs take an input file as text (`web/file_run.js` draws them,
 `web/file_view.js` shapes the data), with presets copied from `examples/` by
-`scripts/deploy-site.sh`. A new file the page fetches must be added to that
-script and to `PRECACHE` in `web/sw.js`.
+`scripts/deploy-site.sh`. A new file the page fetches must be added to the
+`web_files` or `presets` list in that script, which also generates the offline
+cache's file list in `sw.js` from them (`web/sw.js` is a template).
 
 The page uses `parse_input_json()` to read the engine and the decoded paths
 of electron data files. It sends the original TOML to the worker so integer
