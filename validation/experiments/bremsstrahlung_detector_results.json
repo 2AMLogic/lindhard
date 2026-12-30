@@ -1,7 +1,6 @@
 {
  "experiment": "thick-target bremsstrahlung yield toward the detector (issue #566)",
- "observable": "photon energy per steradian and incident electron leaving the front face toward 45 degrees from the normal at azimuth 0, over the dataset's window less its excluded intervals. A next-event score of every emitted photon (dipole pattern about the electron's direction, attenuation to the face) gives the uncollided part; the scattered fraction counted in the 40 to 50 degree ring of the same run is added. The ratio range adds the measurement uncertainty and the standard error in quadrature and lets the scattered fraction at the detector be 0 to twice the ring's",
- "reproduction_tolerance": 0.25,
+ "observable": "photon energy per steradian and incident electron leaving the front face toward 45 degrees from the normal at azimuth 0, over the dataset's window less its excluded intervals. A next-event score of every emitted photon (dipole pattern about the electron's direction, attenuation to the face) gives the uncollided part; the scattered fraction counted in the 40 to 50 degree ring of the same run is added. The ratio range is a sensitivity study, not a bound: it adds the measurement uncertainty and the standard error in quadrature and varies the scattered fraction from 0 to twice the ring's. The score is the central ray of the measured 0.00335 sr aperture and the scattered fraction is not measured there, so these results decide no reproduction criterion",
  "runs": [
   {
    "id": "al_5kev_elwert_detector",
@@ -16,7 +15,7 @@
    "cutoff_ev": 2000.0,
    "seed": 1,
    "version": "0.1.0",
-   "binary_sha256": "29cc28edade45cbe4757953683d211d651098039705044075542394b45eaa1f5",
+   "binary_sha256": "0865df9639dbb688f0648cafec4c95164793aaac36c11dd4b026c844b3d3bde8",
    "detector_polar_deg": 45.0,
    "detector_azimuth_deg": 0.0,
    "ring_polar_deg": [
@@ -30,21 +29,21 @@
     "emitted": 726,
     "detector_ev_per_sr": 148301.1900619041,
     "ring_ev_per_sr": 164492.0737774644,
-    "ring_uncollided_ev": 105347.12986253272,
-    "ring_scattered_ev": 8899.487364604032,
-    "ring_uncollided": 38,
-    "ring_scattered": 3
+    "ring_uncollided_ev": 114246.61722713675,
+    "ring_scattered_ev": 0.0,
+    "ring_uncollided": 41,
+    "ring_scattered": 0
    },
    "uncollided_detector_kev_per_sr_electron": 1.4830119006190412e-05,
    "estimated_ring_kev_per_sr_electron": 1.644920737774644e-05,
    "detector_over_ring": 0.9015704322783094,
-   "counted_uncollided_ring_kev_per_sr_electron": 1.3602910273819596e-05,
-   "scattered_over_uncollided": 0.08447773922476064,
+   "counted_uncollided_ring_kev_per_sr_electron": 1.4752053380629148e-05,
+   "scattered_over_uncollided": 0.0,
    "detector_standard_error_rel": 0.03819067630769204,
-   "ratio": 1.047113182818631,
+   "ratio": 0.9655460365347476,
    "ratio_range": [
     0.8711467986158701,
-    1.2390288354292467
+    1.059945274453625
    ]
   },
   {
@@ -60,7 +59,7 @@
    "cutoff_ev": 2000.0,
    "seed": 1,
    "version": "0.1.0",
-   "binary_sha256": "29cc28edade45cbe4757953683d211d651098039705044075542394b45eaa1f5",
+   "binary_sha256": "0865df9639dbb688f0648cafec4c95164793aaac36c11dd4b026c844b3d3bde8",
    "detector_polar_deg": 45.0,
    "detector_azimuth_deg": 0.0,
    "ring_polar_deg": [
@@ -74,21 +73,21 @@
     "emitted": 1198,
     "detector_ev_per_sr": 325332.26849410764,
     "ring_ev_per_sr": 352709.7470861241,
-    "ring_uncollided_ev": 248601.75189995609,
-    "ring_scattered_ev": 3650.0581356888592,
-    "ring_uncollided": 63,
-    "ring_scattered": 1
+    "ring_uncollided_ev": 252251.81003564494,
+    "ring_scattered_ev": 0.0,
+    "ring_uncollided": 64,
+    "ring_scattered": 0
    },
    "uncollided_detector_kev_per_sr_electron": 8.13330671235269e-05,
    "estimated_ring_kev_per_sr_electron": 8.817743677153102e-05,
    "detector_over_ring": 0.9223795803257699,
-   "counted_uncollided_ring_kev_per_sr_electron": 8.025152961979712e-05,
-   "scattered_over_uncollided": 0.01468235081930452,
+   "counted_uncollided_ring_kev_per_sr_electron": 8.142981073146079e-05,
+   "scattered_over_uncollided": 0.0,
    "detector_standard_error_rel": 0.03402552746195728,
-   "ratio": 0.8367113322228179,
+   "ratio": 0.824604204012434,
    "ratio_range": [
     0.7452631523439789,
-    0.9304893384115942
+    0.9039452556808889
    ]
   },
   {
@@ -109,7 +108,7 @@
    "cutoff_ev": 2000.0,
    "seed": 1,
    "version": "0.1.0",
-   "binary_sha256": "29cc28edade45cbe4757953683d211d651098039705044075542394b45eaa1f5",
+   "binary_sha256": "0865df9639dbb688f0648cafec4c95164793aaac36c11dd4b026c844b3d3bde8",
    "detector_polar_deg": 45.0,
    "detector_azimuth_deg": 0.0,
    "ring_polar_deg": [
@@ -123,21 +122,21 @@
     "emitted": 1101,
     "detector_ev_per_sr": 326016.8216668452,
     "ring_ev_per_sr": 348855.82006379555,
-    "ring_uncollided_ev": 263600.73151972424,
-    "ring_scattered_ev": 16533.189946395425,
-    "ring_uncollided": 53,
-    "ring_scattered": 5
+    "ring_uncollided_ev": 280133.92146611965,
+    "ring_scattered_ev": 0.0,
+    "ring_uncollided": 58,
+    "ring_scattered": 0
    },
    "uncollided_detector_kev_per_sr_electron": 0.0001630084108334226,
    "estimated_ring_kev_per_sr_electron": 0.00017442791003189777,
    "detector_over_ring": 0.9345316973849719,
-   "counted_uncollided_ring_kev_per_sr_electron": 0.00017018674849780149,
-   "scattered_over_uncollided": 0.06272057687805889,
+   "counted_uncollided_ring_kev_per_sr_electron": 0.00018086095954058474,
+   "scattered_over_uncollided": 0.0,
    "detector_standard_error_rel": 0.03377859188441994,
-   "ratio": 0.8671092390356994,
+   "ratio": 0.8159334239890181,
    "ratio_range": [
     0.7374976744695363,
-    1.0065598745173117
+    0.8943691735084999
    ]
   },
   {
@@ -158,7 +157,7 @@
    "cutoff_ev": 2000.0,
    "seed": 1,
    "version": "0.1.0",
-   "binary_sha256": "29cc28edade45cbe4757953683d211d651098039705044075542394b45eaa1f5",
+   "binary_sha256": "0865df9639dbb688f0648cafec4c95164793aaac36c11dd4b026c844b3d3bde8",
    "detector_polar_deg": 45.0,
    "detector_azimuth_deg": 0.0,
    "ring_polar_deg": [
@@ -172,21 +171,21 @@
     "emitted": 1707,
     "detector_ev_per_sr": 582852.9946704791,
     "ring_ev_per_sr": 634885.5864470289,
-    "ring_uncollided_ev": 477088.3901473049,
-    "ring_scattered_ev": 27820.290118917917,
-    "ring_uncollided": 84,
-    "ring_scattered": 5
+    "ring_uncollided_ev": 504908.68026622286,
+    "ring_scattered_ev": 0.0,
+    "ring_uncollided": 89,
+    "ring_scattered": 0
    },
    "uncollided_detector_kev_per_sr_electron": 0.00029142649733523957,
    "estimated_ring_kev_per_sr_electron": 0.0003174427932235144,
    "detector_over_ring": 0.9180441438783695,
-   "counted_uncollided_ring_kev_per_sr_electron": 0.0003080193343816458,
-   "scattered_over_uncollided": 0.058312653783774065,
+   "counted_uncollided_ring_kev_per_sr_electron": 0.0003259807591861512,
+   "scattered_over_uncollided": 0.0,
    "detector_standard_error_rel": 0.031653680312434145,
-   "ratio": 0.8413191203397714,
+   "ratio": 0.7949627336797043,
    "ratio_range": [
     0.7191199746256076,
-    0.9723634511553907
+    0.8708054927338009
    ]
   },
   {
@@ -207,7 +206,7 @@
    "cutoff_ev": 2000.0,
    "seed": 1,
    "version": "0.1.0",
-   "binary_sha256": "29cc28edade45cbe4757953683d211d651098039705044075542394b45eaa1f5",
+   "binary_sha256": "0865df9639dbb688f0648cafec4c95164793aaac36c11dd4b026c844b3d3bde8",
    "detector_polar_deg": 45.0,
    "detector_azimuth_deg": 0.0,
    "ring_polar_deg": [
@@ -221,21 +220,21 @@
     "emitted": 2350,
     "detector_ev_per_sr": 883551.7075120381,
     "ring_ev_per_sr": 960373.3028238605,
-    "ring_uncollided_ev": 824114.1310334791,
-    "ring_scattered_ev": 52049.41089303601,
-    "ring_uncollided": 121,
-    "ring_scattered": 7
+    "ring_uncollided_ev": 876163.5419265152,
+    "ring_scattered_ev": 0.0,
+    "ring_uncollided": 128,
+    "ring_scattered": 0
    },
    "uncollided_detector_kev_per_sr_electron": 0.000441775853756019,
    "estimated_ring_kev_per_sr_electron": 0.00048018665141193027,
    "detector_over_ring": 0.9200086101040731,
-   "counted_uncollided_ring_kev_per_sr_electron": 0.0005320672046055545,
-   "scattered_over_uncollided": 0.0631580128686345,
+   "counted_uncollided_ring_kev_per_sr_electron": 0.0005656715119610104,
+   "scattered_over_uncollided": 0.0,
    "detector_standard_error_rel": 0.027295617563898193,
-   "ratio": 0.8092113690577067,
+   "ratio": 0.7611393219661453,
    "ratio_range": [
     0.6895555921398225,
-    0.9379093182347028
+    0.8327230517924682
    ]
   }
  ]
