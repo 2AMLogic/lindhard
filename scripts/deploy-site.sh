@@ -39,12 +39,19 @@ build() {
   cd "$root"
   local web=lindhard-wasm/web calc=book/src/calculator
   "$web/../build.sh" web "$calc/pkg"
-  cp "$web"/simulator.html "$web"/simulator.js "$web"/worker.js \
-     "$web"/toml_model.js "$web"/run_view.js "$web"/plots.js \
-     "$web"/file_run.js "$web"/file_view.js "$calc/"
+  # What the calculator ships is declared here once: these lists drive the
+  # copies below and the service worker's offline cache. A new file the page
+  # fetches is added here and nowhere else.
+  local web_files=(simulator.html simulator.js worker.js toml_model.js run_view.js plots.js
+    file_run.js file_view.js)
   # The presets of the electron and dynamic runs: the repository's examples.
-  cp examples/electron/e_10keV_si.toml examples/electron/e_10keV_resist_on_si.toml \
-     examples/electron/synthetic_plasmon_elf.toml examples/dynamic/as_1keV_si_film.toml "$calc/"
+  local presets=(examples/electron/e_10keV_si.toml examples/electron/e_10keV_resist_on_si.toml
+    examples/electron/synthetic_plasmon_elf.toml examples/dynamic/as_1keV_si_film.toml)
+  # Served paths under calculator/: the copies, the Quick range entry generated
+  # below, the stylesheets assemble_site.py adds and wasm-bindgen's outputs.
+  local assets=(index.html "${web_files[@]}" "${presets[@]##*/}" tokens.css chrome.css
+    pkg/lindhard_wasm.js pkg/lindhard_wasm_bg.wasm)
+  cp "${web_files[@]/#/$web/}" "${presets[@]}" "$calc/"
   # calculator/index.html is the simulator page in its Quick range state: the
   # same file with data-view="quick" on the body (read by simulator.js) and the
   # range calculator's title. One page, so one plot and one set of defaults.
@@ -52,15 +59,6 @@ build() {
       -e 's|<title>lindhard simulator</title>|<title>lindhard range calculator</title>|' \
       "$web/simulator.html" > "$calc/index.html"
   grep -q '^<body data-view="quick">$' "$calc/index.html" || { echo "error: Quick range entry was not generated" >&2; exit 1; }
-  # Service worker (offline cache): stamp a hash of the shipped files into the
-  # cache name so a changed deploy replaces the old cache.
-  local build_id
-  rm -f "$calc/sw.js"
-  # The shared chrome (site/) is injected into the pages by assemble_site.py
-  # after this step, so it is hashed here: a changed header must change the cache.
-  build_id="$(cat "$calc"/*.js "$calc"/*.html "$calc"/*.toml "$calc"/pkg/lindhard_wasm.js "$calc"/pkg/lindhard_wasm_bg.wasm \
-     site/tokens.css site/chrome.css site/header.html site/footer.html | sha256sum | cut -c1-16)"
-  sed "s/__BUILD_ID__/$build_id/" "$web/sw.js" > "$calc/sw.js"
   mdbook build book
   cargo doc -p lindhard --no-deps
   local target_dir
@@ -120,6 +118,34 @@ for referrer, urls in ASSETS.items():
     (root / referrer).write_bytes(text.encode("utf-8"))
 PY
   python3 validation/assemble_site.py book/book
+  # Service worker (offline cache), written from its template once the
+  # calculator tree is finished: it precaches the assets, and its cache name
+  # carries a hash of them (header and footer included, as assembled into the
+  # pages), so a changed deploy replaces the old cache. Files left in the
+  # staging directory by an earlier build are in neither.
+  python3 - "$web/sw.js" book/book/calculator "${assets[@]}" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+template, calc, *assets = sys.argv[1:]
+digest = hashlib.sha256()
+for name in assets:
+    try:
+        data = (Path(calc) / name).read_bytes()
+    except OSError as e:
+        raise SystemExit(f"error: cannot read calculator asset {name}: {e.strerror}") from e
+    digest.update(f"{name}\0{len(data)}\0".encode())
+    digest.update(data)
+
+text = Path(template).read_text(encoding="utf-8")
+for marker, value in (("__BUILD_ID__", digest.hexdigest()[:16]), ("__ASSETS__", json.dumps(assets))):
+    if text.count(marker) != 1:
+        raise SystemExit(f"error: expected one {marker} in {template}")
+    text = text.replace(marker, value)
+(Path(calc) / "sw.js").write_text(text, encoding="utf-8")
+PY
   python3 validation/check_site_links.py book/book
   rm -rf "$dist"
   mkdir -p "$dist"

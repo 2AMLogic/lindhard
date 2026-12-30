@@ -26,10 +26,16 @@ rustup target add wasm32-unknown-unknown
 # lindhard-wasm/Cargo.toml)
 lindhard-wasm/build.sh web out/pkg
 cp lindhard-wasm/web/*.js lindhard-wasm/web/simulator.html out/
+rm out/sw.js                         # a template; see below
 # The Quick range page is the simulator page with data-view="quick" on the body.
 sed 's|^<body>$|<body data-view="quick">|' lindhard-wasm/web/simulator.html > out/index.html
 python3 -m http.server -d out        # then open http://localhost:8000
 ```
+
+This gives the Quick range page, served from your machine. Offline support
+(the `sw.js` service worker), the site header and footer, and the file-run
+presets are part of the assembled site, built by
+`scripts/deploy-site.sh --no-deploy` into `site/dist`.
 
 ## Agreement with the native build
 
