@@ -1116,10 +1116,13 @@ def level3_bremsstrahlung_sector() -> str:
         )
     half = bremsstrahlung.SECTOR_HALF_DEG
     return (
-        f"\n\n**Toward the detector.** The same ring, keeping exit azimuths within {half:g} degrees "
-        "of the detector's. *Sector / ring* is the angular bias of the ring average; *Range* is "
-        "the sector ratio less and plus the measurement and counting uncertainties added in "
-        "quadrature.\n\n"
+        "\n\n**Toward the detector.** *Sector / ring* compares simulated energy yields per "
+        f"steradian in the same run. The numerator averages over azimuths within {half:g} "
+        f"degrees of the detector's ({runs[0]['sector_solid_angle_sr']:.4f} sr). The denominator "
+        "averages over the full polar ring. Angular variation within the sector can change the "
+        "yield in the 0.00335 sr detector while leaving the sector average fixed. *Range* "
+        "extends on either side of *Sector / measured* by the relative measurement and "
+        "counting uncertainties combined in quadrature.\n\n"
         + bremsstrahlung.sector_table(results)
         + f"\n\nWith lindhard `{runs[0]['version']}`, " + "; ".join(summary) + ". Per-run values: "
         "`validation/experiments/bremsstrahlung_sector_results.json`."

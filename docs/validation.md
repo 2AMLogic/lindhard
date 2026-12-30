@@ -4351,9 +4351,9 @@ holds every azimuth about the normal, so the comparison assumes that the
 escaping energy per steradian at the detector's single azimuth equals the
 all-azimuth average. Solid-angle normalization leaves this difference in
 angular acceptance. With an oblique beam the dipole emission pattern can
-vary with azimuth, and the tally integrates over it. The angular bias in
-the escaped energy after photon transport is estimated below with
-azimuth-binned runs, at statistics too low to bound it.
+vary with azimuth. The azimuth-binned runs below compare the yield per
+steradian in the full ring with the yield averaged over a sector around
+the detector.
 
 <!-- validation:level3-bremsstrahlung:begin -->
 | Target | Spectrum | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard (ring average) | Ring / measured | Histories | Accepted photons | Approx. counting uncertainty |
@@ -4373,7 +4373,7 @@ Energy of the bremsstrahlung photons leaving the front face per incident electro
 
 **Result.** With lindhard `v0.1.0-106-ga41dac4d`, the `kramers-born` ring-average yields range from 0.46 to 0.61 of the measured yields (0 of 5 ratios within 25% of unity) and the `elwert-born` ring-average yields range from 0.88 to 0.97 of the measured yields (5 of 5 ratios within 25% of unity). These are ring averages, not detector results.
 
-**Toward the detector.** The same ring, keeping exit azimuths within 45 degrees of the detector's. *Sector / ring* is the angular bias of the ring average; *Range* is the sector ratio less and plus the measurement and counting uncertainties added in quadrature.
+**Toward the detector.** *Sector / ring* compares simulated energy yields per steradian in the same run. The numerator averages over azimuths within 45 degrees of the detector's (0.1936 sr). The denominator averages over the full polar ring. Angular variation within the sector can change the yield in the 0.00335 sr detector while leaving the sector average fixed. *Range* extends on either side of *Sector / measured* by the relative measurement and counting uncertainties combined in quadrature.
 
 | Target | Spectrum | E₀ (keV) | Histories | Ring / measured | Sector photons | Sector / ring | Sector / measured | Range | Within 0.75–1.25 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -4396,16 +4396,18 @@ exclude 7 to 9 keV in both the simulation and the measurement.
 degrees of the detector's, on the specular side. The sector's width, the model
 (`elwert-born` only) and the history count were fixed before any sector result
 was seen. The count, 4 million per point, is what fitted the CPU time
-available, not what the comparison needs. No point has its full range within
-25 % of unity, so **Al is not reproduced at the detector**. The per-point
-sector / ring values run from 0.70 to 1.50 and rest on 5 to 51 photons, where
-the 1/√N estimate is rough. Pooled over the five energies, a sum chosen after
+available. At each energy the sector's uncertainty range extends beyond the
+25 % tolerance. The per-point sector / ring values run from 0.70 to 1.50
+and rest on 5 to 51 photons, where the 1/√N estimate is rough. Pooled over
+the five energies, a sum chosen after
 seeing the points, the sector holds 138 of the ring's 603 accepted photons
-(23 %, against 25 % for no azimuthal bias). That does not resolve a bias, and
-it does not exclude one large enough to matter at 25 keV. The sector also spans
-90 degrees of azimuth and 10 degrees of polar angle, so it is still much wider
-than the detector. A narrower acceptance at a useful counting uncertainty needs
-many times these histories. The two-element criterion in #566 remains open.
+(23 %, against 25 % for counts uniform in azimuth). These counts still allow
+an azimuthal bias large enough to matter at 25 keV. The sector spans 90
+degrees of azimuth and 10 degrees of polar angle. More histories in that
+sector would reduce its counting uncertainty. Establishing reproduction for
+Al requires a yield for the detector's angular acceptance or a quantitative
+bound on the yield difference due to the wider acceptance. The two-element
+criterion in #566 remains open.
 
 **Limits of the Al ring-average comparison.**
 

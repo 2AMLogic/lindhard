@@ -426,6 +426,31 @@ class Sector(unittest.TestCase):
             runs[0]["sector_ratio"] = 1.0
         self.assertIn("inconsistent azimuth-sector", self.check_edited(edit))
 
+    def test_photons_outside_the_sector_must_fit_the_energy_window(self):
+        # Reproduce the 5 keV case independently of future higher-statistics runs.
+        ring_energy = 36_797.43
+        histories = bs.SECTOR_HISTORIES
+        ring = bs.yield_per_sr(ring_energy, histories, bs.solid_angle_sr(bs.POLAR_LO_DEG, bs.POLAR_HI_DEG))
+        row = dict(window_kev=[2.0, 5.0], accepted_photons=14, escaped_energy_ev_in_window=ring_energy,
+                   histories=histories, simulated_energy_kev_per_sr_electron=ring)
+        measured = 1.5e-5
+        # The remaining photons fall below the window, exceed it, or number
+        # zero with positive energy. Recompute every derived sector field.
+        for count, energy in [(5, 23_000.0), (12, 24_000.0), (14, 35_000.0)]:
+            with self.subTest(count=count, energy=energy):
+                row.update(bs.sector_fields(energy, count, histories, measured, ring))
+                self.assertFalse(bs.consistent_sector(row, measured))
+
+    def test_empty_complement_allows_roundoff_in_the_energy_sums(self):
+        row = json.loads(bs.SECTOR_RESULTS.read_text())["runs"][0]
+        measured = row["measured_energy_kev_per_sr_electron"]
+        for direction in [0.0, math.inf]:
+            with self.subTest(direction=direction):
+                energy = math.nextafter(row["escaped_energy_ev_in_window"], direction)
+                row.update(bs.sector_fields(energy, row["accepted_photons"], row["histories"],
+                                            measured, row["simulated_energy_kev_per_sr_electron"]))
+                self.assertTrue(bs.consistent_sector(row, measured))
+
 
 class Results(unittest.TestCase):
     def test_committed_results_match_the_dataset(self):
@@ -445,29 +470,40 @@ class Results(unittest.TestCase):
             self.assertLessEqual(r["escaped_energy_ev_in_window"] / r["histories"], r["escaped_ev_per_primary"])
             self.assertLess(r["escaped_ev_per_primary"], r["radiated_ev_per_primary"])
 
-    def test_incomplete_runs_preserve_published_results(self):
+    def test_invalid_runs_preserve_both_published_results(self):
         original = bs.RESULTS.read_bytes()
+        original_sector = bs.SECTOR_RESULTS.read_bytes()
         with tempfile.TemporaryDirectory() as tmp:
             published = Path(tmp) / "results.json"
             published.write_bytes(original)
+            sector = Path(tmp) / "sector.json"
+            sector.write_bytes(original_sector)
             selections = [
                 (["--targets", "Ti"], "no runnable points"),
                 (["--energies", "5000"], "requires --output"),
                 (["--energies", "5000", "--output", str(published)], "requires --output"),
                 (["--histories", "500000"], "requires --output"),
                 (["--models", "elwert-born"], "requires --output"),
+                (["--sector", "--energies", "5000"], "requires --output"),
+                (["--sector", "--histories", "500000", "--output", str(sector)], "requires --output"),
+                (["--sector", "--output", str(published)], "reserved"),
+                (["--sector", "--energies", "5000", "--output", str(published)], "reserved"),
+                (["--output", str(sector)], "reserved"),
+                (["--energies", "5000", "--output", str(sector)], "reserved"),
             ]
             for args, message in selections:
                 with self.subTest(args=args):
-                    with (patch.object(bs, "RESULTS", published),
+                    with (patch.multiple(bs, RESULTS=published, SECTOR_RESULTS=sector),
                           patch.object(sys, "argv", ["bremsstrahlung.py", "--run", *args]),
-                          patch.object(bs.lindhard_cli, "lindhard_binary") as binary,
+                          patch.object(bs.lindhard_cli, "lindhard_binary",
+                                       side_effect=AssertionError("looked up the binary for an invalid run")) as binary,
                           redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as exit):
                         bs.main()
                     self.assertEqual(exit.exception.code, 2)
                     self.assertIn(message, err.getvalue())
                     binary.assert_not_called()
                     self.assertEqual(published.read_bytes(), original)
+                    self.assertEqual(sector.read_bytes(), original_sector)
 
     def test_partial_results_write_only_to_the_requested_path(self):
         original = bs.RESULTS.read_bytes()

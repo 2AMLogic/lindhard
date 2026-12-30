@@ -21,7 +21,9 @@ Standard library only.
                                      validation/experiments/bremsstrahlung_results.json.
     bremsstrahlung.py --run --sector
                            the elwert-born runs with the exit azimuth binned,
-                           written to bremsstrahlung_sector_results.json
+                           written to bremsstrahlung_sector_results.json.
+                           Each published file requires a complete run of its
+                           own mode. Use a separate --output for partial runs.
     bremsstrahlung.py --markdown     print the table that validation/
                                      update_docs.py splices into
                                      docs/validation.md
@@ -387,8 +389,8 @@ def simulate(binary: lindhard_cli.SweepBinary, point: dict, histories: int,
 
 def sector_fields(energy: float, count: int, histories: int, measured: float,
                   ring: float) -> dict:
-    """The yield within the azimuth sector, and its ratios to the measurement
-    and to the all-azimuth ring of the same run (the angular bias)."""
+    """The yield within the azimuth sector and its ratios to the measurement
+    and to the all-azimuth ring of the same run."""
     omega = solid_angle_sr(POLAR_LO_DEG, POLAR_HI_DEG) * SECTOR_HALF_DEG / 180.0
     simulated = yield_per_sr(energy, histories, omega)
     return {
@@ -418,21 +420,32 @@ def within_tolerance(run: dict) -> bool:
             and r[1] <= 1.0 + REPRODUCTION_TOLERANCE)
 
 
-def consistent_sector(run: dict, measured: float) -> bool:
-    """The stored sector fields follow from the stored sector energy and count,
-    and the sector's photons are part of the ring's."""
-    energy, count = run.get("sector_energy_ev_in_window"), run.get("sector_photons")
-    n, window = run.get("histories"), run.get("window_kev")
-    ring = run.get("simulated_energy_kev_per_sr_electron")
-    if (not dataset_checks.is_number(energy) or type(count) is not int or count < 0
-            or type(n) is not int or n < 1 or not dataset_checks.is_number(ring)):
-        return False
-    lo, hi = (edge * 1000.0 for edge in window)
+def energy_fits_window(energy_ev: float, count: int, window_kev: list[float], *,
+                       accounted_ev: float = 0.0) -> bool:
+    """Can `count` photons in the window supply the total beyond `accounted_ev`?
+
+    Compare totals so rounding in the ring and sector sums is tolerated even
+    when the energy left outside the sector is zero.
+    """
+    lo, hi = (accounted_ev + count * (edge * 1000.0) for edge in window_kev)
     slack = 1.0 + 1e-9
-    if not (count <= run["accepted_photons"] and energy <= run["escaped_energy_ev_in_window"] * slack
-            and count * lo <= energy * slack and energy <= count * hi * slack):
+    return lo <= energy_ev * slack and energy_ev <= hi * slack
+
+
+def consistent_sector(run: dict, measured: float) -> bool:
+    """Given a valid ring acceptance, check its partition and the sector yields."""
+    energy, count = run.get("sector_energy_ev_in_window"), run.get("sector_photons")
+    window = run["window_kev"]
+    ring = run.get("simulated_energy_kev_per_sr_electron")
+    if (not dataset_checks.is_number(energy) or type(count) is not int
+            or not 0 <= count <= run["accepted_photons"] or not dataset_checks.is_number(ring)):
         return False
-    for key, expected in sector_fields(energy, count, n, measured, ring).items():
+    outside_count = run["accepted_photons"] - count
+    if not (energy_fits_window(energy, count, window)
+            and energy_fits_window(run["escaped_energy_ev_in_window"], outside_count, window,
+                                   accounted_ev=energy)):
+        return False
+    for key, expected in sector_fields(energy, count, run["histories"], measured, ring).items():
         if expected is None:
             if run.get(key) is not None:
                 return False
@@ -473,10 +486,8 @@ def consistent_acceptance(run: dict) -> bool:
             or not isinstance(window, list) or len(window) != 2
             or not all(dataset_checks.is_number(v) for v in [energy, escaped, radiated, *window])):
         return False
-    lo, hi = (edge * 1000.0 for edge in window)
     slack = 1.0 + 1e-9
-    return (count * lo <= energy * slack
-            and energy <= count * hi * slack
+    return (energy_fits_window(energy, count, window)
             and energy / n <= escaped * slack
             and escaped <= radiated * slack)
 
@@ -533,11 +544,15 @@ def check(datasets: list[dict], sector: bool = False) -> int:
         elif r.get("counting_unc_rel") != counting_uncertainty(count):
             print(f"error: {r['id']}: inconsistent counting uncertainty", file=sys.stderr)
             failed = True
+        measured = p["energy_kev_per_sr_electron"]
         if not consistent_acceptance(r):
             print(f"error: {r['id']}: the accepted energy disagrees with the accepted count, "
                   "window, or escaped and radiated energy", file=sys.stderr)
             failed = True
-        measured = p["energy_kev_per_sr_electron"]
+        elif sector and not consistent_sector(r, measured):
+            print(f"error: {r['id']}: inconsistent azimuth-sector energy, count, yield or ratio",
+                  file=sys.stderr)
+            failed = True
         if not matches(r.get("measured_energy_kev_per_sr_electron"), measured):
             print(f"error: {r['id']}: the stored measured yield differs from the dataset", file=sys.stderr)
             failed = True
@@ -552,10 +567,7 @@ def check(datasets: list[dict], sector: bool = False) -> int:
             print(f"error: {r['id']}: expected at least {histories_of(sector):,} histories",
                   file=sys.stderr)
             failed = True
-        if sector and not consistent_sector(r, measured):
-            print(f"error: {r['id']}: inconsistent azimuth-sector yield or ratio", file=sys.stderr)
-            failed = True
-        if r["window_kev"] != p["window_kev"]:
+        if r.get("window_kev") != p["window_kev"]:
             print(f"error: {r['id']}: the stored window differs from the dataset", file=sys.stderr)
             failed = True
         if (r.get("exclude_kev") or []) != (p.get("exclude_kev") or []):
@@ -580,10 +592,10 @@ def sector_table(results: dict) -> str:
     for r in results["runs"]:
         bounds = ratio_range(r)
         span = f"{bounds[0]:.2f}–{bounds[1]:.2f}" if bounds else "—"
-        bias = f"{r['sector_over_ring']:.2f}" if r["sector_over_ring"] is not None else "—"
+        sector_over_ring = f"{r['sector_over_ring']:.2f}" if r["sector_over_ring"] is not None else "—"
         lines.append(
             f"| {r['target']} | {r['brems_model']} | {r['energy_ev'] / 1000.0:g} | {r['histories']:,} "
-            f"| {r['ratio']:.2f} | {r['sector_photons']} | {bias} | {r['sector_ratio']:.2f} "
+            f"| {r['ratio']:.2f} | {r['sector_photons']} | {sector_over_ring} | {r['sector_ratio']:.2f} "
             f"| {span} | {'yes' if within_tolerance(r) else 'no'} |"
         )
     return "\n".join(lines)
@@ -680,14 +692,19 @@ def main() -> int:
         ]
         committed = SECTOR_RESULTS if a.sector else RESULTS
         output = a.output or committed
+        destination = output.resolve()
+        other_results = RESULTS if a.sector else SECTOR_RESULTS
+        if destination == other_results.resolve():
+            ap.error(f"{other_results} is reserved for {'ring' if a.sector else 'sector'} runs")
         if not wanted:
             ap.error("no runnable points match the selection")
-        if a.histories is not None and a.histories < 1:
+        minimum_histories = histories_of(a.sector)
+        histories = minimum_histories if a.histories is None else a.histories
+        if histories < 1:
             ap.error("--histories must be positive")
         incomplete = (len(wanted) != len(points) or set(a.models) != set(required)
-                      or (a.histories is not None
-                          and any(a.histories < histories_of(a.sector) for p in wanted)))
-        if incomplete and output.resolve() == committed.resolve():
+                      or histories < minimum_histories)
+        if incomplete and destination == committed.resolve():
             ap.error("a partial or reduced-statistics run requires --output separate from the committed results")
         if not output.parent.is_dir() or output.is_dir():
             ap.error(f"invalid results file: {output}")
@@ -705,7 +722,6 @@ def main() -> int:
         binary = lindhard_cli.SweepBinary(lindhard_cli.lindhard_binary())
         runs = []
         for model, p in ((m, p) for m in MODELS if m in a.models for p in wanted):
-            histories = a.histories or histories_of(a.sector)
             print(f"running {p['target']} at {p['energy_ev']} eV, {model} "
                   f"({histories} histories)...", flush=True)
             runs.append(simulate(binary, p, histories, model, a.sector))
