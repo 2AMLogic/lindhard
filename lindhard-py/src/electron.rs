@@ -25,7 +25,6 @@ use pyo3::types::{PyDict, PyList};
 use crate::build_id;
 use crate::errors;
 use crate::result::Histogram;
-use crate::run::io_err;
 
 /// An electron run: the whole input document of an electron `lindhard run`
 /// (the `[electron]` table, the target and `[run]`), read from the CLI's TOML
@@ -63,9 +62,7 @@ impl ElectronRun {
     /// if it cannot be read.
     #[staticmethod]
     fn from_toml_file(path: PathBuf) -> PyResult<Self> {
-        let text = std::fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
-        let input = ElectronInput::from_toml_str(&text)
-            .map_err(|e| errors::input(format!("{}: invalid input: {e}", path.display())))?;
+        let input = errors::read_toml(&path, ElectronInput::from_toml_str)?;
         let base_dir = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())

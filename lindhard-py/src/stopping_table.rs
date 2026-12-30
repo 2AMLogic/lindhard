@@ -10,7 +10,6 @@ use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
 use crate::errors;
-use crate::run::io_err;
 
 /// A batch of ion stopping tables, in the TOML schema of `lindhard stopping-table`.
 #[pyclass(module = "lindhard")]
@@ -36,10 +35,8 @@ impl StoppingTable {
     /// Read a CLI input file and resolve relative data paths against its parent.
     #[staticmethod]
     fn from_toml_file(path: PathBuf) -> PyResult<Self> {
-        let path = std::path::absolute(&path).map_err(|e| io_err(&path, e))?;
-        let text = std::fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
-        let input = TableInput::from_toml_str(&text)
-            .map_err(|e| errors::input(format!("{}: invalid input: {e}", path.display())))?;
+        let path = std::path::absolute(&path).map_err(|e| errors::io_err(&path, e))?;
+        let input = errors::read_toml(&path, TableInput::from_toml_str)?;
         Ok(Self {
             input: Arc::new(input),
             base_dir: path.parent().map(Path::to_owned),

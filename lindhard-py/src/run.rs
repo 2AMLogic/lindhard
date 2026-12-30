@@ -41,15 +41,6 @@ fn crystal_specs(crystal: &[PyRef<'_, Crystal>]) -> PyResult<Vec<CrystalSpec>> {
         .collect()
 }
 
-pub(crate) fn io_err(path: &std::path::Path, e: std::io::Error) -> PyErr {
-    let msg = format!("{}: {e}", path.display());
-    if e.kind() == std::io::ErrorKind::NotFound {
-        pyo3::exceptions::PyFileNotFoundError::new_err(msg)
-    } else {
-        pyo3::exceptions::PyOSError::new_err(msg)
-    }
-}
-
 #[pymethods]
 impl Run {
     #[new]
@@ -111,9 +102,7 @@ impl Run {
     /// against its directory.
     #[staticmethod]
     fn from_toml_file(path: PathBuf) -> PyResult<Self> {
-        let text = std::fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
-        let input = Input::from_toml_str(&text)
-            .map_err(|e| errors::input(format!("{}: invalid input: {e}", path.display())))?;
+        let input = errors::read_toml(&path, Input::from_toml_str)?;
         let base_dir = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
