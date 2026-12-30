@@ -53,20 +53,16 @@ or an operator ruling, not on agent work.
 | Bindings (#28, closed) | Python package; WASM sessions and simulator, crystal targets included | Real-browser checks #469, #709; the page runs `[electron]` and `[dynamic]` input files ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)) |
 | SRIM/TRIM parity (#630) | `stopping = "srim"` loader, gas targets, depth profiles, quick damage mode, spectrum primaries, `stopping-table`, `import-trim`, `export-srim` | Book tables #633, #658; compounds #634; straggling beyond Bohr #638 |
 | Stopping-data library (#33, closed) | Loader, residual report, first primary-paper datasets | #497, #486, #503, #723; explorer #487 |
-| Photon channel (#548) | Photon transport, library-only and opt-in (#562) | Bremsstrahlung #566 (Al ring-average yields 0.88 to 0.97 of measured with Elwert, Al detector comparison and second element open); characteristic x-rays and Auger #567 |
+| Photon channel (#548) | Photon transport, library-only and opt-in (#562) | Bremsstrahlung #566 (Al point yields toward the detector 0.76 to 0.97 of measured with Elwert, reproduction not established; second element open); characteristic x-rays and Auger #567 |
 
 ## Now
 
 - **Bremsstrahlung in electron runs (#566)**, the one `loom:very-important`
-  item. The channel is on `main`. With the opt-in Elwert factor, the Al
-  ring-average yields are 0.88 to 0.97 of the single-detector measurement.
-  In the sector within 45 degrees of the detector azimuth, none of the five
-  uncertainty ranges falls wholly within tolerance at 4 million histories per
-  energy. More histories would sharpen this sector average. For Al to count
-  toward the two-element criterion, the simulation must match the detector's
-  angular acceptance or bound the yield difference due to that mismatch. A
-  second element needs optical data for Ti, Zr, Mo or W, or another absolute
-  measured yield.
+  item. The channel is on `main`. With the opt-in Elwert factor, the Al yields
+  along the detector aperture's central ray are 0.76 to 0.97 of the measured
+  yields. Reproduction over the full aperture remains unresolved at all five
+  energies. A second element needs optical data for Ti, Zr, Mo or W, or another
+  absolute measured yield.
 
 Nothing else open can be started by an agent today. Every other open issue is
 held, all but one of them on an input listed under "Blocked and waiting". The

@@ -1437,8 +1437,9 @@ Values are pooled over all histories, ± the batch-means standard error (10 batc
   SE yields δ(E), resist-exposure PSF measurements (PMMA on Si: a recorded
   gap, #151, below), and the thick-target bremsstrahlung yield of Al at 5 to
   25 keV (An et al. 2018, with Elwert ring-average ratios of 0.88 to 0.97
-  against the measurement). The Al detector comparison and a second element
-  remain open (#566, below).
+  against the measurement and point ratios of 0.76 to 0.97 along the central
+  ray). Reproduction over the Al detector aperture is unresolved at all five
+  energies and a second element is open (#566, below).
 
 Datasets live in `validation/data/` with the schema and rules in
 [`../validation/data/README.md`](../validation/data/README.md);
@@ -4306,7 +4307,7 @@ A channeled ion loses about 10 % less per unit path than in a random direction. 
 
 Measured (500 eV primaries, 8000 histories per point, seed 20261110; Linux x86-64): heavy side 89.12 +- 0.82 eV per electron, light side 57.45 +- 0.64 eV, ratio 1.55.
 
-### Thick-target bremsstrahlung yield of Al (#566): ring-average comparison, detector comparison open
+### Thick-target bremsstrahlung yield of Al (#566): detector comparison, not reproduced
 
 **What is measured.** The absolute thick-target bremsstrahlung spectra of
 Z. An, L. Tian, J. Zhu and M. Liu, Data in Brief 17, 744 (2018), the data of
@@ -4355,6 +4356,34 @@ vary with azimuth. The azimuth-binned runs below compare the yield per
 steradian in the full ring with the yield averaged over a sector around
 the detector.
 
+The point-detector runs score the central ray of the detector's aperture
+(`bremsstrahlung.py --run --detector`, which drives the example
+`brems_point_detector`, built with `cargo build --release -p lindhard
+--example brems_point_detector`). They use the same physics and seed.
+Every emitted photon adds `k (3/16π)(1 + (n·u)²) exp(−μ(k) x / cos 45°)`
+per steradian, with `k` its energy, `n` the detector's direction, `u` the
+emitting electron's direction, `x` the emission depth and `μ` the total
+attenuation coefficient
+([`point_detector/mod.rs`](../lindhard/examples/point_detector/mod.rs)).
+Photons that scatter before leaving are not scored. Their share is counted
+in the polar ring of the same run, from the transport's own record of whether
+each photon interacted. Averaging the score over the 0.00335 sr aperture
+remains open.
+
+Selection, all of it made after the ring and sector results were seen:
+
+- Only `elwert-born` was run toward the detector. `kramers-born` stands at
+  0.46 to 0.61 on the ring and is reported above as failing at all five
+  energies. It was not rerun.
+- The history counts (more at low energy, where emissions are rare) and the
+  rule for the range were fixed before the full runs, after timing probes of
+  100,000 histories at 5 and 25 keV whose scores were also printed.
+- A first version of these runs counted some direct photons as scattered (it
+  compared the exit direction bit for bit with the emission direction, which
+  the transport normalises). The runs were repeated with the correction, and
+  the verdict against the 25 % tolerance was withdrawn after review: the range
+  is not a bound on the yield into the aperture.
+
 <!-- validation:level3-bremsstrahlung:begin -->
 | Target | Spectrum | E₀ (keV) | Window (keV) | Measured (keV sr⁻¹ e⁻¹) | lindhard (ring average) | Ring / measured | Histories | Accepted photons | Approx. counting uncertainty |
 |---|---|---|---|---|---|---|---|---|---|
@@ -4384,6 +4413,18 @@ Energy of the bremsstrahlung photons leaving the front face per incident electro
 | Al | elwert-born | 25 | 4,000,000 | 0.87 | 51 | 0.92 | 0.79 | 0.66–0.93 | no |
 
 With lindhard `v0.1.0-111-gc154f105`, `elwert-born` sector ratios range from 0.67 to 1.16, with the full range within tolerance at 0 of 5 points (not at 5, 10, 15, 20, 25 keV). Per-run values: `validation/experiments/bremsstrahlung_sector_results.json`.
+
+**At the detector's angle (sensitivity study).** A next-event score of every emitted photon gives the uncollided yield toward the central ray of the detector's aperture. *Detector / ring* is that yield over the same score averaged over the polar ring. *Scattered / uncollided* is counted in the ring. *Detector / measured* adds it once. *Sensitivity range* adds the measurement uncertainty and the standard error in quadrature, and varies the scattered fraction from 0 to twice the ring's. It is not a bound on the yield into the aperture, so it gives no verdict against the 25 % tolerance.
+
+| Target | Spectrum | E₀ (keV) | Histories | Emitted photons | Standard error | Detector / ring | Scattered / uncollided | Detector / measured | Sensitivity range |
+|---|---|---|---|---|---|---|---|---|---|
+| Al | elwert-born | 5 | 10,000,000 | 726 | 3.8% | 0.902 | 0.000 | 0.97 | 0.87–1.06 |
+| Al | elwert-born | 10 | 4,000,000 | 1,198 | 3.4% | 0.922 | 0.000 | 0.82 | 0.75–0.90 |
+| Al | elwert-born | 15 | 2,000,000 | 1,101 | 3.4% | 0.935 | 0.000 | 0.82 | 0.74–0.89 |
+| Al | elwert-born | 20 | 2,000,000 | 1,707 | 3.2% | 0.918 | 0.000 | 0.79 | 0.72–0.87 |
+| Al | elwert-born | 25 | 2,000,000 | 2,350 | 2.7% | 0.920 | 0.000 | 0.76 | 0.69–0.83 |
+
+With lindhard `0.1.0`, `elwert-born` detector point ratios range from 0.76 to 0.97. The detector acceptance criterion is unresolved at all these energies. Per-run values: `validation/experiments/bremsstrahlung_detector_results.json`.
 <!-- validation:level3-bremsstrahlung:end -->
 
 The five Born simulated yields are those of the earlier Born-only rerun
@@ -4469,15 +4510,35 @@ Data Nucl. Data Tables 20, 175 (1977); Seltzer and Berger, At. Data Nucl. Data
 Tables 35, 345 (1986)) are not read; ESTAR is their output and provides the
 stopping-power check above.
 
-**What is missing for the criterion (two elements).** For Al to count,
-the simulated angular acceptance must match the detector or the angular bias
-must be bounded as described above. The dataset's other targets, Ti, Zr, Mo
-and W, have no optical energy-loss function in the tree
-(it has Al, Au, Cu, Si, C and Al₂O₃), so only Al can be run. Au has optical
-data but no absolute measured yield in the tree: the thick-target
-measurements of Gonzales and Williams on Ag and Au (Phys. Rev. A 84, 052726
-(2011); AIP Conf. Proc. 1525, 114 (2013), arXiv:1304.1853; both read) are
-relative. A comparison for a second element needs optical data for one of Ti,
+**Reading of the detector runs.** The yield toward the central ray is 0.90 to 0.93
+of the ring average of the same run, so with this emission model the
+ring-average ratios above overstate the agreement toward the detector. The
+point ratios are 0.76 to 0.97. They are a sensitivity study: Al reproduction for
+the detector's acceptance is **not established** at any energy.
+
+Limits of the estimate:
+
+- The angular dependence rests on the dipole emission pattern. The forward
+  tilt of the real pattern (`photon::brems`, "Direction") is not modelled, so
+  the detector-to-ring ratio is a model result, not a bound on nature.
+- No scattered photon was counted in the ring at any energy, so the allowance for scattered photons is zero and the range holds only the measurement uncertainty and the standard error. Zero counted does not show that the scattered part at the detector is zero.
+- The score is one direction. Its variation over the aperture is not computed.
+- The uncollided ring yield counted from the photons the runs sent out is
+  0.90 to 1.18 of the score averaged over the ring (41 to 128 photons), which
+  is a check of the estimator against the transport it scores, not of either
+  against data.
+- The measured uncertainty is the source's stated 9 %, taken as one standard
+  deviation. The simulation's is the standard error over 100 chunks of
+  histories. Neither includes model error.
+
+**What is missing for the criterion (two elements).** Al still needs a yield
+over the detector aperture or a quantitative bound at all five energies.
+The dataset's other targets, Ti, Zr, Mo and W, have no optical energy-loss
+function in the tree (it has Al, Au, Cu, Si, C and Al₂O₃), so only Al can be
+run. The tree has optical data for Au. The thick-target Ag and Au measurements
+of Gonzales and Williams are relative (Phys. Rev. A 84, 052726 (2011) and AIP
+Conf. Proc. 1525, 114 (2013), arXiv:1304.1853, both read). A comparison for a
+second element needs optical data for one of Ti,
 Zr, Mo, W (admitted under the data rules, with a second read) or an absolute
 measured yield for Au, Cu, Si or C. A heavy second element is a harder test: the
 Elwert integral is furthest above ESTAR there (up to 2 at 10 keV).

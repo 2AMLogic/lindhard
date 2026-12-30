@@ -269,7 +269,12 @@ fn energy_closes_with_the_channel_on() {
                 direction,
                 cos_exit,
                 deposits,
+                uncollided,
             } => {
+                if *uncollided {
+                    assert!(deposits.is_empty());
+                    assert_eq!(*energy_ev, s.photon.energy_ev);
+                }
                 // The escape closes the photon's balance with the recoil
                 // deposits made before it left.
                 let dep: f64 = deposits.iter().map(|d| d.energy_ev).sum();

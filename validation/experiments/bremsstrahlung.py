@@ -24,6 +24,11 @@ Standard library only.
                            written to bremsstrahlung_sector_results.json.
                            Each published file requires a complete run of its
                            own mode. Use a separate --output for partial runs.
+    bremsstrahlung.py --run --detector
+                           the elwert-born point-detector runs (the example
+                           `brems_point_detector`; LINDHARD_DETECTOR_BIN or a
+                           release build), written to
+                           bremsstrahlung_detector_results.json
     bremsstrahlung.py --markdown     print the table that validation/
                                      update_docs.py splices into
                                      docs/validation.md
@@ -42,19 +47,24 @@ accepted bins and divide by their solid angle (0.774 sr).
 The measured observable is the yield at a single azimuth (45 degrees from the
 surface normal, 90 degrees from a 45-degree incident beam, 0.00335 sr detector
 solid angle). Comparing it with the polar-ring average assumes that the escaping
-energy per steradian there equals the all-azimuth average. The angular bias in
-the energy after photon transport has yet to be quantified.
+energy per steradian there equals the all-azimuth average. It does not: the
+point-detector runs below put the detector 6 to 10 % under the ring.
 
 The 0.5 keV energy bins align with the window and the excluded intervals.
 The counting estimate is the inverse square root of the accepted photon
 count. It assumes independent Poisson arrivals of equal energy and omits
 variation in photon energy and correlations within a history.
 
+`--detector` scores the uncollided yield along the central ray of the
+detector aperture (a next-event estimate,
+`lindhard/examples/point_detector/mod.rs`). The scattered share is counted
+in the polar ring of the same run. The Al point ratios are 0.76 to 0.97.
+The comparison over the full aperture remains unresolved at all five energies.
+
 Only targets with optical data in the tree can be run; today that is Al.
 
-The ratios of ring-average to measured yields are reported against the 25%
-tolerance. The detector-matched comparison and the two-element criterion remain
-open. `--check` fails only on a missing or inconsistent result.
+Ring and sector ratios are reported against the 25% tolerance. The two-element
+criterion remains open. `--check` fails on a missing or inconsistent result.
 """
 
 from __future__ import annotations
@@ -92,6 +102,18 @@ SECTOR_MODELS = ["elwert-born"]
 # Histories per point of the sector runs: what fitted one CPU-hour for the five
 # energies, not what the comparison needs. Fixed before any sector result.
 SECTOR_HISTORIES = 4_000_000
+
+# The point-detector runs.
+DETECTOR_RESULTS = HERE / "bremsstrahlung_detector_results.json"
+DETECTOR_MODEL = "elwert-born"
+DETECTOR_EXAMPLE = "brems_point_detector"
+# Histories per point, by energy in eV: more where emissions are rare. Fixed
+# before any full point-detector result was seen.
+DETECTOR_HISTORIES = {5000.0: 10_000_000, 10_000.0: 4_000_000, 15_000.0: 2_000_000,
+                      20_000.0: 2_000_000, 25_000.0: 2_000_000}
+DETECTOR_SUMS = ["histories", "emitted", "detector_ev_per_sr", "ring_ev_per_sr",
+                 "ring_uncollided_ev", "ring_scattered_ev", "ring_uncollided", "ring_scattered"]
+DETECTOR_COUNTS = ["histories", "emitted", "ring_uncollided", "ring_scattered"]
 
 # The polar bin containing the detector direction, integrated over all azimuths.
 POLAR_LO_DEG, POLAR_HI_DEG = 40.0, 50.0
@@ -454,6 +476,219 @@ def consistent_sector(run: dict, measured: float) -> bool:
     return True
 
 
+def detector_fields(sums: dict, se_rel: float | None, point: dict) -> dict:
+    """The yields, scattered fraction, ratio and sensitivity range of one
+    point-detector run, from its sums over histories. A statistic the run is
+    too sparse to give is None."""
+    n = sums["histories"]
+    omega = solid_angle_sr(POLAR_LO_DEG, POLAR_HI_DEG)
+    detector = sums["detector_ev_per_sr"] / n / 1000.0
+    ring = sums["ring_ev_per_sr"] / n / 1000.0
+    scattered = (sums["ring_scattered_ev"] / sums["ring_uncollided_ev"]
+                 if sums["ring_uncollided_ev"] else None)
+    measured = point["energy_kev_per_sr_electron"]
+    out = {
+        "uncollided_detector_kev_per_sr_electron": detector,
+        "estimated_ring_kev_per_sr_electron": ring,
+        "detector_over_ring": detector / ring if ring else None,
+        "counted_uncollided_ring_kev_per_sr_electron":
+            yield_per_sr(sums["ring_uncollided_ev"], n, omega),
+        "scattered_over_uncollided": scattered,
+        "detector_standard_error_rel": se_rel,
+    }
+    if scattered is None:
+        return {**out, "ratio": None, "ratio_range": None}
+    # The scattered photons at the detector are not scored. The ring fraction is
+    # added once, and the range varies it from nothing to twice. That is a
+    # sensitivity study, not a bound on the scattered part at the detector.
+    if se_rel is None:
+        return {**out, "ratio": detector * (1.0 + scattered) / measured, "ratio_range": None}
+    u = math.hypot(point["unc_rel"], se_rel)
+    return {
+        **out,
+        "ratio": detector * (1.0 + scattered) / measured,
+        "ratio_range": [detector / measured * (1.0 - u),
+                        detector * (1.0 + 2.0 * scattered) / measured * (1.0 + u)],
+    }
+
+
+def batch_sums(batches: list[dict]) -> tuple[dict, float | None]:
+    """Totals over the chunks of a run and the relative standard error of the
+    detector score from their spread (None with no score or a single chunk)."""
+    sums = {key: sum(b[key] for b in batches) for key in DETECTOR_SUMS}
+    total, n, m = sums["detector_ev_per_sr"], sums["histories"], len(batches)
+    if m < 2 or total <= 0:
+        return sums, None
+    spread = sum((b["detector_ev_per_sr"] - total * b["histories"] / n) ** 2 for b in batches)
+    return sums, math.sqrt(spread * m / (m - 1)) / total
+
+
+def detector_binary() -> Path:
+    override = os.environ.get("LINDHARD_DETECTOR_BIN")
+    target = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target"))
+    path = Path(override) if override else target / "release" / "examples" / DETECTOR_EXAMPLE
+    if not path.is_file():
+        lindhard_cli.die(f"{path} is missing: cargo build --release -p lindhard --example {DETECTOR_EXAMPLE}")
+    return path.resolve()
+
+
+def simulate_detector(binary: lindhard_cli.SweepBinary, point: dict, histories: int) -> dict:
+    label = run_id(point, DETECTOR_MODEL) + "_detector"
+    workdir = RUNS / label
+    workdir.mkdir(parents=True, exist_ok=True)
+    inp = workdir / "input.toml"
+    # The input's relative data path is that of a run directory, like this one.
+    inp.write_text(input_toml(point, histories, DETECTOR_MODEL))
+    args = [str(inp), "--window",
+            *(repr(edge * 1000.0) for edge in point["window_kev"])]
+    for a, b in point.get("exclude_kev") or []:
+        args += ["--exclude", repr(a * 1000.0), repr(b * 1000.0)]
+    proc = lindhard_cli.invoke(binary, args)
+    if proc.returncode != 0:
+        lindhard_cli.die(f"{DETECTOR_EXAMPLE} failed on {label}:\n{proc.stderr}")
+    out = json.loads(proc.stdout)
+    (workdir / "point_detector.json").write_text(proc.stdout)
+    if out["histories"] != histories or out["brems_model"] != DETECTOR_MODEL:
+        lindhard_cli.die(f"{label}: the run is not the one asked for")
+    sums, se_rel = batch_sums(out["batches"])
+    return {
+        "id": label,
+        "target": point["target"],
+        "energy_ev": point["energy_ev"],
+        "window_kev": point["window_kev"],
+        "exclude_kev": point.get("exclude_kev"),
+        "brems_model": out["brems_model"],
+        "cutoff_ev": out["cutoff_ev"],
+        "seed": out["seed"],
+        "version": out["version"],
+        "binary_sha256": binary.sha256,
+        "detector_polar_deg": 45.0,
+        "detector_azimuth_deg": 0.0,
+        "ring_polar_deg": [POLAR_LO_DEG, POLAR_HI_DEG],
+        "measured_energy_kev_per_sr_electron": point["energy_kev_per_sr_electron"],
+        "measured_unc_rel": point["unc_rel"],
+        "sums": sums,
+        **detector_fields(sums, se_rel, point),
+    }
+
+
+def consistent_detector_sums(sums: dict, window_kev: list[float]) -> bool:
+    """Check whether the photon counts can supply the reported scores and energies."""
+    if not all(dataset_checks.is_number(sums.get(k)) and sums[k] >= 0 for k in DETECTOR_SUMS):
+        return False
+    if not all(type(sums[k]) is int for k in DETECTOR_COUNTS):
+        return False
+    # The dipole density is at most 3/(8π) per steradian, and attenuation
+    # only reduces it. The same upper bound applies to its ring average.
+    max_score = sums["emitted"] * (window_kev[1] * 1000.0) * (3.0 / (8.0 * math.pi))
+    if max(sums["detector_ev_per_sr"], sums["ring_ev_per_sr"]) > max_score * (1.0 + 1e-9):
+        return False
+    # An uncollided photon leaves with its emission energy, so it was scored.
+    # A scattered one may have entered the window from outside it.
+    if sums["ring_uncollided"] > sums["emitted"]:
+        return False
+    return all(energy_fits_window(sums[f"{kind}_ev"], sums[kind], window_kev)
+               for kind in ("ring_uncollided", "ring_scattered"))
+
+
+def check_detector(datasets: list[dict]) -> int:
+    if not DETECTOR_RESULTS.is_file():
+        print(f"error: {DETECTOR_RESULTS} is missing; run with --run --detector", file=sys.stderr)
+        return 1
+    runs = json.loads(DETECTOR_RESULTS.read_text())["runs"]
+    errs = []
+    points = {(p["target"], p["energy_ev"]): p for p in runnable_points(datasets)}
+    have = [(r["target"], r["energy_ev"]) for r in runs]
+    errs += [f"no result for {key}" for key in points if key not in have]
+    errs += [f"unexpected or duplicate result for {key}" for key in set(have)
+             if key not in points or have.count(key) > 1]
+    if (error := build_error(runs)) is not None:
+        errs.append(error)
+    for r in runs:
+        p = points.get((r["target"], r["energy_ev"]))
+        if p is None:
+            continue
+        sums = r.get("sums") or {}
+        if (not consistent_detector_sums(sums, p["window_kev"])
+                or not dataset_checks.is_number(r.get("detector_standard_error_rel"))
+                or not 0 < r["detector_standard_error_rel"] < 1):
+            errs.append(f"{r['id']}: missing or invalid sums or standard error")
+            continue
+        if sums["histories"] < DETECTOR_HISTORIES[p["energy_ev"]]:
+            errs.append(f"{r['id']}: too few histories")
+            continue
+        stored = {
+            "brems_model": DETECTOR_MODEL,
+            "cutoff_ev": p["window_kev"][0] * 1000.0,
+            "window_kev": p["window_kev"],
+            "exclude_kev": p.get("exclude_kev"),
+            "detector_polar_deg": 45.0,
+            "detector_azimuth_deg": 0.0,
+            "ring_polar_deg": [POLAR_LO_DEG, POLAR_HI_DEG],
+            "measured_energy_kev_per_sr_electron": p["energy_kev_per_sr_electron"],
+            "measured_unc_rel": p["unc_rel"],
+        }
+        errs += [f"{r['id']}: `{k}` differs from the dataset or the set-up"
+                 for k, v in stored.items() if r.get(k) != v]
+        for k, v in detector_fields(sums, r["detector_standard_error_rel"], p).items():
+            got = r.get(k)
+            if isinstance(v, list):
+                same = isinstance(got, list) and len(got) == len(v) and all(map(matches, got, v))
+            else:
+                same = got is None if v is None else matches(got, v)
+            if not same:
+                errs.append(f"{r['id']}: inconsistent `{k}`")
+    for e in errs:
+        print(f"error: {e}", file=sys.stderr)
+    if errs:
+        return 1
+    print(f"ok: {DETECTOR_RESULTS} matches the dataset")
+    return 0
+
+
+def detector_table(results: dict) -> str:
+    def cell(value, spec: str) -> str:
+        return "—" if value is None else format(value, spec)
+
+    lines = [
+        "| Target | Spectrum | E₀ (keV) | Histories | Emitted photons | Standard error | Detector / ring | Scattered / uncollided | Detector / measured | Sensitivity range |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in results["runs"]:
+        se = r["detector_standard_error_rel"]
+        bounds = r["ratio_range"]
+        span = "—" if bounds is None else f"{bounds[0]:.2f}–{bounds[1]:.2f}"
+        lines.append(
+            f"| {r['target']} | {r['brems_model']} | {r['energy_ev'] / 1000.0:g} "
+            f"| {r['sums']['histories']:,} | {r['sums']['emitted']:,} "
+            f"| {'—' if se is None else f'{se * 100:.1f}%'} | {cell(r['detector_over_ring'], '.3f')} "
+            f"| {cell(r['scattered_over_uncollided'], '.3f')} | {cell(r['ratio'], '.2f')} "
+            f"| {span} |"
+        )
+    return "\n".join(lines)
+
+
+def write_detector_results(path: Path, runs: list[dict]) -> dict:
+    result = {
+        "experiment": "thick-target bremsstrahlung yield toward the detector (issue #566)",
+        "observable": (
+            "photon energy per steradian and incident electron leaving the front face toward "
+            "45 degrees from the normal at azimuth 0, over the dataset's window less its excluded "
+            "intervals. A next-event score of every emitted photon (dipole pattern about the "
+            "electron's direction, attenuation to the face) gives the uncollided part; the "
+            "scattered fraction counted in the 40 to 50 degree ring of the same run is added. "
+            "The ratio range is a sensitivity study, not a bound: it adds the measurement "
+            "uncertainty and the standard error in quadrature and varies the scattered "
+            "fraction from 0 to twice the ring's. The score is the central ray of the "
+            "measured 0.00335 sr aperture and the scattered fraction is not measured there, "
+            "so these results decide no reproduction criterion"
+        ),
+        "runs": runs,
+    }
+    write_json_atomically(path, result)
+    return result
+
+
 def load_results() -> dict:
     return json.loads(RESULTS.read_text())
 
@@ -496,6 +731,19 @@ def matches(value, expected: float) -> bool:
     return dataset_checks.is_number(value) and math.isclose(value, expected, rel_tol=1e-12)
 
 
+def build_error(runs: list[dict]) -> str | None:
+    # A git description alone cannot distinguish two builds from a dirty tree.
+    first = runs[0] if runs else {}
+    version = first.get("version")
+    digest = first.get("binary_sha256")
+    if not (isinstance(version, str) and version.strip()
+            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
+        return "missing build version or invalid executable SHA-256"
+    if any(r.get("version") != version or r.get("binary_sha256") != digest for r in runs):
+        return "the comparison requires one lindhard build"
+    return None
+
+
 def check(datasets: list[dict], sector: bool = False) -> int:
     path = SECTOR_RESULTS if sector else RESULTS
     if not path.is_file():
@@ -507,16 +755,8 @@ def check(datasets: list[dict], sector: bool = False) -> int:
     if len(have) != len(runs):
         print("error: duplicate bremsstrahlung run", file=sys.stderr)
         return 1
-    # A git description alone cannot distinguish two builds from a dirty tree.
-    first = runs[0] if runs else {}
-    version = first.get("version")
-    digest = first.get("binary_sha256")
-    if not (isinstance(version, str) and version.strip()
-            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
-        print("error: missing build version or invalid executable SHA-256", file=sys.stderr)
-        return 1
-    if any(r.get("version") != version or r.get("binary_sha256") != digest for r in runs):
-        print("error: the comparison requires one lindhard build", file=sys.stderr)
+    if (error := build_error(runs)) is not None:
+        print(f"error: {error}", file=sys.stderr)
         return 1
     failed = False
     points = runnable_points(datasets)
@@ -647,6 +887,11 @@ def write_results(path: Path, runs: list[dict], sector: bool = False) -> dict:
             f". The sector_ fields keep, of that ring, the exit azimuths within {SECTOR_HALF_DEG:g} "
             "degrees of the detector's (its ratio range adds the measurement and counting "
             "uncertainties in quadrature)")
+    write_json_atomically(path, result)
+    return result
+
+
+def write_json_atomically(path: Path, result: dict) -> None:
     tmp = tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False
     )
@@ -658,7 +903,6 @@ def write_results(path: Path, runs: list[dict], sector: bool = False) -> dict:
         staged.replace(path)
     finally:
         staged.unlink(missing_ok=True)
-    return result
 
 
 def main() -> int:
@@ -669,6 +913,8 @@ def main() -> int:
     ap.add_argument("--markdown", action="store_true")
     ap.add_argument("--sector", action="store_true",
                     help="with --run or --markdown: the azimuth-sector runs and their table")
+    ap.add_argument("--detector", action="store_true",
+                    help="with --run or --markdown: the point-detector runs and their table")
     ap.add_argument("--histories", type=int, help="histories per point, for --run")
     ap.add_argument("--targets", nargs="+")
     ap.add_argument("--energies", nargs="+", type=float)
@@ -680,7 +926,11 @@ def main() -> int:
         return 2
     datasets = load_datasets()
     points = runnable_points(datasets)
-    required = SECTOR_MODELS if a.sector else MODELS
+    if a.detector and a.sector:
+        ap.error("--detector and --sector are separate comparisons")
+    if a.detector and a.models and set(a.models) != {DETECTOR_MODEL}:
+        ap.error(f"the detector comparison runs {DETECTOR_MODEL} only")
+    required = (DETECTOR_MODEL,) if a.detector else SECTOR_MODELS if a.sector else MODELS
     a.models = a.models or required
     if a.output is not None and not a.run:
         ap.error("--output requires --run")
@@ -690,20 +940,26 @@ def main() -> int:
             if (a.targets is None or p["target"] in a.targets)
             and (a.energies is None or p["energy_ev"] in a.energies)
         ]
-        committed = SECTOR_RESULTS if a.sector else RESULTS
+        mode = "detector" if a.detector else "sector" if a.sector else "ring"
+        reserved = {"ring": RESULTS, "sector": SECTOR_RESULTS, "detector": DETECTOR_RESULTS}
+        committed = reserved[mode]
         output = a.output or committed
         destination = output.resolve()
-        other_results = RESULTS if a.sector else SECTOR_RESULTS
-        if destination == other_results.resolve():
-            ap.error(f"{other_results} is reserved for {'ring' if a.sector else 'sector'} runs")
+        for other, path in reserved.items():
+            if other != mode and destination == path.resolve():
+                ap.error(f"{path} is reserved for {other} runs")
         if not wanted:
             ap.error("no runnable points match the selection")
-        minimum_histories = histories_of(a.sector)
-        histories = minimum_histories if a.histories is None else a.histories
-        if histories < 1:
+        if a.histories is not None and a.histories < 1:
             ap.error("--histories must be positive")
-        incomplete = (len(wanted) != len(points) or set(a.models) != set(required)
-                      or histories < minimum_histories)
+        if a.detector:
+            # Any --histories is a different run from the published one.
+            incomplete = len(wanted) != len(points) or a.histories is not None
+        else:
+            minimum_histories = histories_of(a.sector)
+            histories = minimum_histories if a.histories is None else a.histories
+            incomplete = (len(wanted) != len(points) or set(a.models) != set(required)
+                          or histories < minimum_histories)
         if incomplete and destination == committed.resolve():
             ap.error("a partial or reduced-statistics run requires --output separate from the committed results")
         if not output.parent.is_dir() or output.is_dir():
@@ -716,9 +972,21 @@ def main() -> int:
         for p in points:
             print(f"  runnable: {p['target']} {p['energy_ev']} eV, window {p['window_kev']} keV")
     if a.check:
-        if check(datasets) or check(datasets, sector=True):
+        if check(datasets) or check(datasets, sector=True) or check_detector(datasets):
             return 1
-    if a.run:
+    if a.run and a.detector:
+        binary = lindhard_cli.SweepBinary(detector_binary())
+        runs = []
+        for p in wanted:
+            n = DETECTOR_HISTORIES[p["energy_ev"]] if a.histories is None else a.histories
+            print(f"running {p['target']} at {p['energy_ev']} eV ({n} histories)...", flush=True)
+            runs.append(simulate_detector(binary, p, n))
+        if (error := build_error(runs)) is not None:
+            lindhard_cli.die(error)
+        results = write_detector_results(output, runs)
+        print(f"wrote {output}")
+        print(detector_table(results))
+    elif a.run:
         binary = lindhard_cli.SweepBinary(lindhard_cli.lindhard_binary())
         runs = []
         for model, p in ((m, p) for m in MODELS if m in a.models for p in wanted):
@@ -728,7 +996,9 @@ def main() -> int:
         results = write_results(output, runs, a.sector)
         print(f"wrote {output}")
         print(sector_table(results) if a.sector else table(results, datasets))
-    if a.markdown:
+    if a.markdown and a.detector:
+        print(detector_table(json.loads(DETECTOR_RESULTS.read_text())))
+    elif a.markdown:
         print(sector_table(json.loads(SECTOR_RESULTS.read_text())) if a.sector
               else table(load_results(), datasets))
     return 0

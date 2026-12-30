@@ -307,6 +307,7 @@ impl PhotonAcc {
                 direction,
                 cos_exit,
                 deposits,
+                ..
             } => {
                 let acc = match face {
                     Face::Front => &mut self.faces[0],

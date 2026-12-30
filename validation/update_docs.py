@@ -1090,6 +1090,7 @@ def level3_bremsstrahlung() -> str:
         f"\n\n**Result.** With lindhard `{runs[0]['version']}`, the "
         + " and the ".join(ranges) + ". These are ring averages, not detector results."
         + level3_bremsstrahlung_sector()
+        + level3_bremsstrahlung_detector()
     )
 
 
@@ -1126,6 +1127,31 @@ def level3_bremsstrahlung_sector() -> str:
         + bremsstrahlung.sector_table(results)
         + f"\n\nWith lindhard `{runs[0]['version']}`, " + "; ".join(summary) + ". Per-run values: "
         "`validation/experiments/bremsstrahlung_sector_results.json`."
+    )
+
+
+def level3_bremsstrahlung_detector() -> str:
+    """The point-detector comparison, from
+    validation/experiments/bremsstrahlung_detector_results.json."""
+    if not bremsstrahlung.DETECTOR_RESULTS.exists():
+        return ""
+    results = json.loads(bremsstrahlung.DETECTOR_RESULTS.read_text())
+    runs = results["runs"]
+    ratios = [run["ratio"] for run in runs]
+    return (
+        "\n\n**At the detector's angle (sensitivity study).** A next-event score of every emitted "
+        "photon gives the uncollided yield toward the central ray of the detector's aperture. "
+        "*Detector / ring* is that yield over the same score averaged over the polar ring. "
+        "*Scattered / uncollided* is counted in the ring. *Detector / measured* adds it once. "
+        "*Sensitivity range* adds the measurement uncertainty and the standard error in "
+        "quadrature, and varies the scattered fraction from 0 to twice the ring's. It is not a "
+        "bound on the yield into the aperture, so it gives no verdict against the 25 % "
+        "tolerance.\n\n"
+        + bremsstrahlung.detector_table(results)
+        + f"\n\nWith lindhard `{runs[0]['version']}`, `{runs[0]['brems_model']}` detector point "
+        f"ratios range from {min(ratios):.2f} to {max(ratios):.2f}. The detector acceptance "
+        "criterion is unresolved at all these energies. Per-run values: "
+        "`validation/experiments/bremsstrahlung_detector_results.json`."
     )
 
 

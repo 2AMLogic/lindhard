@@ -452,6 +452,227 @@ class Sector(unittest.TestCase):
                 self.assertTrue(bs.consistent_sector(row, measured))
 
 
+class PointDetector(unittest.TestCase):
+    def check_edited(self, edit) -> str:
+        data = json.loads(bs.DETECTOR_RESULTS.read_text())
+        edit(data["runs"])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "DETECTOR_RESULTS", Path(tmp) / "d.json"):
+            bs.DETECTOR_RESULTS.write_text(json.dumps(data))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(bs.check_detector(bs.load_datasets()), 1)
+        return err.getvalue()
+
+    def test_committed_results_match_the_dataset(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(bs.check_detector(bs.load_datasets()), 0)
+
+    def test_a_missing_point_fails(self):
+        self.assertIn("no result for", self.check_edited(lambda runs: runs.pop()))
+
+    def test_an_edited_ratio_yield_or_sum_fails(self):
+        for key in ["ratio", "uncollided_detector_kev_per_sr_electron", "ratio_range"]:
+            with self.subTest(key=key):
+                def edit(runs):
+                    runs[0][key] = [1.0, 1.0] if key == "ratio_range" else 1.0
+                self.assertIn(f"inconsistent `{key}`", self.check_edited(edit))
+
+        def edit_sum(runs):
+            runs[0]["sums"]["detector_ev_per_sr"] *= 1.1
+        self.assertIn("inconsistent `ratio`", self.check_edited(edit_sum))
+
+    def test_too_few_histories_fail(self):
+        def edit(runs):
+            runs[0]["sums"]["histories"] = 1000
+        self.assertIn("too few histories", self.check_edited(edit))
+
+    def test_impossible_counts_fail(self):
+        def no_emissions(runs):
+            runs[0]["sums"].update(emitted=0, ring_scattered=0)
+
+        def no_scattered_photons(runs):
+            runs[0]["sums"].update(ring_scattered=0, ring_scattered_ev=8899.0)
+
+        def too_few_uncollided(runs):
+            runs[0]["sums"]["ring_uncollided"] = 1
+
+        def more_uncollided_than_emitted(runs):
+            runs[0]["sums"]["emitted"] = runs[0]["sums"]["ring_uncollided"] - 1
+
+        def fractional(runs):
+            runs[0]["sums"]["emitted"] += 0.5
+
+        for edit in [no_emissions, no_scattered_photons, too_few_uncollided,
+                     more_uncollided_than_emitted, fractional]:
+            with self.subTest(edit=edit.__name__):
+                self.assertIn("missing or invalid sums", self.check_edited(edit))
+
+    def test_detector_and_ring_scores_cannot_exceed_the_emissions(self):
+        def too_few_emissions(runs):
+            sums = runs[0]["sums"]
+            sums["emitted"] = sums["ring_uncollided"]
+
+        self.assertIn("missing or invalid sums", self.check_edited(too_few_emissions))
+
+        window = [2.0, 5.0]
+        sums = dict.fromkeys(bs.DETECTOR_SUMS, 0)
+        sums.update(histories=1, emitted=1)
+        limit = 5000.0 * 3.0 / (8.0 * math.pi)
+        for key in ["detector_ev_per_sr", "ring_ev_per_sr"]:
+            with self.subTest(key=key):
+                self.assertTrue(bs.consistent_detector_sums({**sums, key: limit * (1.0 + 1e-12)}, window))
+                self.assertFalse(bs.consistent_detector_sums({**sums, key: limit * 1.01}, window))
+
+    def test_missing_invalid_and_mixed_builds_fail(self):
+        def no_identity(runs):
+            for run in runs:
+                del run["version"], run["binary_sha256"]
+
+        self.assertIn("missing build version or invalid executable SHA-256",
+                      self.check_edited(no_identity))
+        for key, value in [("version", " "), ("binary_sha256", "g" * 64)]:
+            with self.subTest(key=key):
+                def invalid(runs):
+                    for run in runs:
+                        run[key] = value
+
+                self.assertIn("missing build version or invalid executable SHA-256",
+                              self.check_edited(invalid))
+
+        def mixed(runs):
+            runs[-1]["binary_sha256"] = "0" * 64
+
+        self.assertIn("requires one lindhard build", self.check_edited(mixed))
+
+    def test_failed_write_preserves_published_detector_results(self):
+        def fail_after_writing(_result, stream, **_kwargs):
+            stream.write("{\n")
+            raise OSError("short write")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "d.json"
+            previous = bs.DETECTOR_RESULTS.read_bytes()
+            output.write_bytes(previous)
+            with patch.object(bs.json, "dump", side_effect=fail_after_writing), \
+                    self.assertRaisesRegex(OSError, "short write"):
+                bs.write_detector_results(output, [])
+            self.assertEqual(output.read_bytes(), previous)
+            self.assertEqual(list(Path(tmp).iterdir()), [output])
+
+    def test_a_run_cannot_write_another_modes_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {name: Path(tmp) / f"{name}.json"
+                     for name in ["RESULTS", "SECTOR_RESULTS", "DETECTOR_RESULTS"]}
+            modes = {"RESULTS": [], "SECTOR_RESULTS": ["--sector"], "DETECTOR_RESULTS": ["--detector"]}
+            for name, flags in modes.items():
+                for other in set(paths) - {name}:
+                    paths[other].write_text("published")
+                    args = ["b", "--run", *flags, "--energies", "5000", "--output", str(paths[other])]
+                    with self.subTest(mode=name, output=other), patch.multiple(bs, **paths), \
+                            patch.object(sys, "argv", args), \
+                            patch.object(bs, "detector_binary", side_effect=AssertionError("started")), \
+                            patch.object(bs.lindhard_cli, "lindhard_binary", side_effect=AssertionError("started")), \
+                            redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                        bs.main()
+                    self.assertIn("reserved", err.getvalue())
+                    self.assertEqual(paths[other].read_text(), "published")
+
+    def test_detector_selections_are_honoured_or_rejected(self):
+        for args, message in [(["--models", "kramers-born"], "elwert-born only"),
+                              (["--sector"], "separate comparisons")]:
+            with self.subTest(args=args), patch.object(sys, "argv", ["b", "--run", "--detector", *args]), \
+                    patch.object(bs, "detector_binary", side_effect=AssertionError("started")), \
+                    redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                bs.main()
+            self.assertIn(message, err.getvalue())
+        # A requested check runs first, and its failure stops the runs.
+        with patch.object(sys, "argv", ["b", "--check", "--run", "--detector"]), \
+                patch.object(bs, "check_detector", return_value=1) as check, \
+                patch.object(bs, "detector_binary", side_effect=AssertionError("started")), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(bs.main(), 1)
+        check.assert_called_once()
+
+    def test_a_sparse_partial_run_is_written_and_tabulated(self):
+        point = bs.runnable_points(bs.load_datasets())[0]
+        empty = dict.fromkeys(bs.DETECTOR_SUMS, 0)
+        one = {**empty, "histories": 100, "emitted": 1, "detector_ev_per_sr": 500.0,
+               "ring_ev_per_sr": 600.0}
+        for batches in [[one, {**empty, "histories": 100}], [{**empty, "histories": 100}] * 2]:
+            out = {"histories": 200, "brems_model": bs.DETECTOR_MODEL, "cutoff_ev": 2000.0,
+                   "seed": 1, "version": "0", "batches": batches}
+            done = subprocess.CompletedProcess([], 0, stdout=json.dumps(out), stderr="")
+            with tempfile.TemporaryDirectory() as tmp, patch.object(bs, "RUNS", Path(tmp) / "runs"), \
+                    patch.object(bs, "detector_binary", return_value=Path(sys.executable)), \
+                    patch.object(bs.lindhard_cli.subprocess, "run", return_value=done), \
+                    patch.object(sys, "argv", ["b", "--run", "--detector", "--energies", str(point["energy_ev"]),
+                                               "--histories", "200", "--output", str(Path(tmp) / "d.json")]), \
+                    redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(bs.main(), 0)
+            self.assertIn("| — |", stdout.getvalue())
+
+    def test_a_detector_run_does_not_start_the_ring_runs(self):
+        run = json.loads(bs.DETECTOR_RESULTS.read_text())["runs"][0]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(sys, "argv", ["b", "--run", "--detector", "--output", str(Path(tmp) / "d.json")]), \
+                patch.object(bs, "detector_binary", return_value=Path(sys.executable)), \
+                patch.object(bs, "simulate_detector", return_value=run) as detector, \
+                patch.object(bs, "simulate", side_effect=AssertionError("ring run")), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(bs.main(), 0)
+        self.assertEqual(detector.call_count, len(bs.runnable_points(bs.load_datasets())))
+
+    def test_replaced_executable_stops_the_sweep_before_publishing(self):
+        simulate = bs.simulate_detector
+        histories = 100
+        batch = {**dict.fromkeys(bs.DETECTOR_SUMS, 0), "histories": histories}
+        payload = {"histories": histories, "brems_model": bs.DETECTOR_MODEL, "cutoff_ev": 2000.0,
+                   "seed": 1, "version": "0", "batches": [batch]}
+        done = subprocess.CompletedProcess([], 0, stdout=json.dumps(payload), stderr="")
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "detector"
+            replacement = Path(tmp) / "detector-new"
+            output = Path(tmp) / "d.json"
+            binary.write_bytes(b"first build")
+            replacement.write_bytes(b"next build")
+            output.write_text("published")
+
+            def simulate_and_replace(*args):
+                row = simulate(*args)
+                replacement.replace(binary)
+                return row
+
+            argv = ["b", "--run", "--detector", "--histories", str(histories), "--output", str(output)]
+            with patch.object(bs, "RUNS", Path(tmp) / "runs"), \
+                    patch.object(bs, "detector_binary", return_value=binary), \
+                    patch.object(bs, "simulate_detector", side_effect=simulate_and_replace), \
+                    patch.object(bs.lindhard_cli.subprocess, "run", return_value=done) as launch, \
+                    patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()), \
+                    redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                bs.main()
+            self.assertIn("changed during the sweep", err.getvalue())
+            launch.assert_called_once()
+            self.assertEqual(output.read_text(), "published")
+
+    def test_fields_from_known_sums(self):
+        point = {"energy_kev_per_sr_electron": 1e-3, "unc_rel": 0.09}
+        sums = dict(histories=1000, emitted=10, detector_ev_per_sr=900.0, ring_ev_per_sr=1000.0,
+                    ring_uncollided_ev=200.0, ring_scattered_ev=10.0, ring_uncollided=4,
+                    ring_scattered=1)
+        got = bs.detector_fields(sums, 0.12, point)
+        self.assertAlmostEqual(got["detector_over_ring"], 0.9)
+        self.assertAlmostEqual(got["scattered_over_uncollided"], 0.05)
+        self.assertAlmostEqual(got["ratio"], 0.945)
+        self.assertAlmostEqual(got["ratio_range"][0], 0.9 * 0.85)
+        self.assertAlmostEqual(got["ratio_range"][1], 0.99 * 1.15)
+
+    def test_batch_standard_error(self):
+        batch = dict.fromkeys(bs.DETECTOR_SUMS, 0)
+        batches = [{**batch, "histories": 10, "detector_ev_per_sr": v} for v in [1.0, 3.0]]
+        sums, se = bs.batch_sums(batches)
+        self.assertEqual(sums["detector_ev_per_sr"], 4.0)
+        self.assertAlmostEqual(se, 0.5)
+
+
 class Results(unittest.TestCase):
     def test_committed_results_match_the_dataset(self):
         self.assertTrue(bs.RESULTS.is_file(), "missing committed bremsstrahlung results")

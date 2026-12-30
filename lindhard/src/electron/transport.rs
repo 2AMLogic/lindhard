@@ -1508,12 +1508,14 @@ impl<G: Geometry> Transport<G> {
                 direction,
                 cos_exit,
                 deposits,
+                uncollided,
             } => PhotonOutcome::Escaped {
                 face,
                 energy_ev,
                 direction,
                 cos_exit,
                 deposits: self.layer_deposits(deposits),
+                uncollided,
             },
             other => other,
         };
