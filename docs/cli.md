@@ -1149,6 +1149,7 @@ it.
 | `energy_bins` | 100 | Photon energy bins |
 | `polar_max_deg` | 90 | Upper edge of the polar-angle spectra (from 0, at most 180), degrees from the outward normal; a bin holds the photon energy carried out through it |
 | `polar_bins` | 18 | Polar-angle bins |
+| `azimuth_bins` | none | Bins over −180° to 180° of the exit azimuth about the `x` axis, `atan2(z, y)` (the beam's `azimuth_deg` convention). Splits each bin of `joint_spectrum` in the summary and adds its `azimuth_deg` edges; the CSV is unchanged |
 
 **`[electron.tally]`** (`lindhard::tally::ElectronTallyConfig`)
 

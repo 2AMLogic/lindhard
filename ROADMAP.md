@@ -60,9 +60,13 @@ or an operator ruling, not on agent work.
 - **Bremsstrahlung in electron runs (#566)**, the one `loom:very-important`
   item. The channel is on `main`. With the opt-in Elwert factor, the Al
   ring-average yields are 0.88 to 0.97 of the single-detector measurement.
-  For Al to count toward the issue's two-element criterion, the detector
-  acceptance must be matched or the angular bias bounded. A second element
-  needs optical data for Ti, Zr, Mo or W, or another absolute measured yield.
+  In the sector within 45 degrees of the detector azimuth, none of the five
+  uncertainty ranges falls wholly within tolerance at 4 million histories per
+  energy. More histories would sharpen this sector average. For Al to count
+  toward the two-element criterion, the simulation must match the detector's
+  angular acceptance or bound the yield difference due to that mismatch. A
+  second element needs optical data for Ti, Zr, Mo or W, or another absolute
+  measured yield.
 
 Nothing else open can be started by an agent today. Every other open issue is
 held, all but one of them on an input listed under "Blocked and waiting". The

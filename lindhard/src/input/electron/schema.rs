@@ -878,6 +878,11 @@ pub struct PhotonSpectrumSpec {
     /// Polar-angle bins.
     #[serde(default = "default_polar_bins")]
     pub polar_bins: usize,
+    /// Azimuth bins over −180 to 180 degrees about the `x` axis
+    /// ([`crate::tally::PhotonSpectrumConfig::azimuth`]), splitting the joint
+    /// polar-energy spectrum. Default: none (integrated over azimuth).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azimuth_bins: Option<usize>,
 }
 
 impl Default for PhotonSpectrumSpec {
@@ -887,6 +892,7 @@ impl Default for PhotonSpectrumSpec {
             energy_bins: default_energy_bins(),
             polar_max_deg: default_polar_max(),
             polar_bins: default_polar_bins(),
+            azimuth_bins: None,
         }
     }
 }

@@ -870,6 +870,7 @@ impl ElectronInput {
                 energy_bins: p.energy_bins,
                 polar_max_deg: p.polar_max_deg,
                 polar_bins: p.polar_bins,
+                azimuth_bins: p.azimuth_bins,
             });
             if !(finite_pos(polar_max) && polar_max <= 180.0) {
                 return Err(invalid(
@@ -889,7 +890,16 @@ impl ElectronInput {
                 p.polar_bins,
             )
             .map_err(|err| invalid(format!("{f}.photon.polar_bins"), err.to_string()))?;
-            tally.photon = Some(PhotonSpectrumConfig { energy, polar });
+            let azimuth = p
+                .azimuth_bins
+                .map(|n| Binning::new(-std::f64::consts::PI, std::f64::consts::PI, n))
+                .transpose()
+                .map_err(|err| invalid(format!("{f}.photon.azimuth_bins"), err.to_string()))?;
+            tally.photon = Some(PhotonSpectrumConfig {
+                energy,
+                polar,
+                azimuth,
+            });
         }
         if let Some(c) = &ts.cartesian {
             tally.cartesian = Some(CartesianGrid {

@@ -1088,8 +1088,44 @@ def level3_bremsstrahlung() -> str:
         "`validation/data/bremsstrahlung/`; provenance: "
         "[`data-provenance.md`](data-provenance.md)."
         f"\n\n**Result.** With lindhard `{runs[0]['version']}`, the "
-        + " and the ".join(ranges) + ". The angular bias in the escaped energy is "
-        "unquantified, so the Al detector comparison remains open."
+        + " and the ".join(ranges) + ". These are ring averages, not detector results."
+        + level3_bremsstrahlung_sector()
+    )
+
+
+def level3_bremsstrahlung_sector() -> str:
+    """The same comparison within the azimuth sector about the detector, from
+    validation/experiments/bremsstrahlung_sector_results.json."""
+    if not bremsstrahlung.SECTOR_RESULTS.exists():
+        return ""
+    results = json.loads(bremsstrahlung.SECTOR_RESULTS.read_text())
+    runs = results["runs"]
+    summary = []
+    for model in bremsstrahlung.MODELS:
+        rows = [run for run in runs if run["brems_model"] == model]
+        if not rows:
+            continue
+        ratios = [run["sector_ratio"] for run in rows]
+        inside = sum(map(bremsstrahlung.within_tolerance, rows))
+        failed = ", ".join(f"{run['energy_ev'] / 1000.0:g}" for run in rows
+                           if not bremsstrahlung.within_tolerance(run))
+        summary.append(
+            f"`{model}` sector ratios range from {min(ratios):.2f} to {max(ratios):.2f}, with the "
+            f"full range within tolerance at {inside} of {len(rows)} points"
+            + (f" (not at {failed} keV)" if failed else "")
+        )
+    half = bremsstrahlung.SECTOR_HALF_DEG
+    return (
+        "\n\n**Toward the detector.** *Sector / ring* compares simulated energy yields per "
+        f"steradian in the same run. The numerator averages over azimuths within {half:g} "
+        f"degrees of the detector's ({runs[0]['sector_solid_angle_sr']:.4f} sr). The denominator "
+        "averages over the full polar ring. Angular variation within the sector can change the "
+        "yield in the 0.00335 sr detector while leaving the sector average fixed. *Range* "
+        "extends on either side of *Sector / measured* by the relative measurement and "
+        "counting uncertainties combined in quadrature.\n\n"
+        + bremsstrahlung.sector_table(results)
+        + f"\n\nWith lindhard `{runs[0]['version']}`, " + "; ".join(summary) + ". Per-run values: "
+        "`validation/experiments/bremsstrahlung_sector_results.json`."
     )
 
 

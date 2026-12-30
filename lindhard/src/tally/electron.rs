@@ -424,6 +424,12 @@ pub struct PhotonSpectrumConfig {
     /// normal, rad (`0` along the normal, `π/2` grazing): the energy carried
     /// out per bin.
     pub polar: Binning,
+    /// Azimuth of the exit direction about the `x` axis, `atan2(z, y)` in rad,
+    /// in `[−π, π)` (the beam's `azimuth_deg` convention: `0` along `+y`,
+    /// `+π` counted as `−π`). Splits the bins of the joint polar-energy
+    /// spectrum; `None` (the default input) integrates over azimuth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azimuth: Option<Binning>,
 }
 
 /// Settings of a [`FullElectronTally`].
@@ -657,6 +663,7 @@ impl FullElectronTally {
                 transport.n_materials(),
                 config.photon.map(|p| p.energy),
                 config.photon.map(|p| p.polar),
+                config.photon.and_then(|p| p.azimuth),
             )
         });
         let thresholds = material_indices
