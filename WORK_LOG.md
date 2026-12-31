@@ -8,8 +8,24 @@ Chronological record of notable decisions and merges.
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #1139**: refactor(python): share input file reading and error mapping
+- **PR #1138**: Reuse voxel palette indices for input diagnostics and ion tuning
+- **PR #1136**: build(site): generate the calculator's offline cache list from its staging list
+- **PR #1135**: refactor(elastic): share ordered row building between plain and corrected solvers
+- **PR #1134**: Validate Al and Ti bremsstrahlung over the measured detector aperture
+- **PR #1133**: feat(validation): Al bremsstrahlung yields at the detector's angle (#566)
+- **PR #1132**: feat: azimuth-binned bremsstrahlung tally and Al yields toward the detector (#566)
+- **Issue #1124** (closed): Share Python input file error handling across the three TOML loaders
+- **Issue #1127** (closed): Reuse voxel palette indices for input diagnostics and ion tuning
+- **Issue #1129** (closed): Use the calculator staging list to generate its offline cache
+- **Issue #1119** (closed): Share ordered elastic-table row building between the plain and corrected solvers
+- **Issue #566** (closed): [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
+
 ### 2026-12-29
 
+- **PR #1128**: feat(photon): opt-in Elwert factor and Al ring-average bremsstrahlung comparison
 - **PR #1016**: feat(electron): opt-in bremsstrahlung channel, Al yield against data
 - **PR #1126**: fix(web): make the simulator reload offline on a clean-URL host (#1125)
 - **PR #1123**: fix(cli): include side escapes in the ion summary energy budget (#1121)
