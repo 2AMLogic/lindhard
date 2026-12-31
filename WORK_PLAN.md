@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-29T21:30:37Z (snapshot; compare against live labels)_
+_Generated: 2026-12-31T03:46:37Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -160,7 +160,7 @@ _None._
 
 `loom:very-important` (one counts per workspace); every stage takes these first.
 
-- **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
+_None._
 
 ## Important
 
@@ -171,6 +171,7 @@ _None._
 - **#162**: Source the PMMA optical ELF (Ritsko 1978) via a legitimate copy; ask operator about CXRO tables *(held)*
 - **#486**: [Epic #33] Digitize the measured points from the srim.org stopping plots (cited, flagged, count-checked) *(held)*
 - **#497**: [Epic #33] Digitize heavy-ion aggregate stopping plots (STOP<Z>xx / STOPxx<Z>) with cross-view dedup *(held)*
+- **#567**: [Photon channel #548] C: characteristic x-rays and Auger electrons from inner-shell ionisation *(held)*
 
 ## Ready
 
@@ -188,14 +189,13 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face
+_None._
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#1106**: Bump Repo Skills 0.29.29 -> 0.31.2 *(held)*
-- **#1128**: feat(photon): opt-in Elwert factor and Al ring-average bremsstrahlung comparison
+_None._
 
 ## Approved (Awaiting Merge)
 
@@ -220,7 +220,7 @@ Issues carrying `loom:curated`.
 - **#557**: Electron depth-dose and interface-enhancement validation against published measurements *(curated)* *(held)*
 - **#561**: [Epic #22] Focused ion beams, part 3: lateral implant and damage profiles, film cut-through fluence, trench comparison *(curated)* *(held)*
 - **#565**: [Epic #22] Focused ion beams, part 2: validate sputter yield against incidence angle for one ion-target pair *(curated)* *(held)*
-- **#566**: [Photon channel #548] B: bremsstrahlung generation in electron runs and emitted photon spectrum by face *(curated)*
+- **#567**: [Photon channel #548] C: characteristic x-rays and Auger electrons from inner-shell ionisation *(curated)* *(held)*
 - **#630**: Epic: lindhard as a comprehensive SRIM/TRIM replacement (feature-parity census and plan) *(curated)*
 - **#633**: [Epic #630] Enter the SRIM book's stopping coefficient and effective-charge tables (double entry) *(curated)* *(held)*
 - **#634**: [Epic #630] Compound stopping: cores-and-bonds and phase corrections and a compound dictionary from the book *(curated)* *(held)*
@@ -230,10 +230,9 @@ Issues carrying `loom:curated`.
 ## Proposed (Architect / Hermit)
 
 - **#1103**: Reuse photon cross sections between flight and collision sampling *(hermit)*
-- **#1119**: Share ordered elastic-table row building between the plain and corrected solvers *(hermit)*
-- **#1124**: Share Python input file error handling across the three TOML loaders *(hermit)*
-- **#1127**: Reuse voxel palette indices for input diagnostics and ion tuning *(hermit)*
-- **#1129**: Use the calculator staging list to generate its offline cache *(hermit)*
+- **#1131**: Remove the mirrored site header template *(hermit)* *(held)*
+- **#1137**: Share per-ion bin normalization between density and energy_density *(hermit)*
+- **#1140**: Share resolver-warning emission and base_dir fallback in the Python bindings *(hermit)*
 
 ## Epics
 
@@ -248,15 +247,15 @@ Issues carrying `loom:curated`.
 | Bucket | Count |
 |------|-------|
 | Operator merge-risk holds | 0 |
-| Very important | 1 |
-| Important | 5 |
+| Very important | 0 |
+| Important | 6 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 11 |
-| PRs awaiting review | 2 |
+| In Progress (`loom:building`) | 0 |
+| Held, no other bucket | 10 |
+| PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 19 |
-| Architect / Hermit proposals | 5 |
+| Architect / Hermit proposals | 4 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 
