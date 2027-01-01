@@ -18,12 +18,13 @@ use lindhard_cli::output::NM;
 use lindhard_cli::publish::publish_electron;
 use lindhard_cli::table_cache::TableCache;
 use numpy::{IntoPyArray, PyArrayMethods};
-use pyo3::exceptions::{PyOSError, PyUserWarning};
+use pyo3::exceptions::PyOSError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use crate::build_id;
 use crate::errors;
+use crate::resolve;
 use crate::result::Histogram;
 
 /// An electron run: the whole input document of an electron `lindhard run`
@@ -123,14 +124,7 @@ impl ElectronRun {
             input.run.threads = threads;
         }
         let resolved = self.resolve(&input)?;
-        for w in &resolved.warnings {
-            PyErr::warn(
-                py,
-                &py.get_type::<PyUserWarning>(),
-                &std::ffi::CString::new(w.as_str()).unwrap_or_default(),
-                1,
-            )?;
-        }
+        resolve::warn_all(py, &resolved.warnings)?;
         let cache = match table_cache {
             None => None,
             Some(dir) => {
@@ -195,10 +189,7 @@ impl ElectronRun {
     }
 
     fn resolve(&self, input: &ElectronInput) -> PyResult<ResolvedElectron> {
-        let base = self
-            .base_dir
-            .as_deref()
-            .unwrap_or_else(|| std::path::Path::new("."));
+        let base = resolve::base_dir(self.base_dir.as_deref());
         input.resolve_in(base).map_err(errors::input)
     }
 }

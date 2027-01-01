@@ -13,6 +13,7 @@ mod dynamic_result;
 mod electron;
 mod errors;
 mod exposure;
+mod resolve;
 mod result;
 mod run;
 mod spec;

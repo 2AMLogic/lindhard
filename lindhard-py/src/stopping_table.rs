@@ -9,7 +9,7 @@ use pyo3::exceptions::PyOSError;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
-use crate::errors;
+use crate::{errors, resolve};
 
 /// A batch of ion stopping tables, in the TOML schema of `lindhard stopping-table`.
 #[pyclass(module = "lindhard")]
@@ -51,7 +51,7 @@ impl StoppingTable {
     /// Compute all pairs with the GIL released. A grid, input or model error
     /// raises `InputError`; model advisories are issued as `UserWarning`.
     fn run(&self, py: Python<'_>) -> PyResult<StoppingTableResult> {
-        let base = self.base_dir.as_deref().unwrap_or(Path::new("."));
+        let base = resolve::base_dir(self.base_dir.as_deref());
         let tables = py
             .detach(|| stopping_table::compute(&self.input, base))
             .map_err(|e| errors::input(format!("{e:#}")))?;

@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 import lindhard as lh
@@ -505,6 +506,28 @@ def test_write_to_a_file_path_fails(res1, tmp_path):
 def origins(res):
     return [m[t]["source"] for m in res.summary()["physics"]["materials"]
             for t in ("elastic_table", "inelastic_table")]
+
+
+def test_resolver_warnings_precede_table_cache(case, tmp_path, monkeypatch):
+    monkeypatch.chdir(case.parent)
+    # Both ends of the grid miss part of the energy range.
+    text = case.read_text().replace(
+        "min_energy_ev = 10.0", "min_energy_ev = 100.0\nmax_energy_ev = 1000.0"
+    )
+    run = lh.ElectronRun.from_toml(text)
+    expected = run.validate()
+    assert len(expected) == 2
+    with pytest.warns(UserWarning) as caught:
+        run.run(histories=1)
+    assert [str(w.message) for w in caught] == expected
+
+    cache = tmp_path / "tables"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        with pytest.raises(UserWarning) as exc:
+            run.run(histories=1, table_cache=cache)
+    assert str(exc.value) == expected[0]
+    assert not cache.exists()
 
 
 def test_table_cache(case, res1, tmp_path):
