@@ -210,11 +210,20 @@ pub struct AtomPhotonData {
 }
 
 impl AtomPhotonData {
+    /// The three cross sections at `energy_ev`, barns per atom:
+    /// `[photoelectric, incoherent, coherent]`.
+    pub(super) fn cross_sections_barns(&self, energy_ev: f64) -> [f64; 3] {
+        [
+            self.photoelectric.eval(energy_ev),
+            self.incoherent.eval(energy_ev),
+            self.coherent.eval(energy_ev),
+        ]
+    }
+
     /// Sum of the three cross sections at `energy_ev`, barns per atom.
     pub fn total_barns(&self, energy_ev: f64) -> f64 {
-        self.photoelectric.eval(energy_ev)
-            + self.incoherent.eval(energy_ev)
-            + self.coherent.eval(energy_ev)
+        let [photoelectric, incoherent, coherent] = self.cross_sections_barns(energy_ev);
+        photoelectric + incoherent + coherent
     }
 }
 

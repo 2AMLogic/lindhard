@@ -44,6 +44,50 @@ fn committed_table_reproduces_the_xcom_totals() {
     }
 }
 
+/// The material queries are the sums over the elements of number density
+/// times the atomic cross section, in component order, converted from barns
+/// once at the end: to the last bit, on an absorption edge, a hair below it,
+/// between table points and at the ends of the table.
+#[test]
+fn material_queries_are_the_element_sums_of_the_table_curves() {
+    let table = PhotonTable::standard();
+    let mix = Material::from_atom_fractions(
+        &[(29, 0.45), (30, 0.15), (8, 0.25), (13, 0.15)],
+        Some(6200.0),
+    )
+    .unwrap();
+    let stack = Stack::new(vec![(mix.clone(), 1.0e-5)], None).unwrap();
+    let tr = PhotonTransport::new(&stack, &table).unwrap();
+    for e in [1.0e3, 8.978_999e3, 8.979e3, 1.234_567_8e4, 1.37e5, 1.0e6] {
+        let (mut per_process, mut total) = ([0.0; 3], 0.0);
+        for c in mix.components() {
+            let n = mix.number_density_of(c.z()).unwrap();
+            let atom = table.atom(c.z()).unwrap();
+            let barns =
+                [&atom.photoelectric, &atom.incoherent, &atom.coherent].map(|curve| curve.eval(e));
+            let atom_total = barns[0] + barns[1] + barns[2];
+            assert_eq!(atom.total_barns(e), atom_total, "Z = {}, E = {e} eV", c.z());
+            for (sum, b) in per_process.iter_mut().zip(barns) {
+                *sum += n * b;
+            }
+            total += n * atom_total;
+        }
+        assert_eq!(
+            tr.macroscopic_cross_sections(0, e),
+            per_process.map(|s| s * 1.0e-28),
+            "E = {e} eV"
+        );
+        assert_eq!(
+            tr.attenuation_coefficient(0, e),
+            total * 1.0e-28,
+            "E = {e} eV"
+        );
+    }
+    // The Cu K edge is resolved: at the edge energy the upper value applies.
+    let photoelectric = |e| tr.macroscopic_cross_sections(0, e)[0];
+    assert!(photoelectric(8.979e3) > 3.0 * photoelectric(8.978_999e3));
+}
+
 /// Narrow beam through a slab of `mu t = 1`: the uncollided fraction leaving
 /// the back face is `exp(-mu t)`, with `mu` from the XCOM totals.
 fn narrow_beam(z: u8, rho: f64, e: f64, xcom_mu_rho_cm2_g: f64, a_gmol: f64, seed: u64) {
