@@ -270,13 +270,17 @@ pub(crate) fn csv_field(s: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Per-ion, per-nm density of a histogram bin.
+/// Per-ion, per-nm density of a histogram bin: the count form of
+/// [`energy_density`], which holds the normalization both share.
 pub fn density(count: u64, histories: u64, width_nm: f64) -> f64 {
-    count as f64 / (histories.max(1) as f64 * width_nm)
+    energy_density(count as f64, histories, width_nm)
 }
 
-/// Per-ion, per-nm density of the energy `sum_ev` (summed over all
-/// histories) in a depth bin.
+/// Per-ion, per-nm density of a weighted bin total `sum_ev` (summed over all
+/// histories) in a bin `width_nm` wide: the total divided by the number of
+/// histories times the bin width. The result carries the total's unit per ion
+/// per nm, so an energy in eV deposited in a depth bin gives eV per ion per
+/// nm. A run with no histories is normalized as one.
 pub fn energy_density(sum_ev: f64, histories: u64, width_nm: f64) -> f64 {
     sum_ev / (histories.max(1) as f64 * width_nm)
 }
@@ -310,6 +314,73 @@ pub(crate) fn hist_rows(
     )
     .unwrap();
     writeln!(out, "{prefix}{:?},inf,{},", b.hi / unit * scale, h.overflow).unwrap();
+}
+
+#[cfg(test)]
+mod density_tests {
+    use super::{density, energy_density};
+
+    /// The count normalization written out in full: the count is cast to
+    /// `f64` first, then divided by the clamped history count times the bin
+    /// width.
+    fn count_reference(count: u64, histories: u64, width_nm: f64) -> f64 {
+        count as f64 / (histories.max(1) as f64 * width_nm)
+    }
+
+    const COUNTS: [u64; 7] = [0, 1, 7, 1_000_003, (1 << 53) + 1, u64::MAX - 1, u64::MAX];
+    const HISTORIES: [u64; 6] = [0, 1, 3, 1_000, (1 << 53) + 1, u64::MAX];
+    const WIDTHS_NM: [f64; 6] = [0.1, 0.25, 1.0 / 3.0, 1.0, 2.5, 1e-3];
+
+    #[test]
+    fn count_and_energy_columns_share_one_normalization() {
+        for count in COUNTS {
+            for histories in HISTORIES {
+                for width_nm in WIDTHS_NM {
+                    let d = density(count, histories, width_nm);
+                    let case = format!("count {count}, histories {histories}, width {width_nm}");
+                    assert_eq!(
+                        d.to_bits(),
+                        energy_density(count as f64, histories, width_nm).to_bits(),
+                        "{case}"
+                    );
+                    assert_eq!(
+                        d.to_bits(),
+                        count_reference(count, histories, width_nm).to_bits(),
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zero_histories_normalize_as_one() {
+        for width_nm in WIDTHS_NM {
+            for count in COUNTS {
+                assert_eq!(
+                    density(count, 0, width_nm).to_bits(),
+                    density(count, 1, width_nm).to_bits()
+                );
+            }
+            for sum_ev in [0.0, 12.5, 1e9] {
+                assert_eq!(
+                    energy_density(sum_ev, 0, width_nm).to_bits(),
+                    energy_density(sum_ev, 1, width_nm).to_bits()
+                );
+            }
+        }
+        assert_eq!(density(6, 0, 0.5), 12.0);
+        assert_eq!(energy_density(6.0, 0, 0.5), 12.0);
+    }
+
+    #[test]
+    fn known_values() {
+        assert_eq!(density(6, 3, 0.5), 4.0);
+        assert_eq!(energy_density(7.5, 3, 0.5), 5.0);
+        // A count above 2^53 rounds in the cast, before the division.
+        assert_eq!(density(u64::MAX, 1, 1.0), 18_446_744_073_709_551_616.0);
+        assert_eq!(density(u64::MAX, 4, 0.25), 18_446_744_073_709_551_616.0);
+    }
 }
 
 #[cfg(test)]
