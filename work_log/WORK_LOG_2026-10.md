@@ -2,6 +2,26 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-31
+
+- **Issue #512** (closed): [Epic #22] Run the Sb-in-Si high-fluence profile comparison against the stored Titze et al. SIMS data (criterion b)
+- **PR #520**: validation: compare the fluence-dependent engine with the Sb-in-Si implant profile
+- **Issue #513** (closed): [Epic #12] Step 22: impact-parameter-dependent electronic stopping (Oen–Robinson local term), calibrated per ion/crystal from primary sources
+- **PR #517**: test: record channeled vs random electronic loss for B in Si
+- **Issue #514** (closed): [Epic #12] Step 23: amorphous overlayers (native / screen oxide) over a crystalline substrate with exact interface handling
+- **PR #518**: test: check crystal interface identity and per-layer bookkeeping in mixed targets
+- **PR #510**: feat: add live counters, trajectory view and ion cap to the simulator Run view
+- **PR #506**: feat(wasm): simulator page with layered-target setup, TOML round-trip and worker run
+
+### 2026-10-30
+
+- **Issue #498** (closed): [Epic #33] Digitize compound-target stopping plots (water, polystyrene, hydrocarbons, polymers)
+- **PR #508**: data(stopping): count-check report and hand check for the srim.org compound figures
+- **Issue #496** (closed): [Epic #33] Digitize per-pair stopping plots for Li and heavier ions
+- **PR #509**: data(stopping): per-plot count check for the Li per-pair plots
+- **Issue #495** (closed): [Epic #33] Digitize measured projected-range plots (B, P, As in Si; He in air)
+- **PR #507**: data(ranges): count-check report and hand check for the srim.org range figures
+
 ### 2026-10-29
 
 - **Issue #479** (closed): lindhard-wasm: Simulation session for the full engine (layered compound targets, chunked runs, IonReport and trajectories as JSON)

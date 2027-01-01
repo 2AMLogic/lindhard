@@ -4,9 +4,19 @@ Chronological record of notable decisions and merges.
 
 ## Archives
 
+- [2026-11](work_log/WORK_LOG_2026-11.md)
 - [2026-10](work_log/WORK_LOG_2026-10.md)
 
 ## Entries
+
+### 2027-01-01
+
+- **PR #1145**: refactor(photon): reuse cross sections between the flight and the collision draw
+- **PR #1144**: refactor(cli): share per-ion bin normalization between density and energy_density
+- **PR #1143**: Share resolver warnings and base directory fallback in the Python bindings
+- **Issue #1103** (closed): Reuse photon cross sections between flight and collision sampling
+- **Issue #1137** (closed): Share per-ion bin normalization between density and energy_density
+- **Issue #1140** (closed): Share resolver-warning emission and base_dir fallback in the Python bindings
 
 ### 2026-12-30
 
@@ -647,31 +657,6 @@ Chronological record of notable decisions and merges.
 - **Issue #522** (closed): lindhard.org: public demo site (landing, in-browser WASM calculator, gallery, validation) on Cloudflare Pages
 - **PR #523**: feat(site): Cloudflare Pages build script, CI job and validation/status/about pages
 - **PR #524**: chore(deps): bump sha2 from 0.11.0 to 0.11.1 in the cargo-minor-patch group across 1 directory
-
-### 2026-11-01
-
-- **PR #519**: feat: add live distribution plots and CSV/JSON/PNG exports to the simulator Run view
-- **PR #521**: Bump Repo Skills 0.24.7 -> 0.25.1
-
-### 2026-10-31
-
-- **Issue #512** (closed): [Epic #22] Run the Sb-in-Si high-fluence profile comparison against the stored Titze et al. SIMS data (criterion b)
-- **PR #520**: validation: compare the fluence-dependent engine with the Sb-in-Si implant profile
-- **Issue #513** (closed): [Epic #12] Step 22: impact-parameter-dependent electronic stopping (Oen–Robinson local term), calibrated per ion/crystal from primary sources
-- **PR #517**: test: record channeled vs random electronic loss for B in Si
-- **Issue #514** (closed): [Epic #12] Step 23: amorphous overlayers (native / screen oxide) over a crystalline substrate with exact interface handling
-- **PR #518**: test: check crystal interface identity and per-layer bookkeeping in mixed targets
-- **PR #510**: feat: add live counters, trajectory view and ion cap to the simulator Run view
-- **PR #506**: feat(wasm): simulator page with layered-target setup, TOML round-trip and worker run
-
-### 2026-10-30
-
-- **Issue #498** (closed): [Epic #33] Digitize compound-target stopping plots (water, polystyrene, hydrocarbons, polymers)
-- **PR #508**: data(stopping): count-check report and hand check for the srim.org compound figures
-- **Issue #496** (closed): [Epic #33] Digitize per-pair stopping plots for Li and heavier ions
-- **PR #509**: data(stopping): per-plot count check for the Li per-pair plots
-- **Issue #495** (closed): [Epic #33] Digitize measured projected-range plots (B, P, As in Si; He in air)
-- **PR #507**: data(ranges): count-check report and hand check for the srim.org range figures
 
 ## 2026-10-07
 
