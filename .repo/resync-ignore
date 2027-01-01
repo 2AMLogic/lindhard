@@ -1,0 +1,10 @@
+# Temporary consumer fixes for the Repo Skills v0.31.2 bump (lindhard#1106).
+# Remove each pin when the corresponding fix ships in a reviewed upstream
+# 2AMLogic/repo release, then rerun the installer/resync and the safety tests.
+.claude/skills/repo/references/update-tools-update.md
+.agents/skills/repo/references/update-tools-update.md
+.claude/skills/repo/references/update-tools-landing.md
+.agents/skills/repo/references/update-tools-landing.md
+.claude/skills/repo/hooks/session-start-handoff.sh
+.claude/commands/repo/update-tools.md
+.agents/skills/repo-update-tools/SKILL.md

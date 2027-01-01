@@ -172,6 +172,8 @@ jobs:
         run: python3 .github/scripts/test_check_wasm_bindgen_pin.py
       - name: workspace version helper unit tests
         run: python3 .github/scripts/test_workspace_version.py
+      - name: Repo Skills checkout, index, and handoff safety
+        run: python3 .github/scripts/test_repo_skills_safety.py
 
   figures:
     name: Validation figures match the committed results

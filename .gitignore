@@ -136,3 +136,7 @@ lindhard-py/python/**/*.dylib
 
 # Combined site built by scripts/deploy-site.sh.
 /site/dist/
+
+# Repo Skills handoff note: local-only session state, never committed. The
+# Antigravity /repo:handoff preflight stops without this rule (repo#1602).
+.claude/handoff.md
