@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "file": "fixture.gds",
+  "provenance": {
+    "klt_version": "0.10.15",
+    "klt_git_commit": "1b91a1d15f443eec46f0f42506c2b3ff4dcd9fcf",
+    "klt_reinstall_spec": "klayout-tools==0.10.15",
+    "klayout_version": "0.30.14",
+    "pdk": null,
+    "deck": null,
+    "input": {
+      "content_hash": "sha256:858a6285fcc8ee00d38912955845a44e49e69b5f4926ae6eff30182672ea6d94",
+      "role": "layout"
+    }
+  },
+  "dbu_um": 0.001,
+  "top_cell": "TOP",
+  "geometry_digest": null,
+  "bbox_um": {
+    "left": 0.0,
+    "bottom": 0.0,
+    "right": 3.0,
+    "top": 3.0,
+    "width": 3.0,
+    "height": 3.0
+  },
+  "total": {
+    "area_um2": 11.0,
+    "density": 1.2222222222222223,
+    "merged_area_um2": 10.0,
+    "merged_density": 1.1111111111111112,
+    "polygon_count": 6,
+    "vertex_count": 24,
+    "flattened_polygon_count": 6,
+    "flattened_vertex_count": 24
+  },
+  "layers": [
+    {
+      "layer": 1,
+      "datatype": 0,
+      "name": null,
+      "area_um2": 3.0,
+      "density": 0.3333333333333333,
+      "merged_area_um2": 2.0,
+      "merged_density": 0.2222222222222222,
+      "polygon_count": 2,
+      "vertex_count": 8,
+      "flattened_polygon_count": 2,
+      "flattened_vertex_count": 8,
+      "annotation": false
+    },
+    {
+      "layer": 1,
+      "datatype": 1,
+      "name": null,
+      "area_um2": 8.0,
+      "density": 0.8888888888888888,
+      "merged_area_um2": 8.0,
+      "merged_density": 0.8888888888888888,
+      "polygon_count": 4,
+      "vertex_count": 16,
+      "flattened_polygon_count": 4,
+      "flattened_vertex_count": 16,
+      "annotation": false
+    }
+  ],
+  "density_windows": null
+}

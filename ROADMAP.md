@@ -12,7 +12,8 @@ analytic, code-to-code and published-measurement checks of
 [`docs/validation.md`](docs/validation.md), with deviations reported and not
 hidden.
 
-Photon-channel status updated 2026-12-30 for #566. The other areas follow
+Photon-channel status updated 2026-12-30 for #566, layout-import status
+2027-01-01 for #434. The other areas follow
 the 2026-12-21 snapshot at `8e129b45` and subsequent release notes.
 Results of record are in
 [`docs/validation.md`](docs/validation.md), data sources in
@@ -50,7 +51,7 @@ or an operator ruling, not on agent work.
 | M1 electron engine (#11) | Mott elastic, Penn inelastic, secondaries, insulator losses, tallies, PSF fit, exposure, CLI `[electron]` | Backscatter gate #148 and resist-PSF gate #151; #557, #546, #111, #162; elastic reference gate is a recorded failure (#902) |
 | M2 crystalline implant (#12) | Phase 1 lattice and Phase 2 engine steps (local stopping #513, overlayers #514) | Low-dose SIMS validation #515, then #516; #251. Phase 3 (dose effects) has no issues filed |
 | M3 dynamic composition (#22) | 1-D and 2-D dynamic engines; Cu-Ni and Sb-in-Si comparisons run | Both success criteria unmet and restated (#998); focused-ion-beam validation #565, #561 |
-| 2D/3D geometry (#25) | Voxel, mesh and CSG geometry; voxel tallies; `[[target.solids]]` input ([`docs/cli.md`](docs/cli.md)) | Layout cross-section import #434; #121 |
+| 2D/3D geometry (#25) | Voxel, mesh and CSG geometry; voxel tallies; `[[target.solids]]` input ([`docs/cli.md`](docs/cli.md)); layout cross-section import (`lindhard import-layout`, #434, [guide](book/src/guide/layout-import.md)) | #121 |
 | Bindings (#28, closed) | Python package; WASM sessions and simulator, crystal targets included | Real-browser checks #469, #709; the page runs `[electron]` and `[dynamic]` input files ([`lindhard-wasm/README.md`](lindhard-wasm/README.md)) |
 | SRIM/TRIM parity (#630) | `stopping = "srim"` loader, gas targets, depth profiles, quick damage mode, spectrum primaries, `stopping-table`, `import-trim`, `export-srim` | Book tables #633, #658; compounds #634; straggling beyond Bohr #638 |
 | Stopping-data library (#33, closed) | Loader, residual report, first primary-paper datasets | #497, #486, #503, #723; explorer #487 |
@@ -92,9 +93,6 @@ Each of these follows one named item.
 - **M2 Phase 3, dose effects**: damage accumulation with dechanneling, an
   amorphization threshold, and dose-dependent SIMS validation with calibrated
   parameter sets. Listed in #12 as blocked by Phase 2; no issues are filed.
-- **Layout cross-section import (#434)**: needs a `klayout-tools` export of
-  per-layer merged polygons as coordinates. The pinned release and the latest
-  one checked do not offer it.
 - **Stopping-data explorer in the book (#487)**: after the digitized
   compilation (#497, #486).
 - **More wheel platforms**: musllinux and Windows arm64 are not covered
@@ -124,7 +122,6 @@ Each of these follows one named item.
 | A sourced high-l phase-shift method | #111 |
 | A quiet machine; an operator-run build measurement | #76; #360 |
 | A person checking the simulator in a real browser | #469, #709, then #467 |
-| An upstream `klayout-tools` polygon export | #434 |
 
 ## Not planned
 

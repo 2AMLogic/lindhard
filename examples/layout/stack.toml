@@ -1,0 +1,40 @@
+# Process stack of the layout import example: the films of the target, front
+# surface first. Together with a window of fixture.gds it describes silicon
+# with an oxide-filled isolation trench under a thin screen oxide.
+#
+# Import and run (docs/cli.md, "Import: `lindhard import-layout`"):
+#   lindhard import-layout examples/layout/fixture.gds \
+#     --stack examples/layout/stack.toml --region 1.5,0.5,2.5,1.5 \
+#     --base examples/layout/b_5keV_base.toml --out out/layout.toml \
+#     --klt "uvx --from klayout-tools==$(cat tools/klayout-tools.pin) klt"
+#   lindhard run out/layout.toml --out out/layout
+#
+# Thicknesses are in nm. A material is a key of [materials] in the base run
+# description, or an element symbol.
+
+# ANCHOR: stack (the book includes the lines from here on)
+# Layers of the layout that this cross-section leaves out on purpose. A layer
+# with geometry in the window that is neither mapped below nor listed here
+# is an error.
+ignore = [[1, 1]]
+
+# A 5 nm screen oxide: no `layer`, so a blanket film over the whole window.
+[[stack]]
+material = "SiO2"
+thickness_nm = 5.0
+
+# The top 60 nm of the silicon. rule = "etch": the silicon is removed where
+# 1/0 is drawn, and `fill` is what the trench is refilled with. (rule =
+# "mask" is the opposite: the material stays where the layer is drawn.)
+[[stack]]
+layer = [1, 0]
+rule = "etch"
+material = "Si"
+fill = "SiO2"
+thickness_nm = 60.0
+
+# The rest of the silicon.
+[[stack]]
+material = "Si"
+thickness_nm = 500.0
+# ANCHOR_END: stack

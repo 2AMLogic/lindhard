@@ -25,6 +25,17 @@ walks through three of them with figures.
 export formats (`example.csv`, `example.vtk`); see the book's
 [Voxel tallies](../book/src/guide/voxel-tallies.md) page.
 
+[`layout/`](layout/) holds the inputs of `lindhard import-layout`, not of
+`run`: a small layout (`fixture.gds`, written by `klt draw` from
+`fixture.json`), a process stack (`stack.toml`) and a base run description
+without a target (`b_5keV_base.toml`). The import builds a `[[target.solids]]`
+target from a window of the layout (silicon with an oxide-filled trench under
+a screen oxide) and writes a complete input; the commands are at the top of
+`stack.toml`, and the book's
+[Layout cross-section import](../book/src/guide/layout-import.md) page
+explains them. The layout is read by the pinned `klayout-tools`
+(`../tools/klayout-tools.pin`).
+
 ```sh
 cargo run -p lindhard-cli -- check examples/b_5keV_si.toml
 cargo run --release -p lindhard-cli -- run examples/b_5keV_si.toml --out out/b_5keV_si

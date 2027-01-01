@@ -1,0 +1,40 @@
+# Base run description of the layout import example: 5 keV boron, and
+# everything else a run needs except the target, which `lindhard
+# import-layout` builds from fixture.gds and stack.toml (see stack.toml for
+# the commands). This file alone is not a valid input: it has no [target].
+#
+# Schema: docs/cli.md. Energies are in eV, lengths in nm, angles in degrees.
+# The E_d and E_s values are illustrative model parameters, not
+# recommendations.
+
+[beam]
+ion = "B"
+energy_ev = 5000.0
+tilt_deg = 7.0
+
+# 2.2 g/cm^3 is the usual handbook density of vitreous (amorphous) silica.
+[materials.SiO2]
+density_g_cm3 = 2.2
+elements = [
+  { symbol = "Si", atom_fraction = 1.0 },
+  { symbol = "O", atom_fraction = 2.0, e_d_ev = 20.0, e_s_ev = 2.0 },
+]
+
+[physics]
+potential = "zbl"
+stopping = "lindhard-scharff"
+free_path = "constant"
+primary_cutoff_ev = 5.0
+recoil_cutoff_ev = 2.0
+
+# Applies to Si in the oxide and in the silicon (illustrative value).
+[physics.energies.Si]
+e_d_ev = 15.0
+
+[run]
+ions = 2000
+seed = 1
+
+[tally]
+depth_bin_nm = 1.0
+depth_bins = 150

@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "file": "fixture.gds",
+  "dbu_um": 0.001,
+  "top_cell": "TOP",
+  "region_um": [
+    0.5,
+    0.0,
+    1.5,
+    0.5
+  ],
+  "max_polygons": 0,
+  "max_vertices": 0,
+  "truncated": false,
+  "layers": [
+    {
+      "layer": 1,
+      "datatype": 0,
+      "merged_area_um2": 0.5,
+      "polygon_count": 1,
+      "vertex_count": 4,
+      "polygons": [
+        {
+          "hull_um": [
+            [
+              0.5,
+              0.0
+            ],
+            [
+              0.5,
+              0.5
+            ],
+            [
+              1.5,
+              0.5
+            ],
+            [
+              1.5,
+              0.0
+            ]
+          ],
+          "holes_um": []
+        }
+      ]
+    },
+    {
+      "layer": 1,
+      "datatype": 1,
+      "merged_area_um2": 0.5,
+      "polygon_count": 1,
+      "vertex_count": 4,
+      "polygons": [
+        {
+          "hull_um": [
+            [
+              0.5,
+              0.0
+            ],
+            [
+              0.5,
+              0.5
+            ],
+            [
+              1.5,
+              0.5
+            ],
+            [
+              1.5,
+              0.0
+            ]
+          ],
+          "holes_um": []
+        }
+      ]
+    }
+  ]
+}
