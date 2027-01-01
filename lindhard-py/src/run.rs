@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use lindhard::input::{CrystalSpec, Input, Resolved, RunSpec, StoppingSpec};
-use pyo3::exceptions::PyUserWarning;
 use pyo3::prelude::*;
 
 use crate::dynamic_result::DynamicRunResult;
 use crate::errors;
+use crate::resolve;
 use crate::result::RunResult;
 use crate::spec::{Beam, Crystal, Material, Physics, Tally, Target};
 
@@ -326,22 +326,12 @@ impl Run {
             input.run.threads = threads;
         }
         let resolved = self.resolve(&input)?;
-        for w in &resolved.warnings {
-            PyErr::warn(
-                py,
-                &py.get_type::<PyUserWarning>(),
-                &std::ffi::CString::new(w.as_str()).unwrap_or_default(),
-                1,
-            )?;
-        }
+        resolve::warn_all(py, &resolved.warnings)?;
         Ok((input, resolved))
     }
 
     fn resolve(&self, input: &Input) -> PyResult<Resolved> {
-        let base = self
-            .base_dir
-            .as_deref()
-            .unwrap_or_else(|| std::path::Path::new("."));
+        let base = resolve::base_dir(self.base_dir.as_deref());
         input.resolve_in(base).map_err(errors::input)
     }
 }
