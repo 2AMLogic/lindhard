@@ -277,9 +277,10 @@ impl PhotonMaterials {
     fn macroscopic_cross_sections(&self, index: usize, energy_ev: f64) -> [f64; 3] {
         let mut s = [0.0; 3];
         for (n, a) in self.materials[index].queried() {
-            s[0] += n * a.photoelectric.eval(energy_ev);
-            s[1] += n * a.incoherent.eval(energy_ev);
-            s[2] += n * a.coherent.eval(energy_ev);
+            let [pe, inc, coh] = a.cross_sections_barns(energy_ev);
+            s[0] += n * pe;
+            s[1] += n * inc;
+            s[2] += n * coh;
         }
         s.map(|v| v * BARN_M2)
     }
@@ -368,7 +369,8 @@ impl PhotonMaterials {
                 return PhotonOutcome::Absorbed { deposits };
             }
             let mat = &self.materials[geometry.material_index(region)];
-            let s = -(1.0 - uniform(rng)).ln() / mat.sigma_total(e);
+            let sigma_total = mat.sigma_total(e);
+            let s = -(1.0 - uniform(rng)).ln() / sigma_total;
             match geometry.flight(region, pos, dir, s) {
                 Flight::Event(exit) => match exit.outcome {
                     ExitOutcome::Enter { region: r, pos: p } => {
@@ -401,7 +403,7 @@ impl PhotonMaterials {
                         pos[2] + s * dir[2],
                     ];
                     collision(region, pos, dir, e);
-                    match self.interact(mat, e, rng) {
+                    match self.interact(mat, sigma_total, e, rng) {
                         Interaction::Photoelectric => {
                             if let Some(t) = tally.as_deref_mut() {
                                 t.photoelectric_ev[region] += e;
@@ -440,27 +442,35 @@ impl PhotonMaterials {
         }
     }
 
-    /// Choose the element, then the process, of an interaction at `e`.
+    /// Choose the element, then the process, of an interaction at `e` in
+    /// `mat`. `sigma_total` must be `mat.sigma_total(e)`: the flight that
+    /// ended here was drawn from it, so it is passed in, not evaluated again.
     fn interact<R: Rng + ?Sized>(
         &self,
         mat: &MaterialPhotonData,
+        sigma_total: f64,
         e: f64,
         rng: &mut R,
     ) -> Interaction {
-        let total = mat.sigma_total(e) / BARN_M2;
-        let target = uniform(rng) * total;
+        debug_assert_eq!(sigma_total.to_bits(), mat.sigma_total(e).to_bits());
+        let target = uniform(rng) * (sigma_total / BARN_M2);
+        // The scan stops at the first element whose cumulative weight passes
+        // the target, or at the last one if rounding lets none pass. Either
+        // way the chosen element is the one evaluated last, and the cross
+        // sections evaluated for its weight also decide the process.
         let mut acc = 0.0;
-        let mut chosen = mat.elements.len() - 1;
-        for (i, (n, a)) in mat.elements.iter().enumerate() {
-            acc += n * a.total_barns(e);
+        let mut chosen = None;
+        for (n, a) in &mat.elements {
+            let [pe, inc, coh] = a.cross_sections_barns(e);
+            let total = pe + inc + coh;
+            acc += n * total;
+            chosen = Some((a, pe, inc, total));
             if target < acc {
-                chosen = i;
                 break;
             }
         }
-        let atom = &mat.elements[chosen].1;
-        let (pe, inc) = (atom.photoelectric.eval(e), atom.incoherent.eval(e));
-        let u = uniform(rng) * atom.total_barns(e);
+        let (atom, pe, inc, total) = chosen.expect("a material that fills a region has an element");
+        let u = uniform(rng) * total;
         if u < pe {
             Interaction::Photoelectric
         } else if u < pe + inc {
@@ -585,8 +595,102 @@ impl<'a> PhotonTransport<'a> {
     }
 }
 
+#[derive(Debug, PartialEq)]
 enum Interaction {
     Photoelectric,
     Incoherent { cos_t: f64, e_out: f64 },
     Coherent { cos_t: f64 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Stack;
+    use crate::material::Material;
+    use crate::rng::stream;
+
+    /// The collision draw written out from the curves with nothing reused:
+    /// the element by its weight `n σ` against the material's total, then
+    /// the process by its cross section against that element's total.
+    fn direct_interaction<R: Rng + ?Sized>(
+        materials: &PhotonMaterials,
+        mat: &MaterialPhotonData,
+        e: f64,
+        rng: &mut R,
+    ) -> Interaction {
+        let sigma = |a: &AtomPhotonData| {
+            a.photoelectric.eval(e) + a.incoherent.eval(e) + a.coherent.eval(e)
+        };
+        let weights: Vec<f64> = mat.elements.iter().map(|(n, a)| n * sigma(a)).collect();
+        let target = uniform(rng) * (weights.iter().sum::<f64>() * BARN_M2 / BARN_M2);
+        let mut acc = 0.0;
+        let passed = weights.iter().position(|w| {
+            acc += w;
+            target < acc
+        });
+        let atom = &mat.elements[passed.unwrap_or(weights.len() - 1)].1;
+        let u = uniform(rng) * sigma(atom);
+        if u < atom.photoelectric.eval(e) {
+            Interaction::Photoelectric
+        } else if u < atom.photoelectric.eval(e) + atom.incoherent.eval(e) {
+            let (cos_t, e_out) = sample_incoherent(rng, e, atom.z, &atom.scattering_function);
+            Interaction::Incoherent { cos_t, e_out }
+        } else {
+            let sampler = materials.coherent[usize::from(atom.z)].as_ref().unwrap();
+            Interaction::Coherent {
+                cos_t: sampler.sample_cos(rng, e),
+            }
+        }
+    }
+
+    #[test]
+    fn collision_draw_reusing_cross_sections_matches_direct_evaluation() {
+        let mix = |fractions: &[(u8, f64)], rho_kg_m3: f64| {
+            Material::from_atom_fractions(fractions, Some(rho_kg_m3)).unwrap()
+        };
+        let stack = Stack::new(
+            vec![
+                (
+                    mix(&[(29, 0.45), (30, 0.15), (8, 0.25), (13, 0.15)], 6200.0),
+                    1.0e-5,
+                ),
+                (mix(&[(82, 0.2), (14, 0.25), (8, 0.55)], 4800.0), 1.0e-5),
+            ],
+            None,
+        )
+        .unwrap();
+        let materials = PhotonMaterials::new(&stack, &PhotonTable::standard()).unwrap();
+        // The ends of the table, the K edges of Cu and Pb, a hair below the
+        // Cu edge, and energies between table points.
+        let energies = [
+            1.0e3,
+            8.978_999e3,
+            8.979e3,
+            1.234_567_8e4,
+            8.8e4,
+            1.37e5,
+            6.617e5,
+            1.0e6,
+        ];
+        let mut seen = [0u32; 3];
+        for (seed, mat) in (1103..).zip(&materials.materials) {
+            for (k, e) in (0u64..).zip(energies) {
+                for i in 0..2_000 {
+                    let mut rng = stream(seed, (k << 32) | i);
+                    let mut direct_rng = rng.clone();
+                    let got = materials.interact(mat, mat.sigma_total(e), e, &mut rng);
+                    let direct = direct_interaction(&materials, mat, e, &mut direct_rng);
+                    assert_eq!(got, direct, "E = {e} eV, history {i}");
+                    // Both took the same number of draws.
+                    assert_eq!(rng.next_u64(), direct_rng.next_u64());
+                    seen[match got {
+                        Interaction::Photoelectric => 0,
+                        Interaction::Incoherent { .. } => 1,
+                        Interaction::Coherent { .. } => 2,
+                    }] += 1;
+                }
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 500), "{seen:?}");
+    }
 }
