@@ -149,7 +149,7 @@ other open issue waits on one of these.
 - Descriptions of downstream applications (`CLAUDE.md`).
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-31T23:48:23Z (snapshot; compare against live labels)_
+_Generated: 2027-01-01T16:26:50Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -230,10 +230,7 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-- **#1103**: Reuse photon cross sections between flight and collision sampling *(hermit)*
 - **#1131**: Remove the mirrored site header template *(hermit)* *(held)*
-- **#1137**: Share per-ion bin normalization between density and energy_density *(hermit)*
-- **#1140**: Share resolver-warning emission and base_dir fallback in the Python bindings *(hermit)*
 
 ## Epics
 
@@ -256,7 +253,7 @@ Issues carrying `loom:curated`.
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 19 |
-| Architect / Hermit proposals | 4 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 5 |
 <!-- guide:plan-body:end -->
 
