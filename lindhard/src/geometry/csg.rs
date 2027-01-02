@@ -13,14 +13,11 @@
 //!
 //! # Ownership rules
 //!
-//! These are the rules of the triangle-mesh target, adopted verbatim (see the
-//! [`mesh`](super::mesh) module docs), so that a CSG solid, the same solid as
-//! a mesh and the same solid as a [`VoxelGrid`](super::VoxelGrid) agree on
-//! every shared face. The implementation is shared too, in the geometry
-//! module's private `ownership` module: this module owns only what depends on
-//! the CSG representation, which is how a flight becomes a sorted list of
-//! span ends (below) and which end of a cluster carries the normal of an
-//! escape.
+//! CSG and [triangle meshes](super::mesh) share the overlap priority,
+//! tolerance, point offset and crossing walk in the private `ownership`
+//! module. Their treatment of the starting region differs. Meshes count it
+//! as inside at the start. CSG also checks the direction against that
+//! region's surface (rule 2).
 //!
 //! 1. **Overlap.** Where solids overlap, the first listed solid owns the
 //!    space, so a mask listed before a substrate cuts into it. No overlap
@@ -92,6 +89,14 @@
 //! [`Face::Back`](super::Face::Back) if positive and largest,
 //! [`Face::Side`](super::Face::Side) otherwise.
 //!
+//! At a corner there may be no unique normal. For a zero-distance escape,
+//! a reflection must allow the flight to leave the corner. A box can reflect
+//! one component at a time. Where parts of a solid meet, a face that would
+//! reflect into a gap can trap a flight at the same point. In that case CSG
+//! looks for a local face that reflects into the solid. If no single face
+//! works, it uses the plane that reflects the flight towards a nearby point
+//! inside the solid, preserving the depth component when possible.
+//!
 //! # Ray classification
 //!
 //! The ray-casting method of S. D. Roth, "Ray casting for modeling solids",
@@ -125,14 +130,14 @@
 //! if any operand does, an intersection if all do, a difference if the first
 //! operand does and the second does not.
 //!
-//! A flight classifies every primitive of every solid once, so its cost is
-//! linear in the total number of primitives. Nothing is cached between
-//! queries and no query depends on thread count or evaluation order.
+//! A flight classifies every primitive along its ray. A start on a surface
+//! can require additional rays through the starting solid. Nothing is cached
+//! between queries and no query depends on thread count or evaluation order.
 
 use super::ownership::{self, Segment, TOL_REL};
 use super::{Exit, Flight, Geometry, GeometryError};
 use crate::material::Material;
-use crate::vec3::{dot, norm, scale, sub, V3};
+use crate::vec3::{dot, norm, normalize, scale, sub, V3};
 
 fn neg(a: V3) -> V3 {
     [-a[0], -a[1], -a[2]]
@@ -714,6 +719,100 @@ impl CsgGeometry {
         self.solids.iter().position(|(c, _)| c.contains(p))
     }
 
+    /// Find the first exit when the starting region has no span at `tol`.
+    /// A barrier can reflect the particle at the very same point without
+    /// using any of its free path. Where parts of a solid touch, the steepest
+    /// face can send it into a gap and back again indefinitely.
+    fn start_on_surface(&self, region: usize, pos: V3, dir: V3, covered: bool) -> (f64, V3) {
+        let csg = self.solid(region);
+        let exit = self.probe_start(region, pos, dir, covered);
+        if covered {
+            // A change of material uses no surface normal.
+            return exit.unwrap_or((0.0, [0.0; 3]));
+        }
+        // Use the next flight's span test, including its tolerance. Testing
+        // containment of a single point can round to the other side of a face.
+        let enters = |d| {
+            csg.spans(pos, d, self.tol)
+                .iter()
+                .any(|s| s.t0 <= self.tol && s.t1 > self.tol)
+        };
+        let reflected = |n| sub(dir, scale(n, 2.0 * dot(dir, n)));
+        if let Some((t, n)) = exit {
+            // At a box corner each reflection fixes one independent
+            // component, so retain the actual box faces.
+            if t > 0.0 || matches!(csg, Csg::Primitive(Primitive::Cuboid { .. })) {
+                return (t, n);
+            }
+            let back = reflected(n);
+            if enters(back)
+                || self
+                    .probe_start(region, pos, back, false)
+                    .is_some_and(|(t, _)| t > self.tol)
+            {
+                // Includes grazing flights rounded to just outside the solid.
+                return (0.0, n);
+            }
+        }
+
+        let returns = |n| outward(n, dir) > 0.0 && enters(reflected(n));
+        let normal = self.corner_normal(csg, pos, dir, returns);
+        // Preserve the original exit only if no local interior is resolvable.
+        (0.0, normal.or_else(|| exit.map(|(_, n)| n)).unwrap_or(dir))
+    }
+
+    /// Probe the twelve edges joining the eight offsets. A narrow wedge can
+    /// intersect an edge without containing either endpoint. The cuts supply
+    /// both local faces and interior directions even when the original probe
+    /// hit a tie at the tip of a bounding box.
+    fn corner_normal(
+        &self,
+        csg: &Csg,
+        pos: V3,
+        dir: V3,
+        returns: impl Fn(V3) -> bool,
+    ) -> Option<V3> {
+        let radius = self.tol / 3f64.sqrt();
+        let mut fallback = None;
+        for k in 0..3 {
+            for m in 0..8 {
+                let mut offset = scale(ownership::octant(m), radius);
+                if offset[k] < 0.0 {
+                    continue; // each edge once, along its positive axis
+                }
+                offset[k] = 0.0;
+                let mid = [0, 1, 2].map(|i| pos[i] + offset[i]);
+                for s in csg.spans(mid, axis(k), 0.0) {
+                    let (lo, hi) = (s.t0.max(-radius), s.t1.min(radius));
+                    if lo >= hi {
+                        continue;
+                    }
+                    for (t, n) in [(s.t0, s.n0), (s.t1, s.n1)] {
+                        if t.abs() <= radius && returns(n) {
+                            return Some(n);
+                        }
+                    }
+                    // No single face need reflect into a sharp corner. Aim
+                    // instead at the middle of the edge's interior interval.
+                    // For unit d and u, the normal along d - u reflects d
+                    // into u. Prefer preserving depth velocity, as a side
+                    // reflection in an extruded film does.
+                    if fallback.is_none() {
+                        offset[k] = 0.5 * (lo + hi);
+                        let r = dir[1].hypot(dir[2]) / offset[1].hypot(offset[2]);
+                        let lateral = [dir[0], offset[1] * r, offset[2] * r];
+                        fallback = [lateral, normalize(offset)]
+                            .into_iter()
+                            .filter(|&u| u != dir)
+                            .map(|u| normalize(sub(dir, u)))
+                            .find(|&n| returns(n));
+                    }
+                }
+            }
+        }
+        fallback
+    }
+
     /// How a flight goes on that starts in `region` but is not in it at
     /// `t = tol`. `covered` says whether another solid is there.
     ///
@@ -728,7 +827,7 @@ impl CsgGeometry {
     /// If it heads out of none of them, the start was rounded to outside, and
     /// the flight stays in the region up to the face by which its parallel
     /// through such a point leaves.
-    fn start_on_surface(&self, region: usize, pos: V3, dir: V3, covered: bool) -> Start {
+    fn probe_start(&self, region: usize, pos: V3, dir: V3, covered: bool) -> Option<(f64, V3)> {
         let csg = &self.solids[region].0;
         let ahead = [0, 1, 2].map(|k| pos[k] + self.tol * dir[k]);
         let mut face: Option<(f64, V3)> = None;
@@ -765,24 +864,11 @@ impl CsgGeometry {
                 }
             }
         }
-        match (face, parallel) {
-            (Some((out, n)), _) if out > 0.0 || (out == 0.0 && covered) => Start::Leaves(n),
-            (_, Some((t, n))) => Start::Stays(t, n),
-            // A wedge too thin to hold any of the offsets: take its surface to
-            // be normal to the flight.
-            _ => Start::Leaves(dir),
+        match face {
+            Some((out, n)) if out > 0.0 || (out == 0.0 && covered) => Some((0.0, n)),
+            _ => parallel,
         }
     }
-}
-
-/// The answer of [`CsgGeometry::start_on_surface`].
-enum Start {
-    /// The flight leaves its region at the start, by a face with this outward
-    /// normal.
-    Leaves(V3),
-    /// The flight stays in its region up to this path length, where it leaves
-    /// by a face with this outward normal.
-    Stays(f64, V3),
 }
 
 /// The component of the unit vector `dir` along the normal `n`, or 0 where it
@@ -862,10 +948,7 @@ impl Geometry for CsgGeometry {
         // so the region ends where the parallel just inside it does.
         if !inside[region] {
             let covered = inside.contains(&true);
-            let (t, normal) = match self.start_on_surface(region, pos, dir, covered) {
-                Start::Leaves(normal) => (0.0, normal),
-                Start::Stays(t, normal) => (t, normal),
-            };
+            let (t, normal) = self.start_on_surface(region, pos, dir, covered);
             if t < own_entry && t <= limit + tol {
                 events.push((t, region as u32, false, normal));
             }

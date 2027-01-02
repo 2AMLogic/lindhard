@@ -706,6 +706,18 @@ thickness_nm = 500.0
 }
 
 #[cfg(unix)]
+const UNFILLED_MASK: &str = r#"
+[[stack]]
+layer = [1, 0]
+rule = "mask"
+material = "Si"
+thickness_nm = 10.0
+[[stack]]
+material = "Si"
+thickness_nm = 30.0
+"#;
+
+#[cfg(unix)]
 #[test]
 fn a_beam_along_an_unfilled_edge_leaves_by_the_side_at_any_window_width() {
     // Without a fill the beam runs along the edge of both films, out of them
@@ -717,21 +729,7 @@ fn a_beam_along_an_unfilled_edge_leaves_by_the_side_at_any_window_width() {
             "polygons":[{{"hull_um":[[0,0],[0,1],[{half},1],[{half},0]],"holes_um":[]}}]}}]}}"#
         );
         let c = replay::case(&format!("launch-unfilled-{half}"), &square, &square);
-        std::fs::write(
-            &c.stack,
-            r#"
-ignore = [[1, 1]]
-[[stack]]
-layer = [1, 0]
-rule = "mask"
-material = "Si"
-thickness_nm = 10.0
-[[stack]]
-material = "Si"
-thickness_nm = 30.0
-"#,
-        )
-        .unwrap();
+        std::fs::write(&c.stack, format!("ignore = [[1, 1]]\n{UNFILLED_MASK}")).unwrap();
         let base = base_at_azimuth(270.0);
         for barrier in [0.0, 2.0] {
             let physics = format!("[physics]\nprimary_surface_binding_ev = {barrier:?}");
@@ -789,6 +787,52 @@ thickness_nm = 30.0
             assert!(barrier == 0.0 || stopped > 0, "{half}: no ion stopped");
         }
     }
+}
+
+/// Two triangular prisms meet at the beam position. At 225 degrees the
+/// beam heads out through z = 0. The plane y = 0 touches the right prism
+/// only at its tip and would reflect the ion into the gap.
+#[cfg(unix)]
+#[test]
+fn a_reflection_at_touching_mask_corners_enters_the_film() {
+    let export = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
+        "layers":[{"layer":1,"datatype":0,"polygon_count":1,"merged_area_um2":0.006,
+        "polygons":[{"hull_um":[[-0.04,0],[0,0.15],[0,0],[0.04,0.15],[0.04,0]],"holes_um":[]}]}]}"#;
+    let c = replay::case("touching-corners", export, export);
+    std::fs::write(&c.stack, UNFILLED_MASK).unwrap();
+    let base = base_at_azimuth(225.0)
+        .replace("energy_ev = 5000.0", "energy_ev = 200.0")
+        .replace("[physics]", "[physics]\nprimary_surface_binding_ev = 2.0");
+    std::fs::write(&c.base, base).unwrap();
+    ok(&c.import("-0.2,-0.2,0.2,0.2"));
+
+    let (_, r) = c.imported();
+    let g = r.geometry();
+    let start = g.entry_point();
+    let own = g.locate(start).unwrap();
+    let d = r.beam.direction();
+    // Check both flights directly so a regression fails instead of hanging
+    // an unbounded ion history. The 2 eV barrier reflects the first flight.
+    let first = g.exit(own, start, d, 1.0).unwrap();
+    assert_eq!(first.distance, 0.0);
+    assert_eq!(
+        first.outcome,
+        ExitOutcome::Escape {
+            face: Face::Side,
+            normal: [0.0, 0.0, -1.0],
+        }
+    );
+    assert!(lindhard::ion::bca::kinematics::refract_out_normal(
+        r.beam.energy_ev,
+        d,
+        [0.0, 0.0, -1.0],
+        r.config.primary_surface_binding_ev,
+    )
+    .is_none());
+    let reflected = [d[0], d[1], -d[2]];
+    let next = g.exit(own, start, reflected, 1.0).unwrap();
+    assert!((next.at[0] - 40e-9).abs() < 1e-15, "{next:?}");
+    assert_eq!(g.locate(reflected.map(|v| v * 1e-9)), Some(own));
 }
 
 #[cfg(unix)]

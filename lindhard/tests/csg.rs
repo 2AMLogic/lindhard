@@ -464,6 +464,63 @@ fn wedge(a: f64, b: f64) -> Csg {
     ])
 }
 
+/// Reflect on every escape from the start, however large the normal energy.
+/// A barrier that never lets the ion through must still let it travel.
+fn reflect_at_corner(g: &CsgGeometry, azimuth: f64) -> usize {
+    let (sin, cos) = 7f64.to_radians().sin_cos();
+    let (s, c) = azimuth.to_radians().sin_cos();
+    let mut dir = [cos, sin * c, sin * s];
+    let start = [0.0; 3];
+    for reflections in 0..=1 {
+        let e = g.exit(0, start, dir, 1e9).unwrap();
+        if e.distance > g.tolerance_m() {
+            assert_eq!(escape(&e).0, Face::Back, "{azimuth}°: {e:?}");
+            assert!(close(dir[0], cos), "{azimuth}°: {dir:?}");
+            return reflections;
+        }
+        let (face, n) = escape(&e);
+        let dn = dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2];
+        assert_eq!(face, Face::Side, "{azimuth}°: {dir:?} {n:?}");
+        assert!(dn > 0.0 && close(n.iter().map(|x| x * x).sum(), 1.0));
+        dir = [0, 1, 2].map(|k| dir[k] - 2.0 * dn * n[k]);
+    }
+    panic!("reflections at {azimuth}° never left the corner: {dir:?}");
+}
+
+#[test]
+fn reflection_at_two_touching_triangles() {
+    // The two prisms of an imported 10 nm mask. The second meets the
+    // y = 0 plane of its bounding box only at the tip of its slanted face.
+    let cut = [0.0, -150.0, 40.0];
+    let left = Csg::cuboid([0.0, -40e-9, 0.0], [10e-9, 0.0, 150e-9])
+        .intersect(Csg::half_space(cut, 150.0 * 40e-9));
+    let right = Csg::cuboid([0.0; 3], [10e-9, 40e-9, 150e-9]).intersect(Csg::half_space(cut, 0.0));
+    let slab = Csg::cuboid([10e-9, -200e-9, -200e-9], [40e-9, 200e-9, 200e-9]);
+    let g = CsgGeometry::new(vec![si()], vec![(left.union(right), 0), (slab, 0)]).unwrap();
+    assert_eq!(g.locate([0.0; 3]), Some(0));
+    assert_eq!(reflect_at_corner(&g, 225.0), 1);
+}
+
+#[test]
+fn reflection_at_three_touching_wedges() {
+    let sector = |a: f64, b: f64| wedge(a.to_radians(), b.to_radians());
+    let g = one(Csg::Union(vec![
+        sector(20.0, 60.0),
+        sector(120.0, 165.0),
+        sector(200.0, 260.0),
+    ]));
+    assert_eq!(g.locate([0.0; 3]), Some(0));
+    for tenth in 0..3600 {
+        reflect_at_corner(&g, f64::from(tenth) / 10.0);
+    }
+}
+
+#[test]
+fn reflection_at_a_wedge_between_diagonal_offsets() {
+    let g = one(wedge(0.1, 0.11));
+    assert_eq!(reflect_at_corner(&g, 90.0), 1);
+}
+
 #[test]
 fn rule_surface_start_at_a_slanted_corner_goes_to_the_solid_ahead() {
     let slab = || Csg::cuboid([0.0, -1.0, -1.0], [1.0; 3]);
