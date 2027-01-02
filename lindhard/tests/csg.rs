@@ -386,6 +386,75 @@ fn rule_surface_belongs_to_the_solid_being_entered() {
 }
 
 #[test]
+fn rule_surface_start_heading_out_of_its_own_region_leaves_at_once() {
+    // From A, listed first, into B: an event at the start, as from B into A.
+    let g = abutting();
+    let on_face = [1.0, 0.5, 0.5];
+    let e = g.exit(0, on_face, [1.0, 0.0, 0.0], 1e9).unwrap();
+    assert_eq!((e.distance, e.from_region, enter(&e).0), (0.0, 0, 1));
+
+    // A mask on the quadrant y > 0, z > 0, listed before the slab that fills
+    // the rest. `locate` gives the corner line to the mask.
+    let (mask, slab) = (
+        Csg::cuboid([0.0; 3], [1.0; 3]),
+        Csg::cuboid([0.0, -1.0, -1.0], [1.0; 3]),
+    );
+    let filled = CsgGeometry::new(
+        vec![si(), carbon()],
+        vec![(mask.clone(), 0), (slab.clone(), 1)],
+    )
+    .unwrap();
+    // The same mask alone, in a scene of the same size.
+    let bare = CsgGeometry::new(
+        vec![si(), carbon()],
+        vec![
+            (mask, 0),
+            (Csg::cuboid([2.0, -1.0, -1.0], [3.0, 1.0, 1.0]), 1),
+        ],
+    )
+    .unwrap();
+    let mut rng = Rng(7);
+    for _ in 0..500 {
+        let mut d = rng.dir();
+        d[0] = d[0].abs();
+        // On the corner line, and on each of the two faces next to it.
+        for o in [[0.0; 3], [0.5, 0.0, 0.0], [0.5, 0.0, 0.5], [0.5, 0.5, 0.0]] {
+            assert_eq!(filled.locate(o), Some(0));
+            let stays = (o[1] > 0.0 || d[1] > 0.0) && (o[2] > 0.0 || d[2] > 0.0);
+            let e = filled.exit(0, o, d, 1e9).unwrap();
+            if stays {
+                assert!(e.distance > 1e-3, "{o:?} {d:?}: {e:?}");
+                continue;
+            }
+            assert_eq!(e.distance, 0.0, "{o:?} {d:?}");
+            assert_eq!(enter(&e), (1, o));
+            // The next flight is in the fill and does not return at once.
+            let next = filled.exit(1, o, d, 1e9).unwrap();
+            assert!(next.distance > 1e-3, "{o:?} {d:?}: {next:?}");
+
+            // Without a fill it escapes, by a face it is heading out of.
+            let e = bare.exit(0, o, d, 1e9).unwrap();
+            assert_eq!(e.distance, 0.0, "{o:?} {d:?}");
+            let (face, n) = escape(&e);
+            assert_eq!(face, Face::Side);
+            assert!(n == [0.0, -1.0, 0.0] || n == [0.0, 0.0, -1.0], "{n:?}");
+            assert!(n[1] * d[1] + n[2] * d[2] > 0.0, "{n:?} {d:?}");
+        }
+    }
+
+    // A start rounded to just outside and heading in at grazing incidence
+    // stays in its region, although it meets the face beyond `tol`.
+    let b = one(Csg::cuboid([0.0; 3], [2.0; 3]));
+    let tol = b.tolerance_m();
+    let o = [1.0, -0.1 * tol, 1.0];
+    let e = b.exit(0, o, [1.0, 1e-3, 0.0], 1e9).unwrap();
+    assert!(close(e.distance, 1.0), "{e:?}");
+    // The same start heading out leaves.
+    let e = b.exit(0, o, [1.0, -1e-3, 0.0], 1e9).unwrap();
+    assert_eq!((e.distance, escape(&e).1), (0.0, [0.0, -1.0, 0.0]));
+}
+
+#[test]
 fn rule_surface_just_crossed_is_not_hit_again() {
     let g = abutting();
     let mut rng = Rng(99);

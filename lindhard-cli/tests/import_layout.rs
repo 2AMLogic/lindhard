@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 #[cfg(unix)]
+use lindhard::geometry::{ExitOutcome, Face};
+#[cfg(unix)]
 use lindhard::input::electron::ElectronInput;
 use lindhard::input::{Input, Resolved, SolidShape, SolidSpec};
 use serde_json::Value;
@@ -116,6 +118,7 @@ struct Case {
     layout: PathBuf,
     stack: PathBuf,
     base: PathBuf,
+    top: Option<&'static str>,
     klt: String,
 }
 
@@ -131,6 +134,7 @@ impl Case {
             layout: repo("examples/layout/fixture.gds"),
             stack: write("stack.toml", STACK),
             base: write("base.toml", BASE),
+            top: None,
             klt: klt.to_owned(),
             dir,
         }
@@ -151,6 +155,7 @@ impl Case {
             .arg("--out")
             .arg(self.out())
             .arg(format!("--region={region}"))
+            .args(self.top.iter().flat_map(|top| ["--top", top]))
             .args(["--klt", &self.klt])
             .output()
             .unwrap()
@@ -432,6 +437,7 @@ fn both_calls_read_the_hashed_bytes_when_the_layout_path_is_replaced() {
     c.layout = c.dir.join("original.gds");
     std::fs::write(&c.layout, &original).unwrap();
     replay::set(&c, "replacement.gds", "replacement");
+    c.top = Some("-TEST");
 
     // The stand-in replaces the original path just before the survey.
     ok(&c.import("-1,0,3,3"));
@@ -448,6 +454,8 @@ fn both_calls_read_the_hashed_bytes_when_the_layout_path_is_replaced() {
     let calls = replay::calls(&c);
     assert_eq!(calls.len(), 3);
     for call in &calls[1..] {
+        // Values that start with a hyphen stay joined to their option.
+        assert!(call.contains(" --top=-TEST "), "{call}");
         assert!(call.contains(" --region=-1,0,3,3 "), "{call}");
     }
 }
@@ -520,6 +528,95 @@ seed = 1
                 .target
         };
         assert_eq!(target.geometry().entry_point(), [0.0; 3]);
+    }
+}
+
+/// The window is centred on an edge of the mask, or on its corner, and the
+/// beam is tilted away from the mask: the first flight is in the oxide next to
+/// it, and no ion stops outside the film.
+#[cfg(unix)]
+#[test]
+fn a_beam_on_a_pattern_edge_starts_in_the_material_it_heads_into() {
+    const FILM: &str = r#"
+ignore = [[1, 1]]
+[[stack]]
+layer = [1, 0]
+rule = "mask"
+material = "Si"
+fill = "SiO2"
+thickness_nm = 10.0
+"#;
+    // What the pin exports for 1/0 in both windows: the square from the
+    // origin to (1, 1) um.
+    let square = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
+        "layers":[{"layer":1,"datatype":0,"polygon_count":1,"merged_area_um2":1.0,
+        "polygons":[{"hull_um":[[0,0],[0,1],[1,1],[1,0]],"holes_um":[]}]}]}"#;
+    // At azimuth 315 degrees the beam leaves the corner with y > 0 > z.
+    for (name, region, azimuth) in [
+        ("edge", "-1,0,1,1", 180.0_f64),
+        ("corner", "-1,-1,1,1", 315.0),
+    ] {
+        let c = replay::case(&format!("launch-{name}"), square, square);
+        std::fs::write(&c.stack, FILM).unwrap();
+        let base = std::fs::read_to_string(repo("examples/layout/b_5keV_base.toml")).unwrap();
+        let tilted = base.replace(
+            "tilt_deg = 7.0",
+            &format!("tilt_deg = 7.0\nazimuth_deg = {azimuth:?}"),
+        );
+        assert_ne!(tilted, base);
+        std::fs::write(&c.base, tilted).unwrap();
+        ok(&c.import(region));
+
+        let (_, r) = c.imported();
+        let g = r.geometry();
+        let material = |region: usize| r.layers[region].source.as_str();
+        let start = g.entry_point();
+        let (tilt, azimuth) = (7f64.to_radians(), azimuth.to_radians());
+        let dir = [
+            tilt.cos(),
+            tilt.sin() * azimuth.cos(),
+            tilt.sin() * azimuth.sin(),
+        ];
+        let first = g.exit(g.locate(start).unwrap(), start, dir, 1.0).unwrap();
+        let ExitOutcome::Enter { region, pos } = first.outcome else {
+            panic!("{name}: {first:?}");
+        };
+        assert_eq!((first.distance, material(region)), (0.0, "SiO2"), "{name}");
+        // Through the oxide and out of the back of the film.
+        let second = g.exit(region, pos, dir, 1.0).unwrap();
+        assert!((second.distance - 10e-9 / tilt.cos()).abs() < 1e-15);
+        assert!(matches!(
+            second.outcome,
+            ExitOutcome::Escape {
+                face: Face::Back,
+                ..
+            }
+        ));
+
+        let run = c.dir.join("run");
+        ok(&Command::new(BIN)
+            .arg("run")
+            .arg(c.out())
+            .arg("--out")
+            .arg(&run)
+            .args(["--ions", "200"])
+            .output()
+            .unwrap());
+        let ions = std::fs::read_to_string(run.join("ions.csv")).unwrap();
+        let mut lines = ions.lines().filter(|l| !l.starts_with('#'));
+        let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+        let column = |name: &str| header.iter().position(|h| *h == name).unwrap();
+        let (fate, x) = (column("fate"), column("x_nm"));
+        let mut stopped = 0;
+        for line in lines {
+            let row: Vec<&str> = line.split(',').collect();
+            if row[fate] == "stopped" {
+                let depth: f64 = row[x].parse().unwrap();
+                assert!((0.0..=10.0).contains(&depth), "{name}: {line}");
+                stopped += 1;
+            }
+        }
+        assert!(stopped > 0, "{name}: no ion stopped\n{ions}");
     }
 }
 
@@ -668,7 +765,20 @@ fn the_pin_quantizes_each_ring_but_the_import_keeps_half_squares() {
         &c.dir,
         &["draw", "--params", shapes, "-o", "triangles.gds"],
     ));
-    c.layout = c.dir.join("triangles.gds");
+    // The import reads an OASIS copy whose cell name looks like an option.
+    ok(&klt(
+        &c.dir,
+        &[
+            "draw",
+            "--params",
+            shapes,
+            "--cell-name=-TEST",
+            "-o",
+            "triangles.oas",
+        ],
+    ));
+    c.layout = c.dir.join("triangles.oas");
+    c.top = Some("-TEST");
     let frame = r#"
 [[stack]]
 layer = [1, 2]

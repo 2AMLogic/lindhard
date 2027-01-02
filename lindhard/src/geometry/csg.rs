@@ -36,7 +36,9 @@
 //!    belongs to the side that `(1, 1, 1)` points into, and for a plane
 //!    containing the diagonal to the side its normal's first non-zero
 //!    component points away from. Each plane thus gives its points to exactly
-//!    one side.
+//!    one side. The region a flight is said to start in follows the same rule:
+//!    when the flight starts on that region's surface and heads out of it, it
+//!    leaves at distance 0.
 //! 3. **No re-hit.** Crossings at `t <= tol` along the flight are ignored, so
 //!    a particle that has just crossed a surface and sits on it (to rounding)
 //!    does not cross it again.
@@ -707,6 +709,30 @@ impl CsgGeometry {
         let p = ownership::shifted(pos, sign, self.tol)?;
         self.solids.iter().position(|(c, _)| c.contains(p))
     }
+
+    /// The crossing by which a flight leaves its own `region` at its start, or
+    /// `None` when it does not (rule 2). For a flight whose region is not
+    /// inside at `t = tol`.
+    ///
+    /// On an edge or a corner the line through `pos` may only touch the solid,
+    /// so that it has no span to take a normal from. The flight is therefore
+    /// followed from a point of the solid next to `pos`, one of the eight
+    /// offsets of [`Geometry::in_vacuum`], to the face it leaves by. That face
+    /// is within `2 tol` of the point when the flight heads out. It is farther
+    /// when a start rounded to just outside heads in at grazing incidence, and
+    /// such a flight stays in its region.
+    fn left_at_start(&self, region: usize, pos: V3, dir: V3) -> Option<(f64, u32, bool, V3)> {
+        let csg = &self.solids[region].0;
+        (0..8).find_map(|m| {
+            let p = ownership::shifted(pos, ownership::octant(m), self.tol)?;
+            if !csg.contains(p) {
+                return None;
+            }
+            let spans = csg.spans(p, dir, 0.0);
+            let s = spans.iter().find(|s| s.t0 <= 0.0 && s.t1 > 0.0)?;
+            (s.t1 * dot(s.n1, dir) <= 2.0 * self.tol).then_some((0.0, region as u32, false, s.n1))
+        })
+    }
 }
 
 impl Geometry for CsgGeometry {
@@ -746,8 +772,7 @@ impl Geometry for CsgGeometry {
         let n = self.solids.len();
 
         // Span ends (t, solid, entering, normal) in (tol, limit + tol], and
-        // the state of every solid at t = tol (rules 2 and 3). The flight's
-        // own region is taken to be inside, as for meshes.
+        // the state of every solid at t = tol (rules 2 and 3).
         let mut events: Vec<(f64, u32, bool, V3)> = Vec::new();
         let mut inside = vec![false; n];
         for (j, (csg, _)) in self.solids.iter().enumerate() {
@@ -762,7 +787,13 @@ impl Geometry for CsgGeometry {
                 }
             }
         }
-        inside[region] = true;
+        // The walk starts in the flight's own region and, if the flight heads
+        // out of it, leaves at once. Otherwise a region that is not inside is
+        // a matter of rounding.
+        if !inside[region] {
+            events.extend(self.left_at_start(region, pos, dir));
+            inside[region] = true;
+        }
         events.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
 
         ownership::walk(

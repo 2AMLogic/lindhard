@@ -75,16 +75,19 @@ pub(super) fn shifted(pos: V3, sign: V3, tol: f64) -> Option<V3> {
     ])
 }
 
+/// The signs of the `m`-th of the eight diagonal offsets, `m` in `0..8`; the
+/// first is the one of [`Geometry::locate`](super::Geometry::locate).
+pub(super) fn octant(m: usize) -> V3 {
+    [0, 1, 2].map(|k| if m >> k & 1 == 0 { 1.0 } else { -1.0 })
+}
+
 /// [`Geometry::in_vacuum`](super::Geometry::in_vacuum) for a set of solids: a
 /// point on the surface of one is not in vacuum, whichever of the eight
 /// diagonal offsets (the one of [`Geometry::locate`](super::Geometry::locate)
 /// and its mirror images) would put it outside. `locate_shifted` is the
 /// target's own `locate` under the sign pattern it is given.
 pub(super) fn in_vacuum(mut locate_shifted: impl FnMut(V3) -> Option<usize>) -> bool {
-    (0..8).all(|m| {
-        let sign = |k: usize| if m >> k & 1 == 0 { 1.0 } else { -1.0 };
-        locate_shifted([sign(0), sign(1), sign(2)]).is_none()
-    })
+    (0..8).all(|m| locate_shifted(octant(m)).is_none())
 }
 
 /// [`Geometry::exit`](super::Geometry::exit) from the answer of

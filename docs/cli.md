@@ -140,7 +140,9 @@ ends.
 **Frame.** Layout `X` becomes target `y` and layout `Y` becomes target `z`,
 in nm from the centre of the window, so the beam enters at the window's
 centre on the axis `y = z = 0`. The import fails if the generated solids
-would move the entry point away from `(0, 0, 0)`. A comment header records the
+would move the entry point away from `(0, 0, 0)`. The centre may lie on an
+edge or a corner of a pattern: a particle there is in the material it heads
+into. A comment header records the
 layout's path and SHA-256, the top cell, the database unit, the window, the
 tool release and, for each layer, the merged polygon count and area.
 
@@ -148,7 +150,8 @@ tool release and, for each layer, the merged polygon count and area.
 the stack is invalid, a mapped layer is absent, or a layer in the window
 is neither mapped nor ignored. The message identifies the key (such as
 `stack[1].thickness_nm`) or the layer (such as `1/0`). The importer also
-rejects an off-grid window, a base with a `[target]` table or a generated
+rejects an off-grid window, a base with a `[target]` table, a target of more
+than 100 000 convex pieces (counted once per film they pattern) or a generated
 input that fails to resolve, including a beam entry point in vacuum.
 
 The tool must match the pin and return a complete export with

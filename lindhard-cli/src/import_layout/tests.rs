@@ -358,6 +358,57 @@ fn a_rectangle_is_one_piece_whatever_other_vertices_cut_the_strips() {
     }));
 }
 
+/// `n` tapered fingers of different heights on a common base, in grid units:
+/// every finger top is a line of its own.
+fn comb(n: i64) -> Vec<[i64; 2]> {
+    let mut hull = vec![[0, 0], [0, 100]];
+    for i in 0..n {
+        let (x, h) = (100 * i, 1000 + 2 * i);
+        hull.extend([[x, 100], [x + 10, h], [x + 50, h], [x + 60, 100]]);
+    }
+    hull.extend([[100 * n, 100], [100 * n, 0]]);
+    hull.dedup();
+    hull
+}
+
+#[test]
+fn a_slanted_piece_is_extended_through_the_lines_of_other_vertices() {
+    // One piece per finger and one for the base, although the lines through
+    // the other finger tops cut each finger into up to 40 strips.
+    let hull = comb(40);
+    let pieces = decompose(std::slice::from_ref(&hull)).unwrap();
+    assert_eq!(pieces.len(), 41);
+    let exact = twice_area(&hull) as f64 / 2.0;
+    assert!((area(&pieces) - exact).abs() < 1e-6, "{}", area(&pieces));
+    assert!(pieces.contains(&Piece {
+        y: [100, 1078],
+        left: [3900.0, 3910.0],
+        right: [3960.0, 3950.0]
+    }));
+
+    // A side that bends is not one side: a hexagon is two pieces.
+    let hexagon = decompose(&[vec![[1, 0], [0, 2], [1, 4], [3, 4], [4, 2], [3, 0]]]).unwrap();
+    assert_eq!(hexagon.len(), 2);
+    assert_eq!(area(&hexagon), 12.0);
+}
+
+#[test]
+fn a_target_with_too_many_pieces_is_refused_naming_the_layer() {
+    // Four pieces per film of the frame, one film past the limit.
+    let film = "[[stack]]\nlayer = [1, 1]\nrule = \"mask\"\nmaterial = \"Si\"\n\
+                thickness_nm = 1.0\n";
+    let films = MAX_PIECES / 4 + 1;
+    let stack = StackFile::parse(&film.repeat(films)).unwrap();
+    let region = Region::parse("0,0,3,3").unwrap();
+    let export = parse_export(&export(FRAME)).unwrap();
+    let e = build(&stack, region, &export).unwrap_err().to_string();
+    assert!(
+        e.contains("layer 1/1") && e.contains(&format!("{films} film(s)")),
+        "{e}"
+    );
+    assert!(e.contains("smaller --region"), "{e}");
+}
+
 #[test]
 fn an_invalid_stack_names_the_offending_key() {
     let with = |from: &str, to: &str| {

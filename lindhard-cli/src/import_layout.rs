@@ -31,6 +31,7 @@
 //! beam (which enters at the centre of the scene's front face) is on the
 //! axis `y = z = 0`.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
@@ -60,6 +61,11 @@ const GRID_TOL_DBU: f64 = 1e-3;
 const AREA_TOL_DBU2: f64 = 0.01;
 const AREA_TOL_REL: f64 = 1e-9;
 
+/// The most convex pieces the solids of one import may have, counted once per
+/// film they are extruded into. Every flight tests every piece and the output
+/// file lists each, so a target this large is already slow to run.
+const MAX_PIECES: usize = 100_000;
+
 /// Arguments of `lindhard import-layout`.
 #[derive(clap::Args, Debug)]
 pub(super) struct ImportLayoutArgs {
@@ -74,7 +80,7 @@ pub(super) struct ImportLayoutArgs {
     #[arg(long, value_name = "LEFT,BOTTOM,RIGHT,TOP", allow_hyphen_values = true)]
     region: String,
     /// Top cell to read when the layout has more than one.
-    #[arg(long, value_name = "CELL")]
+    #[arg(long, value_name = "CELL", allow_hyphen_values = true)]
     top: Option<String>,
     /// Run description without a `[target]` table (beam, materials, physics,
     /// run, tallies). It is copied into the output, followed by the
@@ -342,14 +348,15 @@ impl Klt {
         layers: &[LayerKey],
     ) -> Result<Result<String, String>> {
         let mut args = vec!["polygons".to_owned(), layout.display().to_string()];
+        // One argument each for the cell name and the region: a leading
+        // hyphen in a value of its own would be read as another option.
         if let Some(top) = top {
-            args.extend(["--top".to_owned(), top.to_owned()]);
+            args.push(format!("--top={top}"));
         }
         for k in layers {
             args.extend(["--layer".to_owned(), name(*k)]);
         }
         let cap = if layers.is_empty() { "1" } else { "0" };
-        // Keep a negative left edge from being parsed as another option.
         args.push(format!("--region={}", region.arg()));
         args.extend(
             [
@@ -431,6 +438,20 @@ fn twice_area(ring: &[[i64; 2]]) -> i128 {
         .abs()
 }
 
+/// A polygon edge that is not horizontal, lower end first.
+type Edge = [[i64; 2]; 2];
+
+/// Where `edge` crosses the line `y`, which it reaches.
+fn x_at([lo, hi]: Edge, y: i64) -> f64 {
+    if y == lo[1] {
+        lo[0] as f64
+    } else if y == hi[1] {
+        hi[0] as f64
+    } else {
+        lo[0] as f64 + (hi[0] - lo[0]) as f64 * (y - lo[1]) as f64 / (hi[1] - lo[1]) as f64
+    }
+}
+
 /// Cut the region enclosed by `loops` (a hull and its holes, as closed
 /// vertex loops on the grid) into non-overlapping convex pieces.
 ///
@@ -444,68 +465,75 @@ fn twice_area(ring: &[[i64; 2]]) -> i128 {
 /// the orientation of a loop nor which loop is the hull: a point is inside
 /// when a ray from it crosses an odd number of edges, so a hole is left out
 /// and a hull that passes twice through a vertex (two shapes touching at a
-/// corner) is handled without a special case. A rectangle that continues
-/// with the same sides into the next strip is extended instead of repeated.
+/// corner) is handled without a special case.
+///
+/// A piece whose two sides continue into the next strip is extended instead
+/// of repeated. A new piece therefore starts only next to a vertex, and the
+/// number of pieces grows with the number of vertices, not with the number of
+/// strips times the number of edges in each.
 fn decompose(loops: &[Vec<[i64; 2]>]) -> Result<Vec<Piece>> {
     let mut ys: Vec<i64> = loops.iter().flatten().map(|p| p[1]).collect();
     ys.sort_unstable();
     ys.dedup();
+    let mut edges: Vec<Edge> = loops
+        .iter()
+        .flat_map(|l| l.iter().zip(l.iter().cycle().skip(1)))
+        .filter(|(p, q)| p[1] != q[1])
+        .map(|(&p, &q)| if p[1] < q[1] { [p, q] } else { [q, p] })
+        .collect();
+    edges.sort_unstable_by_key(|[lo, _]| lo[1]);
+    let mut edges = edges.into_iter().peekable();
+    // The edges that span the current strip.
+    let mut active: Vec<Edge> = Vec::new();
     let mut pieces: Vec<Piece> = Vec::new();
-    // Indices into `pieces` of the rectangles that end on the current line.
-    let mut open: Vec<usize> = Vec::new();
+    // Indices into `pieces` of those that end on the current line, by their
+    // sides. A vertical side is named by its abscissa alone: it continues
+    // from one edge into another above it.
+    let mut open: HashMap<[Edge; 2], usize> = HashMap::new();
+    let side = |e: Edge| {
+        let [lo, hi] = e;
+        if lo[0] == hi[0] {
+            [[lo[0], 0]; 2]
+        } else {
+            e
+        }
+    };
     for w in ys.windows(2) {
         let (ya, yb) = (w[0], w[1]);
-        let mut crossings: Vec<[f64; 2]> = Vec::new();
-        for l in loops {
-            for (i, &p) in l.iter().enumerate() {
-                let q = l[(i + 1) % l.len()];
-                let (lo, hi) = if p[1] < q[1] { (p, q) } else { (q, p) };
-                if lo[1] == hi[1] || lo[1] > ya || hi[1] < yb {
-                    continue;
-                }
-                let x_at = |y: i64| {
-                    if y == lo[1] {
-                        lo[0] as f64
-                    } else if y == hi[1] {
-                        hi[0] as f64
-                    } else {
-                        lo[0] as f64
-                            + (hi[0] - lo[0]) as f64 * (y - lo[1]) as f64 / (hi[1] - lo[1]) as f64
-                    }
-                };
-                crossings.push([x_at(ya), x_at(yb)]);
-            }
+        active.retain(|[_, hi]| hi[1] > ya);
+        while let Some(e) = edges.next_if(|[lo, _]| lo[1] == ya) {
+            active.push(e);
         }
         ensure!(
-            crossings.len().is_multiple_of(2),
+            active.len().is_multiple_of(2),
             "a polygon loop is not closed between y = {ya} and {yb} database units"
         );
-        crossings.sort_by(|a, b| (a[0] + a[1]).total_cmp(&(b[0] + b[1])));
-        let mut still_open = Vec::new();
-        for &[left, right] in crossings.as_chunks::<2>().0 {
+        let mut crossings: Vec<([f64; 2], Edge)> = active
+            .iter()
+            .map(|&e| ([x_at(e, ya), x_at(e, yb)], side(e)))
+            .collect();
+        crossings.sort_by(|(a, _), (b, _)| (a[0] + a[1]).total_cmp(&(b[0] + b[1])));
+        let mut still_open = HashMap::new();
+        for &[(left, l), (right, r)] in crossings.as_chunks::<2>().0 {
             if left == right {
                 continue;
             }
-            let piece = Piece {
-                y: [ya, yb],
-                left,
-                right,
-            };
-            let above = open.iter().copied().find(|&i| {
-                piece.is_rectangle() && pieces[i].left == left && pieces[i].right == right
-            });
-            match above {
-                Some(i) => {
-                    pieces[i].y[1] = yb;
-                    still_open.push(i);
+            let i = match open.get(&[l, r]) {
+                Some(&i) => {
+                    let p = &mut pieces[i];
+                    (p.y[1], p.left[1], p.right[1]) = (yb, left[1], right[1]);
+                    i
                 }
                 None => {
-                    if piece.is_rectangle() {
-                        still_open.push(pieces.len());
-                    }
-                    pieces.push(piece);
+                    pieces.push(Piece {
+                        y: [ya, yb],
+                        left,
+                        right,
+                    });
+                    pieces.len() - 1
                 }
-            }
+            };
+            still_open.insert([l, r], i);
         }
         open = still_open;
     }
@@ -691,9 +719,11 @@ fn build(stack: &StackFile, region: Region, export: &Export) -> Result<Built> {
 
     let mut layers: Vec<LayerReport> = Vec::new();
     let mut footprints: Vec<Vec<Piece>> = Vec::new();
+    let mut total_pieces = 0;
     for key in stack.mapped() {
         let tag = name(key);
         let film = stack.film_of(key).expect("a mapped layer has a film");
+        let films = stack.stack.iter().filter(|f| f.layer == Some(key)).count();
         let l = export
             .layers
             .iter()
@@ -757,6 +787,12 @@ fn build(stack: &StackFile, region: Region, export: &Export) -> Result<Built> {
                 twice > 0 && (actual - expected).abs() <= AREA_TOL_DBU2 + AREA_TOL_REL * expected,
                 "layer {tag}: the pieces cover {actual} grid squares but the polygon covers \
                  {expected}; geometry was lost or duplicated"
+            );
+            total_pieces += polygon.len() * films;
+            ensure!(
+                total_pieces <= MAX_PIECES,
+                "layer {tag}: with this layer, patterning {films} film(s), the target has more \
+                 than {MAX_PIECES} convex pieces; import a smaller --region"
             );
             pieces.extend(polygon);
         }

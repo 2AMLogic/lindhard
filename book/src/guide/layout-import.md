@@ -169,8 +169,9 @@ separately. A piece with vertical sides is a `cuboid`; a piece with a
 slanted side is the `intersection` of its bounding cuboid with a
 `half_space` per slanted side. The pieces of a layer are joined in one
 `union`, so a patterned film is at most two solids (the material and the
-fill), and a rectangle that spans several strips is one cuboid. Rectilinear
-layouts give cuboids only.
+fill). A piece whose two sides continue across a line is extended instead of
+cut there, so the number of pieces grows with the number of vertices.
+Rectilinear layouts give cuboids only.
 
 An `etch` film without a fill is the `difference` of the window slab and the
 drawn shapes. Where a fill is given, the solid that owns the drawn shapes is
@@ -268,6 +269,7 @@ simulation:
 | `truncated: true`, or fewer polygons listed than counted | the layer |
 | a window edge off the database-unit grid | `--region` and the edge |
 | an area or vertex that disagrees with the export | the layer |
+| more than 100 000 convex pieces, counted once per film they pattern | the layer, and a smaller `--region` as the remedy |
 | a base run description with a `[target]` table, or one that does not resolve with the generated target | the base file and the key |
 
 ## Limits
@@ -284,6 +286,7 @@ simulation:
   lateral term of the energy budget is zero.
 - **Cost.** A flight classifies every primitive of the scene, so the run time
   grows with the number of convex pieces. The header of the generated file
-  gives that number per layer.
+  gives that number per layer. An import stops at 100 000 pieces over all
+  films.
 - **Kinds of run.** The rules of `[[target.solids]]` apply: no `[[crystal]]`
   and no `[dynamic]`.
