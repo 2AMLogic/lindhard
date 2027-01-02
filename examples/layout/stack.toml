@@ -3,6 +3,7 @@
 # with an oxide-filled isolation trench under a thin screen oxide.
 #
 # Import and run (docs/cli.md, "Import: `lindhard import-layout`"):
+#   mkdir -p out
 #   lindhard import-layout examples/layout/fixture.gds \
 #     --stack examples/layout/stack.toml --region 1.5,0.5,2.5,1.5 \
 #     --base examples/layout/b_5keV_base.toml --out out/layout.toml \

@@ -19,18 +19,18 @@ listed in
 
 ## The pin
 
-lindhard does not read layout files, and no GDSII or OASIS reader will be
-added to this tree. The layout is read by the
+The GDSII or OASIS reader is the
 [`klayout-tools`](https://pypi.org/project/klayout-tools/) package (MIT
 licensed), a separate program that `lindhard import-layout` runs. Its version
-is pinned in one file, `tools/klayout-tools.pin`. Bump the pin deliberately,
-in its own change, and repeat the checks on this page, which are a test:
+is pinned in one file. `tools/klayout-tools.pin` links to that file in the
+CLI source. Cargo packages it and compiles the pin into the binary. Bump
+the pin in its own change and repeat the checks on this page with
 
 ```sh
 cargo test -p lindhard-cli --test import_layout -- --ignored
 ```
 
-That test runs the pinned release through `uvx` (set `LINDHARD_TEST_KLT` to
+These tests run the pinned release through `uvx` (set `LINDHARD_TEST_KLT` to
 use another command). To run the pinned release yourself without installing
 anything:
 
@@ -38,12 +38,9 @@ anything:
 uvx --from "klayout-tools==$(cat tools/klayout-tools.pin)" klt --help
 ```
 
-**Supported versions.** The supported release is the pinned one: it is the
-only one the import is tested against. The command refuses a release older
-than 0.10.14, the first with `klt polygons` (0.10.13 was checked and does not
-have it), and refuses an export whose `schema_version` is not 1. A later
-release that still reports `schema_version` 1 is accepted but untested. The
-release that was used is recorded in the header of the generated file.
+**Supported versions.** Before reading polygons the importer checks that
+`klt --version` reports exactly the pinned release. It accepts only
+`schema_version` 1 and records both versions in the generated file.
 
 ## What the pinned release offers
 
@@ -63,7 +60,11 @@ dependencies, not part of its contract. Neither is used.
 
 ## The export lindhard reads
 
-The import runs `klt polygons <layout> --layer L/D ... --region l,b,r,t
+The importer hashes the layout as it copies it to a private temporary file.
+Both the polygon export and the layer survey read that copy, so replacing the
+original file between calls cannot change which layers are checked.
+
+The import runs `klt polygons <layout> --layer L/D ... --region=l,b,r,t
 --max-polygons 0 --max-vertices 0 --format json` and reads these fields of
 its output (the command's documented contract; other fields are ignored):
 
@@ -74,7 +75,7 @@ its output (the command's documented contract; other fields are ignored):
 | `truncated` | must be `false`; an export with polygons left out is refused |
 | `layers[].layer`, `.datatype` | the pair a stack entry names |
 | `layers[].polygon_count` | must equal the number of polygons listed |
-| `layers[].merged_area_um2` | compared with the area of the geometry built from the polygons |
+| `layers[].merged_area_um2` | checked against the grid rings with the tool's rounding rule (below) |
 | `layers[].polygons[].hull_um`, `.holes_um` | the outline of each merged polygon and of each of its holes, as `[x, y]` vertex lists |
 
 **Units.** Coordinates are in micrometres, and each is a whole number of
@@ -143,8 +144,11 @@ it.
   `[left, bottom, right, top]` in um,
   `y = 1000 (X - (left + right) / 2)` and
   `z = 1000 (Y - (bottom + top) / 2)`.
-- **Beam.** The beam enters at the centre of the front face of the scene,
-  which is the centre of the window, `(0, 0, 0)`. Positions in the outputs
+- **Beam.** The beam must enter at the centre of the window on the front
+  surface, `(0, 0, 0)`. The engine uses the bounds of the generated solids.
+  The import fails if those bounds would shift the entry point sideways
+  or deeper into the stack. A blanket or a filled front film covers the
+  whole window and fixes the entry point. Positions in the outputs
   are in this frame, so `y` and `z` are distances from the beam axis. With
   `beam.azimuth_deg = 0` a tilted
   beam leans towards `+y`, which is layout `+X`; at 90 degrees it leans
@@ -184,6 +188,7 @@ with an oxide-filled trench in one quarter under a 5 nm screen oxide, and
 the beam enters at the trench corner:
 
 ```sh
+mkdir -p out
 lindhard import-layout examples/layout/fixture.gds \
   --stack examples/layout/stack.toml --region 1.5,0.5,2.5,1.5 \
   --base examples/layout/b_5keV_base.toml --out out/layout.toml \
@@ -195,7 +200,7 @@ The test `lindhard-cli/tests/import_layout.rs` does this on every pull
 request with a stand-in for the tool that replays the pinned release's
 recorded output (`lindhard-cli/tests/data/layout/`), then checks the
 material inside and outside the trench and across each film boundary and
-runs 300 histories. The `--ignored` test named under "The pin" does the same
+runs 300 histories. One of the `--ignored` tests under "The pin" does the same
 with the pinned release itself, and checks that the recorded files and the
 fixture are what that release writes, from GDSII and from OASIS.
 
@@ -205,15 +210,24 @@ Two fields of the tool agreeing with each other would not show that the
 import kept every polygon. The areas are therefore taken from the imported
 geometry:
 
-**At every import**, the area of the convex pieces built from a layer is
-compared with the export's `merged_area_um2`, and the number of polygons
-listed with `polygon_count`. A mismatch stops the import. The tolerance is
-0.01 of a squared database unit plus 1e-9 of the area. On the grid the
-smallest polygon that can be lost has half a grid square, so the absolute
-part cannot hide one; the relative part covers the rounding of a sum of many
-pieces and stays below half a grid square up to 5e8 grid squares (500 um2 at
-a 1 nm grid). For larger layers the polygon count is the check that catches
-a lost polygon.
+**At every import**, the importer checks `polygon_count` and makes two
+area comparisons. A mismatch stops the import.
+
+1. For each polygon, the shoelace formula on integer grid coordinates gives
+   twice the exact area of the hull and each hole. The convex pieces must
+   cover the hull minus its holes, including half grid squares. The tolerance
+   is 0.01 grid square plus 1e-9 of the polygon area for interpolation and
+   summation. The smallest grid triangle has area 0.5 grid square.
+2. The pinned tool drops a half square from each ring before subtracting
+   holes and summing polygons. The importer applies this rule only when
+   comparing the rings with `merged_area_um2`. The tolerance is 0.01 grid
+   square plus eight times the double-precision machine epsilon times the
+   area for unit conversion and JSON rounding.
+
+For example, a right triangle with legs of 1001 nm on a 1 nm grid covers
+0.5010005 um2. The tool reports 0.501 um2 for one and 1.002 um2 for two
+disjoint copies. The target retains the full 1.002001 um2. The second
+`--ignored` test checks both cases and a triangular hole against the pin.
 
 **In the tests**, the area of each layer is computed from the generated
 `[[target.solids]]` (the footprints of the cuboids) and again from the
@@ -248,7 +262,8 @@ simulation:
 | `layer` without `rule`, or `rule` or `fill` without `layer` | `stack[i].rule`, `stack[i].fill` |
 | a film on a layer the layout does not carry | `stack[i].layer` and the layer, with the tool's message |
 | a layer with geometry in the window that no film maps and `ignore` does not list | the layer, as `L/D` |
-| a `klayout-tools` release older than 0.10.14 | the release |
+| a `klayout-tools` release different from the pin | the actual and required releases |
+| solids that shift the beam from the front centre of the window | the resolved entry point in nm |
 | a `schema_version` other than 1 | the version |
 | `truncated: true`, or fewer polygons listed than counted | the layer |
 | a window edge off the database-unit grid | `--region` and the edge |

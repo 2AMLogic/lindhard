@@ -32,6 +32,7 @@
 //! axis `y = z = 0`.
 
 use std::fmt::Write as _;
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -42,10 +43,8 @@ use lindhard_cli::publish::publish_text;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The oldest supported `klayout-tools` release: 0.10.14 is the first with
-/// `klt polygons`. The release the import is tested against is the one in
-/// `tools/klayout-tools.pin` (a test checks that the pin is supported).
-const MIN_KLT_VERSION: [u64; 3] = [0, 10, 14];
+/// The same file as `tools/klayout-tools.pin`, included in the CLI crate.
+const KLT_PIN: &str = include_str!("import_layout/klayout-tools.pin");
 
 /// The `schema_version` of `klt polygons` output this module reads.
 const POLYGONS_SCHEMA_VERSION: u64 = 1;
@@ -55,13 +54,9 @@ const POLYGONS_SCHEMA_VERSION: u64 = 1;
 /// `dbu_um`, so the division only has to absorb binary rounding.
 const GRID_TOL_DBU: f64 = 1e-3;
 
-/// Absolute and relative parts of the tolerance on the area check of
-/// [`build`], the absolute part in squared database units. On the grid the
-/// smallest polygon a merge can produce or lose is half a grid square, so
-/// 0.01 of one cannot hide a lost polygon; the relative part covers the
-/// rounding of a sum of many pieces, and stays below that half square for
-/// layers up to 5e8 grid squares (500 um2 at a 1 nm grid). Past that size
-/// the polygon count check is the one that catches a lost polygon.
+/// Absolute tolerance in squared database units, well below the smallest
+/// grid triangle (half a square). The relative term covers interpolation
+/// and summation of the trapezoids of one polygon.
 const AREA_TOL_DBU2: f64 = 0.01;
 const AREA_TOL_REL: f64 = 1e-9;
 
@@ -354,10 +349,10 @@ impl Klt {
             args.extend(["--layer".to_owned(), name(*k)]);
         }
         let cap = if layers.is_empty() { "1" } else { "0" };
+        // Keep a negative left edge from being parsed as another option.
+        args.push(format!("--region={}", region.arg()));
         args.extend(
             [
-                "--region",
-                &region.arg(),
                 "--max-polygons",
                 cap,
                 "--max-vertices",
@@ -371,30 +366,14 @@ impl Klt {
     }
 }
 
-/// The release number of a `klt --version` line (`klt 0.10.15`): the first
-/// three dot-separated numbers of the first word that starts with a digit.
-fn parse_version(line: &str) -> Option<[u64; 3]> {
-    let word = line
-        .split_whitespace()
-        .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))?;
-    let mut parts = word.split('.').map(|p| {
-        let digits: String = p.chars().take_while(char::is_ascii_digit).collect();
-        digits.parse::<u64>().ok()
-    });
-    Some([parts.next()??, parts.next()??, parts.next()??])
-}
-
 fn check_version(line: &str) -> Result<()> {
-    let [a, b, c] = MIN_KLT_VERSION;
-    let v = parse_version(line).ok_or_else(|| {
+    let pin = KLT_PIN.trim();
+    let version = line.strip_prefix("klt ").ok_or_else(|| {
         anyhow!("cannot read a klayout-tools version from `klt --version`: {line:?}")
     })?;
     ensure!(
-        v >= MIN_KLT_VERSION,
-        "unsupported klayout-tools {}.{}.{}: `klt polygons` needs {a}.{b}.{c} or later",
-        v[0],
-        v[1],
-        v[2]
+        version == pin,
+        "unsupported klayout-tools {version}: this lindhard requires klayout-tools=={pin}"
     );
     Ok(())
 }
@@ -440,6 +419,16 @@ impl Piece {
         let widths = (self.right[0] - self.left[0]) + (self.right[1] - self.left[1]);
         0.5 * (self.y[1] - self.y[0]) as f64 * widths
     }
+}
+
+/// Twice the area of a grid ring by the shoelace formula. Keeping the sum
+/// integral preserves half squares even for polygons far from the origin.
+fn twice_area(ring: &[[i64; 2]]) -> i128 {
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .map(|(&[x, y], &[u, v])| i128::from(x) * i128::from(v) - i128::from(y) * i128::from(u))
+        .sum::<i128>()
+        .abs()
 }
 
 /// Cut the region enclosed by `loops` (a hull and its holes, as closed
@@ -689,11 +678,8 @@ fn material_name(m: &MaterialRef) -> &str {
 ///
 /// The export is refused when it is marked `truncated`, when a layer lists
 /// fewer polygons than its `polygon_count`, when a vertex is off the grid
-/// or outside the window, and when the area of the pieces built from a
-/// layer differs from the export's `merged_area_um2` (tolerance:
-/// [`AREA_TOL_DBU2`]). The last check compares this module's geometry with
-/// a number the tool computed on its own merged region, so it catches a
-/// polygon lost on either side of the seam.
+/// or outside the window, or when the pieces disagree with the grid rings
+/// or the rings disagree with the tool's independent `merged_area_um2`.
 fn build(stack: &StackFile, region: Region, export: &Export) -> Result<Built> {
     ensure!(
         !export.truncated,
@@ -724,6 +710,7 @@ fn build(stack: &StackFile, region: Region, export: &Export) -> Result<Built> {
             l.polygon_count
         );
         let mut pieces = Vec::new();
+        let mut tool_area_dbu2 = 0_i128;
         for p in &l.polygons {
             let mut loops = Vec::with_capacity(1 + p.holes_um.len());
             for ring in std::iter::once(&p.hull_um).chain(&p.holes_um) {
@@ -752,22 +739,42 @@ fn build(stack: &StackFile, region: Region, export: &Export) -> Result<Built> {
                 }
                 loops.push(grid);
             }
-            pieces.extend(decompose(&loops).with_context(|| format!("layer {tag}"))?);
+            // The pin drops a half square from each ring *before* subtracting
+            // holes and summing polygons. Reproduce that only for the tool
+            // comparison. Each polygon's pieces must retain its full area.
+            let hull = twice_area(&loops[0]);
+            let mut twice = hull;
+            tool_area_dbu2 += hull / 2;
+            for hole in &loops[1..] {
+                let area = twice_area(hole);
+                twice -= area;
+                tool_area_dbu2 -= area / 2;
+            }
+            let polygon = decompose(&loops).with_context(|| format!("layer {tag}"))?;
+            let actual: f64 = polygon.iter().map(Piece::area).sum();
+            let expected = twice as f64 * 0.5;
+            ensure!(
+                twice > 0 && (actual - expected).abs() <= AREA_TOL_DBU2 + AREA_TOL_REL * expected,
+                "layer {tag}: the pieces cover {actual} grid squares but the polygon covers \
+                 {expected}; geometry was lost or duplicated"
+            );
+            pieces.extend(polygon);
         }
-        let area_dbu2: f64 = pieces.iter().map(Piece::area).sum();
-        let expected_dbu2 = l.merged_area_um2 / dbu2_um2;
+        // Only unit conversion and JSON rounding remain in this comparison.
+        let reported = l.merged_area_um2 / dbu2_um2;
+        let expected = tool_area_dbu2 as f64;
         ensure!(
-            (area_dbu2 - expected_dbu2).abs() <= AREA_TOL_DBU2 + AREA_TOL_REL * expected_dbu2,
-            "layer {tag}: the imported polygons cover {} um2 but the export reports \
+            (reported - expected).abs() <= AREA_TOL_DBU2 + 8.0 * f64::EPSILON * expected,
+            "layer {tag}: the grid rings give {} um2 after rounding but the export reports \
              merged_area_um2 = {}; geometry was lost or duplicated",
-            area_dbu2 * dbu2_um2,
+            expected * dbu2_um2,
             l.merged_area_um2
         );
         layers.push(LayerReport {
             key,
             polygons: l.polygons.len(),
             pieces: pieces.len(),
-            area_um2: area_dbu2 * dbu2_um2,
+            area_um2: pieces.iter().map(Piece::area).sum::<f64>() * dbu2_um2,
         });
         footprints.push(pieces);
     }
@@ -958,16 +965,45 @@ fn check_base(base: &str) -> Result<()> {
 /// Resolve the generated input as `lindhard check` would, with relative
 /// data paths taken from `dir`.
 fn validate(text: &str, dir: &Path) -> Result<()> {
-    if ElectronInput::is_electron_toml(text) {
-        ElectronInput::from_toml_str(text)?.resolve_in(dir)?;
+    // The CSG scene bounds come from the solids that remain after masking.
+    // Resolution checks for vacuum at the scene's entry point, but that
+    // point can itself have moved away from the window's front centre.
+    let target = if ElectronInput::is_electron_toml(text) {
+        ElectronInput::from_toml_str(text)?.resolve_in(dir)?.target
     } else {
-        Input::from_toml_str(text)?.resolve_in(dir)?;
-    }
+        Input::from_toml_str(text)?.resolve_in(dir)?.target
+    };
+    let entry = target.geometry().entry_point();
+    ensure!(
+        entry == [0.0; 3],
+        "target.solids: the beam entry point would be {:?} nm instead of the window's \
+         front centre [0, 0, 0] nm. Adjust --region or add a fill or blanket film",
+        entry.map(|m| m * 1e9)
+    );
     Ok(())
 }
 
 fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+/// Hash the bytes copied to a private file. Both tool calls use this path
+/// even if the original is replaced. KLayout detects the format by content.
+fn snapshot(layout: &Path) -> Result<(tempfile::TempPath, String)> {
+    let mut input = std::fs::File::open(layout)?;
+    let mut file = tempfile::NamedTempFile::new()?;
+    let mut hash = Sha256::new();
+    let mut buf = [0; 64 * 1024];
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])?;
+        hash.update(&buf[..n]);
+    }
+    let digest = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((file.into_temp_path(), digest))
 }
 
 pub(super) fn run(a: &ImportLayoutArgs) -> Result<()> {
@@ -976,18 +1012,13 @@ pub(super) fn run(a: &ImportLayoutArgs) -> Result<()> {
         .with_context(|| format!("{}: invalid process stack", a.stack.display()))?;
     let base = read(&a.base)?;
     check_base(&base).with_context(|| format!("{}: invalid base", a.base.display()))?;
-    let bytes =
-        std::fs::read(&a.layout).with_context(|| format!("reading {}", a.layout.display()))?;
-    let layout_sha256: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-
     let klt = Klt::parse(&a.klt)?;
     let tool = klt.version()?;
+    let (layout, layout_sha256) =
+        snapshot(&a.layout).with_context(|| format!("snapshotting {}", a.layout.display()))?;
     let top = a.top.as_deref();
     let mapped = stack.mapped();
-    let export = match klt.polygons(&a.layout, top, region, &mapped)? {
+    let export = match klt.polygons(&layout, top, region, &mapped)? {
         Ok(text) => parse_export(&text)?,
         Err(message) => {
             // The tool names a layer the stream does not carry.
@@ -1007,8 +1038,9 @@ pub(super) fn run(a: &ImportLayoutArgs) -> Result<()> {
         }
     };
     let survey = klt
-        .polygons(&a.layout, top, region, &[])?
+        .polygons(&layout, top, region, &[])?
         .map_err(|message| anyhow!("klt polygons: {message}"))?;
+    drop(layout);
     check_survey(&stack, &parse_export(&survey)?)
         .with_context(|| format!("{}: incomplete process stack", a.stack.display()))?;
 

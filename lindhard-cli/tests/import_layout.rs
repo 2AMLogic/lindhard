@@ -15,11 +15,13 @@
 //!   cargo test -p lindhard-cli --test import_layout -- --ignored
 //!   ```
 //!
-//!   It also checks that the recorded files are what the pin prints.
+//!   The live tests check the recorded files and the pin's area rounding.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[cfg(unix)]
+use lindhard::input::electron::ElectronInput;
 use lindhard::input::{Input, Resolved, SolidShape, SolidSpec};
 use serde_json::Value;
 
@@ -148,7 +150,8 @@ impl Case {
             .arg(&self.base)
             .arg("--out")
             .arg(self.out())
-            .args(["--region", region, "--klt", &self.klt])
+            .arg(format!("--region={region}"))
+            .args(["--klt", &self.klt])
             .output()
             .unwrap()
     }
@@ -190,6 +193,11 @@ case "$1" in
       *" --max-polygons 1 "*) f=survey ;;
       *) f=export ;;
     esac
+    printf '%s' "$2" > "$dir/$f.path"
+    cat "$2" > "$dir/$f.gds" || exit 1
+    if [ "$f" = export ] && [ -f "$dir/replacement.gds" ]; then
+      mv "$dir/replacement.gds" "$dir/original.gds" || exit 1
+    fi
     if [ -f "$dir/$f.error" ]; then cat "$dir/$f.error" >&2; exit 1; fi
     cat "$dir/$f.json" ;;
   *) echo "replay: unexpected arguments: $*" >&2; exit 2 ;;
@@ -328,6 +336,7 @@ fn assert_areas_match_stats(c: &Case, window: [f64; 4], stats: &Value) {
 /// and a run of the requested histories.
 fn assert_example_runs(c: &Case) {
     let (text, r) = c.imported();
+    assert_eq!(r.geometry().entry_point(), [0.0; 3]);
     assert!(text.contains(&format!("reader:  klt {}", pin())), "{text}");
     // Window 1.5,0.5,2.5,1.5 um: its centre (2, 1) um is the corner of the
     // trench, which is the quarter with y < 0 and z < 0.
@@ -397,21 +406,121 @@ fn the_example_layout_and_stack_import_check_and_run() {
 
     // What was asked of the tool: its version, the complete polygons of the
     // mapped layer in the window, then every layer with geometry there.
-    let layout = c.layout.display();
+    let layout = std::fs::read_to_string(c.dir.join("export.path")).unwrap();
     assert_eq!(
         replay::calls(&c),
         [
             "--version".to_owned(),
             format!(
-                "polygons {layout} --layer 1/0 --region 1.5,0.5,2.5,1.5 --max-polygons 0 \
+                "polygons {layout} --layer 1/0 --region=1.5,0.5,2.5,1.5 --max-polygons 0 \
                  --max-vertices 0 --format json"
             ),
             format!(
-                "polygons {layout} --region 1.5,0.5,2.5,1.5 --max-polygons 1 --max-vertices 0 \
+                "polygons {layout} --region=1.5,0.5,2.5,1.5 --max-polygons 1 --max-vertices 0 \
                  --format json"
             ),
         ]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn both_calls_read_the_hashed_bytes_when_the_layout_path_is_replaced() {
+    let full = recorded("polygons_full.json");
+    let mut c = replay::case("replaced", &full, &full);
+    let original = std::fs::read(&c.layout).unwrap();
+    c.layout = c.dir.join("original.gds");
+    std::fs::write(&c.layout, &original).unwrap();
+    replay::set(&c, "replacement.gds", "replacement");
+
+    // The stand-in replaces the original path just before the survey.
+    ok(&c.import("-1,0,3,3"));
+    assert_eq!(std::fs::read(&c.layout).unwrap(), b"replacement");
+    for call in ["export", "survey"] {
+        let bytes = std::fs::read(c.dir.join(format!("{call}.gds"))).unwrap();
+        assert_eq!(bytes, original);
+        let snapshot = std::fs::read_to_string(c.dir.join(format!("{call}.path"))).unwrap();
+        assert!(!Path::new(&snapshot).exists(), "snapshot left behind");
+    }
+    let (input, _) = c.imported();
+    let digest = lindhard_cli::table_cache::sha256_hex(&original);
+    assert!(input.contains(&format!("{} (sha256 {digest})", c.layout.display())));
+    let calls = replay::calls(&c);
+    assert_eq!(calls.len(), 3);
+    for call in &calls[1..] {
+        assert!(call.contains(" --region=-1,0,3,3 "), "{call}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ion_and_electron_imports_require_the_window_front_centre() {
+    const MASK: &str = r#"
+ignore = [[1, 1]]
+[[stack]]
+layer = [1, 0]
+rule = "mask"
+material = "Si"
+thickness_nm = 100.0
+"#;
+    const ELECTRON: &str = r#"
+[electron.beam]
+energy_ev = 1000.0
+[electron.transport]
+cutoff_ev = 20.0
+[electron.elastic]
+potential = "thomas-fermi-yukawa"
+[electron.materials.Si]
+optical_elf = "elf.toml"
+[run]
+histories = 10
+seed = 1
+"#;
+    let full = recorded("polygons_full.json");
+    let empty = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
+        "layers":[{"layer":1,"datatype":0,"polygon_count":0,"merged_area_um2":0,"polygons":[]}]}"#;
+    for kind in ["ion", "electron"] {
+        let c = replay::case(&format!("entry-{kind}"), &full, &full);
+        if kind == "electron" {
+            std::fs::write(&c.base, ELECTRON).unwrap();
+            std::fs::copy(
+                repo("examples/electron/synthetic_plasmon_elf.toml"),
+                c.dir.join("elf.toml"),
+            )
+            .unwrap();
+        } else {
+            std::fs::copy(repo("examples/layout/b_5keV_base.toml"), &c.base).unwrap();
+        }
+        // A lone off-centre mask would move the beam laterally.
+        std::fs::write(&c.stack, MASK).unwrap();
+        c.refused(FULL, &["beam entry point", "front centre"]);
+
+        // An empty front mask would move it 100 nm into the stack.
+        let blanket = "[[stack]]\nmaterial = \"Si\"\nthickness_nm = 200.0\n";
+        std::fs::write(&c.stack, format!("{MASK}{blanket}")).unwrap();
+        replay::set(&c, "export.json", empty);
+        replay::set(&c, "survey.json", empty);
+        c.refused("0,2,3,3", &["beam entry point", "front centre"]);
+
+        // Filling the empty front film fixes the origin for either beam.
+        std::fs::write(&c.stack, format!("{MASK}fill = \"Si\"\n")).unwrap();
+        ok(&c.import("0,2,3,3"));
+        let input = std::fs::read_to_string(c.out()).unwrap();
+        let target = if kind == "electron" {
+            ElectronInput::from_toml_str(&input)
+                .unwrap()
+                .resolve_in(&c.dir)
+                .unwrap()
+                .target
+        } else {
+            Input::from_toml_str(&input)
+                .unwrap()
+                .resolve()
+                .unwrap()
+                .target
+        };
+        assert_eq!(target.geometry().entry_point(), [0.0; 3]);
+    }
 }
 
 #[cfg(unix)]
@@ -444,14 +553,19 @@ fn imported_areas_match_klt_stats_for_overlaps_a_hole_and_a_clipped_window() {
 fn an_unsupported_tool_or_export_is_refused_before_anything_is_written() {
     let full = recorded("polygons_full.json");
 
-    // A release without `klt polygons`: nothing but its version is asked.
-    let c = replay::case("old-tool", &full, &full);
-    replay::set(&c, "version", "klt 0.7.0\n");
-    c.refused(
-        FULL,
-        &["unsupported klayout-tools 0.7.0", "0.10.14 or later"],
-    );
-    assert_eq!(replay::calls(&c), ["--version"]);
+    // Even releases with the same verb must match the single pin.
+    for version in ["0.10.14", "0.10.16", "0.10.15.dev3"] {
+        let c = replay::case(&format!("tool-{version}"), &full, &full);
+        replay::set(&c, "version", &format!("klt {version}\n"));
+        c.refused(
+            FULL,
+            &[
+                &format!("unsupported klayout-tools {version}"),
+                &format!("requires klayout-tools=={}", pin()),
+            ],
+        );
+        assert_eq!(replay::calls(&c), ["--version"]);
+    }
 
     let newer = full.replace("\"schema_version\": 1", "\"schema_version\": 2");
     assert_ne!(newer, full);
@@ -535,6 +649,69 @@ fn klt_json(dir: &Path, args: &[&str]) -> Value {
     let o = klt(dir, args);
     ok(&o);
     serde_json::from_slice(&o.stdout).unwrap()
+}
+
+/// The pinned reader truncates each ring area to whole grid squares. Check
+/// single and repeated triangles, and a triangle cut out of a square.
+#[test]
+#[ignore = "runs the klayout-tools release of tools/klayout-tools.pin"]
+fn the_pin_quantizes_each_ring_but_the_import_keeps_half_squares() {
+    let mut c = Case::new("pinned-triangles", &pinned_klt());
+    let shapes = r#"{"shapes":[
+        {"layer":[1,0],"polygon_um":[[0,0],[1.001,0],[0,1.001]]},
+        {"layer":[1,1],"polygon_um":[[0,0],[1.001,0],[0,1.001]]},
+        {"layer":[1,1],"polygon_um":[[2,0],[3.001,0],[2,1.001]]},
+        {"layer":[1,2],"polygon_um":[[0,0],[3,0],[3,3],[0,3],[0,1],
+            [1,1],[1,2.001],[2.001,1],[1,1],[0,1]]}
+    ]}"#;
+    ok(&klt(
+        &c.dir,
+        &["draw", "--params", shapes, "-o", "triangles.gds"],
+    ));
+    c.layout = c.dir.join("triangles.gds");
+    let frame = r#"
+[[stack]]
+layer = [1, 2]
+rule = "mask"
+material = "Si"
+thickness_nm = 20.0
+"#;
+    std::fs::write(&c.stack, format!("{STACK}{frame}")).unwrap();
+    let stats = klt_json(
+        &c.dir,
+        &["stats", "triangles.gds", "--per-layer", "--format", "json"],
+    );
+    // A negative left edge must survive both calls through the CLI.
+    ok(&c.import("-1,0,4,3"));
+    let (input, r) = c.imported();
+    for (datatype, reported, exact) in [
+        (0, 0.501, 0.5010005),
+        (1, 1.002, 1.002001),
+        (2, 8.499, 8.4989995),
+    ] {
+        assert!((stats_area(&stats, [1, datatype]) - reported).abs() < 1e-12);
+        let line = input
+            .lines()
+            .find(|s| s.starts_with(&format!("#   layer 1/{datatype}:")))
+            .unwrap();
+        let area = line
+            .split_once("polygon(s), ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        assert!((area - exact).abs() < 1e-12, "{line}");
+    }
+    // Probe either side of x + y = 1001 nm in the second copy at X = 2 um.
+    let at = |x_nm: f64| {
+        r.geometry()
+            .locate([40e-9, (500.0 + x_nm) * 1e-9, -1000e-9])
+    };
+    assert!(at(500.75).is_some());
+    assert!(at(501.25).is_none());
 }
 
 /// The whole seam against the pinned release itself (needs `uvx` and the

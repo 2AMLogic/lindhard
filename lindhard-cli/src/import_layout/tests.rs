@@ -273,6 +273,35 @@ fn slanted_edges_become_half_spaces_on_the_right_side() {
     assert!(inside > 2000, "{inside}");
 }
 
+#[test]
+fn half_grid_squares_are_kept_in_the_pieces_and_dropped_per_ring_only_for_klt() {
+    // Two disjoint 1001 by 1001 grid triangles. Losing half a square
+    // twice is a full square in the tool's total.
+    let triangles = r#"{"layer": 1, "datatype": 0, "merged_area_um2": 1.002,
+        "polygon_count": 2, "polygons": [
+        {"hull_um": [[0,0],[0,1.001],[1.001,0]], "holes_um": []},
+        {"hull_um": [[2,0],[2,1.001],[3.001,0]], "holes_um": []}]}"#;
+    // Subtracting a triangle as a hole shifts the tool's total in the
+    // opposite direction. The exact area here is 9 - 0.5010005 um2.
+    let frame = r#"{"layer": 1, "datatype": 1, "merged_area_um2": 8.499,
+        "polygon_count": 1, "polygons": [
+        {"hull_um": [[0,0],[0,3],[3,3],[3,0]],
+         "holes_um": [[[1,1],[2.001,1],[1,2.001]]]}]}"#;
+    let data = export(&format!("{triangles}, {frame}"));
+    let (built, _) = resolved(STACK, "0,0,4,3", &data);
+    assert!((built.layers[0].area_um2 - 1.002001).abs() < 1e-12);
+    assert!((built.layers[1].area_um2 - 8.4989995).abs() < 1e-12);
+
+    // Even the exact total is wrong for the pin's quantized field. A
+    // blanket tolerance per polygon would accept this extra grid square.
+    let wrong = data.replace("1.002,", "1.002001,");
+    let e = error(STACK, "0,0,4,3", &wrong);
+    assert!(
+        e.contains("layer 1/0") && e.contains("merged_area_um2"),
+        "{e}"
+    );
+}
+
 fn area(pieces: &[Piece]) -> f64 {
     pieces.iter().map(Piece::area).sum()
 }
@@ -411,6 +440,15 @@ fn an_unsupported_or_incomplete_export_is_refused() {
 
 #[test]
 fn geometry_that_disagrees_with_the_export_is_refused() {
+    // The ring areas still agree with the reported 8 um2, but this "hole"
+    // is outside the hull and the scan lines would add it as material.
+    let outside = full().replace(
+        "[1, 1], [2, 1], [2, 2], [1, 2]",
+        "[3, 1], [4, 1], [4, 2], [3, 2]",
+    );
+    let e = error(STACK, "0,0,4,3", &outside);
+    assert!(e.contains("layer 1/1: the pieces cover"), "{e}");
+
     // A polygon dropped from the list, with the counts adjusted to match.
     let lost = full().replace("\"merged_area_um2\": 8.0", "\"merged_area_um2\": 9.0");
     let e = error(STACK, "0,0,3,3", &lost);
@@ -465,25 +503,21 @@ fn a_layer_with_geometry_in_the_region_needs_a_film_or_an_ignore_entry() {
 
 #[test]
 fn the_tool_version_is_checked() {
-    for ok in [
-        "klt 0.10.14",
-        "klt 0.10.15\n",
-        "klt 0.11.0",
-        "klt 1.0.0",
-        "klt 0.10.15.dev3+g1b91a1d",
+    let pin = KLT_PIN.trim();
+    check_version(&format!("klt {pin}")).unwrap();
+    for bad in [
+        "0.7.0",
+        "0.10",
+        "1.0.0",
+        &format!("{pin}.dev3+g1b91a1d"),
+        &format!("{pin}rc1"),
     ] {
-        check_version(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        let e = check_version(&format!("klt {bad}"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(&format!("requires klayout-tools=={pin}")), "{e}");
     }
-    for (bad, what) in [
-        ("klt 0.7.0", "unsupported klayout-tools 0.7.0"),
-        ("klt 0.10.13", "unsupported klayout-tools 0.10.13"),
-        ("klt 0.9.2", "`klt polygons` needs 0.10.14 or later"),
-        ("usage: klt", "cannot read a klayout-tools version"),
-        ("klt 0.10", "cannot read a klayout-tools version"),
-    ] {
-        let e = check_version(bad).unwrap_err().to_string();
-        assert!(e.contains(what), "{bad}: {e}");
-    }
+    assert!(check_version("usage: klt").is_err());
 }
 
 #[test]

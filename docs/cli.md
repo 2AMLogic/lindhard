@@ -93,16 +93,16 @@ lindhard run input.toml --out dir/
 
 Builds a `[[target.solids]]` target (below) from a window of a GDSII or OASIS
 layout and a process stack, and writes it after a copy of a base run
-description as one input file. lindhard does not read the layout: the
-`klayout-tools` command `klt polygons` does, and its JSON output is what the
-import reads. The release this is tested against is the one in
+description as one input file. The `klayout-tools` command `klt polygons`
+parses the layout and the importer reads its JSON output.
+The CLI requires the exact release in
 [`tools/klayout-tools.pin`](../tools/klayout-tools.pin). The book's
 [Layout cross-section import](../book/src/guide/layout-import.md) page has
 the fields read, the checks made and the limits.
 
 | Argument | Meaning |
 |---|---|
-| `LAYOUT` | the GDSII or OASIS file, passed to `klt polygons` |
+| `LAYOUT` | the GDSII or OASIS file. Both calls to `klt polygons` read a private copy hashed during import |
 | `--stack FILE` | the process stack (below) |
 | `--region LEFT,BOTTOM,RIGHT,TOP` | the window to import, in micrometres, in the top cell's frame. Its edges must lie on the layout's database-unit grid |
 | `--top CELL` | the top cell, when the layout has more than one |
@@ -139,20 +139,23 @@ ends.
 
 **Frame.** Layout `X` becomes target `y` and layout `Y` becomes target `z`,
 in nm from the centre of the window, so the beam enters at the window's
-centre on the axis `y = z = 0`. A comment header in the output records the
+centre on the axis `y = z = 0`. The import fails if the generated solids
+would move the entry point away from `(0, 0, 0)`. A comment header records the
 layout's path and SHA-256, the top cell, the database unit, the window, the
 tool release and, for each layer, the merged polygon count and area.
 
-**Errors.** The import exits non-zero, writing nothing, with a message that
-names the key (`stack[1].thickness_nm`, `stack[2].layer`, `--region`) or the
-layer (`1/0`) for: an invalid stack; a film on a layer the layout does not
-carry; a layer with geometry in the window that is neither mapped nor
-ignored; a `klayout-tools` release older than 0.10.14 (the first with `klt
-polygons`); an export whose `schema_version` is not 1, that is marked
-`truncated`, or whose polygons do not add up to the area it reports; a window
-off the grid; a base with a `[target]` table; and a generated input that does
-not resolve (for example a window whose centre is in vacuum at the front
-surface).
+**Errors.** The import exits non-zero without publishing an input file if
+the stack is invalid, a mapped layer is absent, or a layer in the window
+is neither mapped nor ignored. The message identifies the key (such as
+`stack[1].thickness_nm`) or the layer (such as `1/0`). The importer also
+rejects an off-grid window, a base with a `[target]` table or a generated
+input that fails to resolve, including a beam entry point in vacuum.
+
+The tool must match the pin and return a complete export with
+`schema_version = 1` and `truncated = false` for the mapped layers.
+The importer checks each polygon's exact grid area against its convex
+pieces. It rounds each ring down to whole grid squares only when checking
+the tool's reported area.
 
 Example: [`../examples/layout/`](../examples/layout/).
 
