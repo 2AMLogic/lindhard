@@ -590,6 +590,31 @@ fn rule_surface_start_ignores_other_parts_of_its_solid_further_along() {
                 assert!(next.distance > near, "{what}: {next:?}");
             }
 
+            // The side moved away from the origin by far less than `tol`, and a
+            // flight that crosses it part of the way along.
+            let (n, shift) = ([0.0, slope / w, -1.0 / w], 1e-3 * g.tolerance_m());
+            let triangle = Csg::Intersection(vec![
+                Csg::cuboid([0.0, -far, -slope * far], [500.0, -near, -slope * near]),
+                Csg::half_space(n, -shift),
+            ]);
+            let mask = Csg::Union(vec![square.clone(), triangle]);
+            let slab = Csg::cuboid([0.0, -1000.0, -3000.0], [500.0, 1000.0, 1000.0]);
+            let g = CsgGeometry::new(vec![si(), carbon()], vec![(mask, 0), (slab, 1)]).unwrap();
+            let crossing = (near + 1.0) * w / sin;
+            let turn = -shift / crossing;
+            let d = [cos, -sin / w + turn * n[1], -sin * slope / w + turn * n[2]];
+            let next = g.exit(1, o, d, 1e9).unwrap();
+            assert!((next.distance / crossing - 1.0).abs() < 1e-3, "{next:?}");
+            assert_eq!(enter(&next).0, 0);
+            for limit in [1e-3 * near, 1e9] {
+                let e = g.exit(0, o, d, limit).expect("the flight leaves");
+                assert_eq!(
+                    (e.distance, enter(&e)),
+                    (0.0, (1, o)),
+                    "{near} {far} {slope}"
+                );
+            }
+
             // The square's own face still holds a start rounded to outside it.
             let tol = g.tolerance_m();
             let e = g.exit(0, [1.0, -0.1 * tol, 1.0], [1.0, 1e-3, 0.0], 1e9);
