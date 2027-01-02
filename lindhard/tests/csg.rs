@@ -531,6 +531,58 @@ fn reflection_at_a_rotated_right_angle_uses_both_faces() {
 }
 
 #[test]
+fn reflection_at_a_45_degree_tip_keeps_depth_and_varies_smoothly_with_azimuth() {
+    // The imported triangular mask 0 <= z <= y, its mirror in y = z,
+    // and the other diagonal. Turn the beam with each triangle.
+    let (sin, cos) = 7f64.to_radians().sin_cos();
+    for (swap, sign) in [(false, 1.0), (true, 1.0), (false, -1.0)] {
+        let orient = |x, y, z| if swap { [x, z, y] } else { [x, y, sign * z] };
+        let end = orient(10e-9, 100e-9, 100e-9);
+        let mask = Csg::cuboid(end.map(|v: f64| v.min(0.0)), end.map(|v| v.max(0.0)))
+            .intersect(Csg::half_space(orient(0.0, -1.0, 1.0), 0.0));
+        // Changing the window can round a cut at a probe endpoint just
+        // beyond it. The same two sides must still be found.
+        for w in [200e-9, 241e-9] {
+            let slab = Csg::cuboid([10e-9, -w, -w], [40e-9, w, w]);
+            let g = CsgGeometry::new(vec![si()], vec![(mask.clone(), 0), (slab, 0)]).unwrap();
+            let mut previous: Option<f64> = None;
+            for tenth in 0..3600 {
+                let azimuth = f64::from(tenth) / 10.0;
+                let (s, c) = azimuth.to_radians().sin_cos();
+                let d = orient(cos, sin * c, sin * s);
+                let e = g.exit(0, [0.0; 3], d, 1.0).unwrap();
+                if e.distance > 0.0 {
+                    assert!(azimuth <= 45.0);
+                    continue;
+                }
+                let (face, n) = escape(&e);
+                assert_eq!((face, n[0]), (Face::Side, 0.0), "{azimuth}°: {e:?}");
+                let dn = d[1] * n[1] + d[2] * n[2];
+                let back = [0, 1, 2].map(|k| d[k] - 2.0 * dn * n[k]);
+                let next = g.exit(0, [0.0; 3], back, 1.0).unwrap();
+                assert!(close(next.at[0], 40e-9), "{azimuth}°: {next:?}");
+
+                // Between 90 and 315 degrees neither side alone can
+                // reflect into the mask. For a fixed interior aim angle a,
+                // E_normal = E_lateral sin²((azimuth - a) / 2), so its
+                // slope is at most E_lateral / 2 per radian.
+                if tenth > 900 && tenth < 3150 {
+                    let energy = 200.0 * dn * dn;
+                    if let Some(last) = previous {
+                        let bound = 0.5 * 200.0 * sin * sin * 0.1_f64.to_radians();
+                        assert!(
+                            (energy - last).abs() <= bound,
+                            "{azimuth}°: {last} to {energy}"
+                        );
+                    }
+                    previous = Some(energy);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn reflection_at_two_touching_triangles() {
     // The two prisms of an imported 10 nm mask. The second meets the
     // y = 0 plane of its bounding box only at the tip of its slanted face.

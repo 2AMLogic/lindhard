@@ -96,7 +96,8 @@
 //! reflect into a gap can trap a flight at the same point. In that case CSG
 //! looks for a local face that reflects into the solid. If no single face
 //! works, it uses the plane that reflects the flight towards a nearby point
-//! inside the solid, preserving the depth component when possible.
+//! inside the solid. It tries directions that preserve the depth component
+//! first, preferring points clear of the local faces.
 //!
 //! # Ray classification
 //!
@@ -772,7 +773,7 @@ impl CsgGeometry {
         returns: impl Fn(V3) -> bool,
     ) -> Option<V3> {
         let radius = self.tol / 3f64.sqrt();
-        let mut fallback = None;
+        let mut offsets = Vec::new();
         let mut faces = Vec::new();
         let mut rectangular = true;
         for k in 0..3 {
@@ -789,7 +790,10 @@ impl CsgGeometry {
                         continue;
                     }
                     for (t, n) in [(s.t0, s.n0), (s.t1, s.n1)] {
-                        if t.abs() > radius {
+                        // At a diagonal face the multiply and divide in
+                        // the plane crossing can round an endpoint one
+                        // step beyond the edge.
+                        if t.abs() > radius.next_up() {
                             continue;
                         }
                         if returns(n) {
@@ -797,26 +801,13 @@ impl CsgGeometry {
                         }
                         // Only exposed faces count. A bounding plane can
                         // meet a wedge just at its tip.
-                        if rectangular && !faces.contains(&n) {
-                            rectangular = faces.iter().all(|&f| outward(f, n) == 0.0);
+                        if !faces.contains(&n) {
+                            rectangular &= faces.iter().all(|&f| outward(f, n) == 0.0);
                             faces.push(n);
                         }
                     }
-                    // No single face need reflect into a sharp corner. Aim
-                    // instead at the middle of the edge's interior interval.
-                    // For unit d and u, the normal along d - u reflects d
-                    // into u. Prefer preserving depth velocity, as a side
-                    // reflection in an extruded film does.
-                    if fallback.is_none() {
-                        offset[k] = 0.5 * (lo + hi);
-                        let r = dir[1].hypot(dir[2]) / offset[1].hypot(offset[2]);
-                        let lateral = [dir[0], offset[1] * r, offset[2] * r];
-                        fallback = [lateral, normalize(offset)]
-                            .into_iter()
-                            .filter(|&u| u != dir)
-                            .map(|u| normalize(sub(dir, u)))
-                            .find(|&n| returns(n));
-                    }
+                    offset[k] = 0.5 * (lo + hi);
+                    offsets.push(offset);
                 }
             }
         }
@@ -825,15 +816,34 @@ impl CsgGeometry {
         // so every face is tested with its own normal energy.
         if rectangular && faces.len() > 1 {
             let mut steepest = 0.0;
-            for n in faces {
+            let mut face = None;
+            for &n in &faces {
                 let out = outward(n, dir);
                 if out > steepest {
                     steepest = out;
-                    fallback = Some(n);
+                    face = Some(n);
                 }
             }
+            if face.is_some() {
+                return face;
+            }
         }
-        fallback
+
+        // An entire probe edge can lie in a face (e.g. y = z). Prefer
+        // interior midpoints before testing any reflection, so rounding
+        // in the reflected ray cannot select a grazing aim at some azimuths.
+        offsets.sort_by_key(|&p| faces.iter().any(|&n| outward(n, p) == 0.0));
+        // For unit d and u the normal along d - u reflects d into u.
+        // Try every aim that preserves the depth velocity before changing it.
+        let lateral = offsets.iter().map(|p| {
+            let r = dir[1].hypot(dir[2]) / p[1].hypot(p[2]);
+            [dir[0], p[1] * r, p[2] * r]
+        });
+        lateral
+            .chain(offsets.iter().copied().map(normalize))
+            .filter(|&u| u != dir)
+            .map(|u| normalize(sub(dir, u)))
+            .find(|&n| returns(n))
     }
 
     /// How a flight goes on that starts in `region` but is not in it at
@@ -894,7 +904,7 @@ impl CsgGeometry {
     }
 }
 
-/// The component of the unit vector `dir` along the normal `n`, or 0 where it
+/// The component of the vector `dir` along the unit normal `n`, or 0 where it
 /// is within the rounding error of the scalar product: the flight then lies in
 /// the face, and reflecting it in the face would not turn it round. A
 /// component along a coordinate axis is exact, however small.
