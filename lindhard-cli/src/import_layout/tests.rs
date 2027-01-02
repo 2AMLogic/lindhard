@@ -5,6 +5,7 @@
 //! `lindhard-cli/tests/import_layout.rs`.
 
 use super::*;
+use lindhard::geometry::Flight;
 use lindhard::input::Resolved;
 
 /// A cap, a film patterned by 1/1 (mask), one patterned by 1/0 (etch, with
@@ -273,6 +274,107 @@ fn slanted_edges_become_half_spaces_on_the_right_side() {
     assert!(inside > 2000, "{inside}");
 }
 
+/// The half of the window `[left, bottom, right, top]` (database units)
+/// above a side from `p` to `q` on its left and right edges, as silicon in
+/// oxide. Its vertical edge facing the side is set back by one unit from a
+/// third of the side's height upwards, which cuts the side in two at a point
+/// off the grid.
+fn half_window([l, b, r, t]: [i64; 4], p: i64, q: i64) -> (Built, Resolved) {
+    let um = |v: i64| v as f64 * 1e-3;
+    let step = p.min(q) + (p - q).abs() / 3 + 1;
+    let hull = if p < q {
+        vec![[l, p], [r, q], [r, t], [l + 1, t], [l + 1, step], [l, step]]
+    } else {
+        vec![[l, p], [r, q], [r, step], [r - 1, step], [r - 1, t], [l, t]]
+    };
+    let area = (r - l) * (2 * t - p - q) / 2 - (t - step);
+    let hull: Vec<_> = hull.iter().map(|v| v.map(um)).collect();
+    let data = export(&format!(
+        r#"{{"layer": 1, "datatype": 0, "merged_area_um2": {}, "polygon_count": 1,
+            "polygons": [{{"hull_um": {hull:?}, "holes_um": []}}]}}"#,
+        area as f64 * 1e-6
+    ));
+    let stack = "[[stack]]\nlayer = [1, 0]\nrule = \"mask\"\nmaterial = \"Si\"\n\
+                 fill = \"SiO2\"\nthickness_nm = 100.0\n";
+    let region = [l, b, r, t].map(|v| um(v).to_string()).join(",");
+    resolved(stack, &region, &data)
+}
+
+#[test]
+fn a_side_through_the_window_centre_stays_there_when_the_window_is_resized() {
+    /// The material of a flight straight down from the window's centre,
+    /// which must stay in it through the whole film.
+    fn beam(r: &Resolved) -> &str {
+        let region = r.geometry().locate([0.0; 3]).unwrap();
+        for limit in [1e-9, 99e-9] {
+            let flight = r
+                .geometry()
+                .flight(region, [0.0; 3], [1.0, 0.0, 0.0], limit);
+            assert_eq!(flight, Flight::Clear { region }, "{limit}");
+        }
+        &r.layers[region].source
+    }
+    let half_spaces = |b: &Built| -> Vec<([f64; 3], f64)> {
+        fn walk(s: &SolidShape, out: &mut Vec<([f64; 3], f64)>) {
+            match s {
+                SolidShape::HalfSpace { normal, offset_nm } => out.push((*normal, *offset_nm)),
+                SolidShape::Intersection { of } | SolidShape::Union { of } => {
+                    of.iter().for_each(|s| walk(s, out));
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for (_, s) in &b.solids {
+            if let SolidSpec::Intersection { of, .. } | SolidSpec::Union { of, .. } = s {
+                of.iter().for_each(|s| walk(s, &mut out));
+            }
+        }
+        out
+    };
+    // Rises of 2 in 3 and 7 in 5, up and down, in windows of several sizes
+    // around the layout's origin and around a distant point, and with the
+    // centre between two grid points (odd `k`).
+    for (run, rise) in [(3, 2), (3, -2), (5, 7), (5, -7)] {
+        for centre in [[0, 0], [123_457, -98_765]] {
+            let mut normals: Option<Vec<[f64; 3]>> = None;
+            for k in [7, 40, 61, 120, 124, 128] {
+                // The window is twice as high as the side, so the side also
+                // ends on its left and right edges.
+                let (w, h) = (run * k, 2 * i64::abs(rise) * k);
+                let [l, b] = [centre[0] - w / 2, centre[1] - h / 2];
+                let window = [l, b, l + w, b + h];
+                let p = b + (h - rise * k) / 2;
+                let at = format!("rise {rise} in {run}, centre {centre:?}, k = {k}");
+                if (h - rise * k) % 2 != 0 {
+                    continue;
+                }
+                let (built, r) = half_window(window, p, p + rise * k);
+                let found = half_spaces(&built);
+                assert_eq!(found.len(), 2, "{at}");
+                assert!(found.iter().all(|(_, o)| *o == 0.0), "{at}: {found:?}");
+                // The same side in every window, to the last bit.
+                let found: Vec<_> = found.into_iter().map(|(n, _)| n).collect();
+                assert_eq!(normals.get_or_insert_with(|| found.clone()), &found, "{at}");
+                // Rule 2 of the CSG module: (1, 1, 1) points from the side
+                // into silicon unless the side rises by more than 1 in 1.
+                let silicon = if rise > run { "SiO2" } else { "Si" };
+                assert_eq!(beam(&r), silicon, "{at}");
+
+                // One grid unit up or down is off the centre.
+                for (shift, name) in [(1, "SiO2"), (-1, "Si")] {
+                    let (built, r) = half_window(window, p + shift, p + shift + rise * k);
+                    assert!(
+                        half_spaces(&built).iter().all(|(_, o)| o.abs() > 0.1),
+                        "{at}"
+                    );
+                    assert_eq!(beam(&r), name, "{at}, shifted by {shift}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn half_grid_squares_are_kept_in_the_pieces_and_dropped_per_ring_only_for_klt() {
     // Two disjoint 1001 by 1001 grid triangles. Losing half a square
@@ -354,7 +456,8 @@ fn a_rectangle_is_one_piece_whatever_other_vertices_cut_the_strips() {
     assert!(pieces.contains(&Piece {
         y: [0, 3],
         left: [0.0; 2],
-        right: [1.0; 2]
+        right: [1.0; 2],
+        sides: [[[0, 0]; 2], [[1, 0]; 2]],
     }));
 }
 
@@ -383,7 +486,8 @@ fn a_slanted_piece_is_extended_through_the_lines_of_other_vertices() {
     assert!(pieces.contains(&Piece {
         y: [100, 1078],
         left: [3900.0, 3910.0],
-        right: [3960.0, 3950.0]
+        right: [3960.0, 3950.0],
+        sides: [[[3900, 100], [3910, 1078]], [[3960, 100], [3950, 1078]]],
     }));
 
     // A side that bends is not one side: a hexagon is two pieces.

@@ -167,7 +167,9 @@ sorted from left to right, bound its interior in pairs (the odd-parity rule
 of scan-line polygon filling), which leaves holes out without treating them
 separately. A piece with vertical sides is a `cuboid`; a piece with a
 slanted side is the `intersection` of its bounding cuboid with a
-`half_space` per slanted side. The pieces of a layer are joined in one
+`half_space` per slanted side. The distance of that side from the centre of
+the window is computed on the layout grid, so a side through the centre has
+`offset_nm = 0` for every window that is centred there. The pieces of a layer are joined in one
 `union`, so a patterned film is at most two solids (the material and the
 fill). A piece whose two sides continue across a line is extended instead of
 cut there, so the number of pieces grows with the number of vertices.

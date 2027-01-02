@@ -415,11 +415,15 @@ struct Piece {
     y: [i64; 2],
     left: [f64; 2],
     right: [f64; 2],
+    /// The [`side`]s that the left and right edges lie on. Their ends are on
+    /// the grid, while `left` and `right` are rounded where a line cuts a
+    /// slanted edge.
+    sides: [Edge; 2],
 }
 
 impl Piece {
     fn is_rectangle(&self) -> bool {
-        self.left[0] == self.left[1] && self.right[0] == self.right[1]
+        self.sides.iter().all(|[lo, hi]| lo[0] == hi[0])
     }
 
     /// Area, squared database units.
@@ -441,6 +445,18 @@ fn twice_area(ring: &[[i64; 2]]) -> i128 {
 
 /// A polygon edge that is not horizontal, lower end first.
 type Edge = [[i64; 2]; 2];
+
+/// The name of the side of a piece that lies on `edge`. A vertical side is
+/// named by its abscissa alone: it continues from one edge into another
+/// above it.
+fn side(edge: Edge) -> Edge {
+    let [lo, hi] = edge;
+    if lo[0] == hi[0] {
+        [[lo[0], 0]; 2]
+    } else {
+        edge
+    }
+}
 
 /// Where `edge` crosses the line `y`, which it reaches.
 fn x_at([lo, hi]: Edge, y: i64) -> f64 {
@@ -488,17 +504,8 @@ fn decompose(loops: &[Vec<[i64; 2]>]) -> Result<Vec<Piece>> {
     let mut active: Vec<Edge> = Vec::new();
     let mut pieces: Vec<Piece> = Vec::new();
     // Indices into `pieces` of those that end on the current line, by their
-    // sides. A vertical side is named by its abscissa alone: it continues
-    // from one edge into another above it.
+    // sides.
     let mut open: HashMap<[Edge; 2], usize> = HashMap::new();
-    let side = |e: Edge| {
-        let [lo, hi] = e;
-        if lo[0] == hi[0] {
-            [[lo[0], 0]; 2]
-        } else {
-            e
-        }
-    };
     for w in ys.windows(2) {
         let (ya, yb) = (w[0], w[1]);
         active.retain(|[_, hi]| hi[1] > ya);
@@ -530,6 +537,7 @@ fn decompose(loops: &[Vec<[i64; 2]>]) -> Result<Vec<Piece>> {
                         y: [ya, yb],
                         left,
                         right,
+                        sides: [l, r],
                     });
                     pieces.len() - 1
                 }
@@ -612,24 +620,54 @@ impl Frame {
             return cuboid;
         }
         let mut of = vec![cuboid];
-        // A side runs from (side[0], z[0]) up to (side[1], z[1]) in the
-        // (y, z) plane. Its normal towards smaller y is (-dz, dy); the
-        // piece lies on the other side of its left edge, and on that side
-        // of its right edge.
-        for (side, sign) in [(left, 1.0), (right, -1.0)] {
-            if side[0] == side[1] {
-                continue;
+        // The piece lies to the right of its left side and to the left of
+        // its right side.
+        for (side, sign) in piece.sides.into_iter().zip([1, -1]) {
+            if side[0][0] != side[1][0] {
+                of.push(self.half_space(side, sign));
             }
-            let (dy, dz) = (side[1] - side[0], z[1] - z[0]);
-            let len = dy.hypot(dz);
-            let normal = [0.0, -sign * dz / len, sign * dy / len];
-            of.push(SolidShape::HalfSpace {
-                normal,
-                offset_nm: normal[1] * side[0] + normal[2] * z[0],
-            });
         }
         SolidShape::Intersection { of }
     }
+
+    /// The half-space bounded by the line through `side`, to the right of it
+    /// for `sign` 1 and to the left for -1.
+    ///
+    /// The signed distance of the line from the window's centre is taken from
+    /// the grid in integers (the centre is on the grid in half units) and
+    /// rounded only once. A line through the centre, where the beam enters,
+    /// therefore has offset 0 whatever the window, and any other has not. A
+    /// flight along the line would otherwise be on either side of it by
+    /// rounding. The direction is reduced to lowest terms, so a side has the
+    /// same normal wherever a window or a vertex cuts it.
+    fn half_space(&self, [lo, hi]: Edge, sign: i128) -> SolidShape {
+        let [l, b, r, t] = self.window.map(i128::from);
+        let (dx, dy) = (
+            i128::from(hi[0]) - i128::from(lo[0]),
+            i128::from(hi[1]) - i128::from(lo[1]),
+        );
+        let g = gcd(dx, dy);
+        // The normal towards smaller x is (-dy, dx).
+        let (nx, ny) = (-sign * dy / g, sign * dx / g);
+        let twice_offset =
+            nx * (2 * i128::from(lo[0]) - (l + r)) + ny * (2 * i128::from(lo[1]) - (b + t));
+        let (nx, ny) = (nx as f64, ny as f64);
+        let len = nx.hypot(ny);
+        SolidShape::HalfSpace {
+            normal: [0.0, nx / len, ny / len],
+            offset_nm: 0.5 * twice_offset as f64 / len * self.dbu_nm,
+        }
+    }
+}
+
+/// The greatest common divisor of two integers that are not both 0, by
+/// Euclid's algorithm.
+fn gcd(a: i128, b: i128) -> i128 {
+    let (mut a, mut b) = (a.abs(), b.abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
 
 /// `um` as a grid coordinate, or `None` when it is off the grid.
