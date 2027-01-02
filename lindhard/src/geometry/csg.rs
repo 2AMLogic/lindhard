@@ -90,8 +90,9 @@
 //! [`Face::Side`](super::Face::Side) otherwise.
 //!
 //! At a corner there may be no unique normal. For a zero-distance escape,
-//! a reflection must allow the flight to leave the corner. A box can reflect
-//! one component at a time. Where parts of a solid meet, a face that would
+//! a reflection must allow the flight to leave the corner. At a rectangular
+//! corner the barrier acts on each perpendicular face in turn, even when
+//! the corner is part of a larger solid. Where parts meet, a face that would
 //! reflect into a gap can trap a flight at the same point. In that case CSG
 //! looks for a local face that reflects into the solid. If no single face
 //! works, it uses the plane that reflects the flight towards a nearby point
@@ -739,9 +740,7 @@ impl CsgGeometry {
         };
         let reflected = |n| sub(dir, scale(n, 2.0 * dot(dir, n)));
         if let Some((t, n)) = exit {
-            // At a box corner each reflection fixes one independent
-            // component, so retain the actual box faces.
-            if t > 0.0 || matches!(csg, Csg::Primitive(Primitive::Cuboid { .. })) {
+            if t > 0.0 {
                 return (t, n);
             }
             let back = reflected(n);
@@ -774,6 +773,8 @@ impl CsgGeometry {
     ) -> Option<V3> {
         let radius = self.tol / 3f64.sqrt();
         let mut fallback = None;
+        let mut faces = Vec::new();
+        let mut rectangular = true;
         for k in 0..3 {
             for m in 0..8 {
                 let mut offset = scale(ownership::octant(m), radius);
@@ -788,8 +789,17 @@ impl CsgGeometry {
                         continue;
                     }
                     for (t, n) in [(s.t0, s.n0), (s.t1, s.n1)] {
-                        if t.abs() <= radius && returns(n) {
+                        if t.abs() > radius {
+                            continue;
+                        }
+                        if returns(n) {
                             return Some(n);
+                        }
+                        // Only exposed faces count. A bounding plane can
+                        // meet a wedge just at its tip.
+                        if rectangular && !faces.contains(&n) {
+                            rectangular = faces.iter().all(|&f| outward(f, n) == 0.0);
+                            faces.push(n);
                         }
                     }
                     // No single face need reflect into a sharp corner. Aim
@@ -807,6 +817,19 @@ impl CsgGeometry {
                             .map(|u| normalize(sub(dir, u)))
                             .find(|&n| returns(n));
                     }
+                }
+            }
+        }
+        // At a rectangular corner each reflection turns one independent
+        // component inward. Apply the barrier to the steepest face first
+        // so every face is tested with its own normal energy.
+        if rectangular && faces.len() > 1 {
+            let mut steepest = 0.0;
+            for n in faces {
+                let out = outward(n, dir);
+                if out > steepest {
+                    steepest = out;
+                    fallback = Some(n);
                 }
             }
         }

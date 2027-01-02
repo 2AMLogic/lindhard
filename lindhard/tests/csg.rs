@@ -454,6 +454,37 @@ fn rule_surface_start_heading_out_of_its_own_region_leaves_at_once() {
     assert_eq!((e.distance, escape(&e).1), (0.0, [0.0, -1.0, 0.0]));
 }
 
+#[test]
+fn reflection_at_a_box_corner_uses_each_face_in_any_csg_tree() {
+    let cube = Csg::cuboid([0.0; 3], [1.0; 3]);
+    let far = Csg::cuboid([2.0; 3], [3.0; 3]);
+    for solid in [
+        cube.clone(),
+        Csg::Union(vec![cube.clone()]),
+        far.clone().union(cube.clone()),
+        cube.minus(far),
+        six_planes([0.0; 3], [1.0; 3]),
+    ] {
+        let g = one(solid);
+        // Start at a vertex heading out of all three faces. With an
+        // unlimited barrier each reflection turns one component inward.
+        for (start, sign) in [([0.0; 3], -1.0), ([1.0; 3], 1.0)] {
+            let mut d = [6.0, 3.0, 2.0].map(|v| sign * v / 7.0);
+            for k in 0..3 {
+                let e = g.exit(0, start, d, 10.0).unwrap();
+                let mut n = [0.0; 3];
+                n[k] = sign;
+                assert_eq!((e.distance, escape(&e).1), (0.0, n), "{start:?} {d:?}");
+                d[k] = -d[k];
+            }
+            assert!(close(
+                g.exit(0, start, d, 10.0).unwrap().distance,
+                7.0 / 6.0
+            ));
+        }
+    }
+}
+
 /// The part of the slab `0 <= x <= 1` between the angles `a` and `b` (radians,
 /// `a < b < a + pi`) about the `x` axis, measured from `y` towards `z`.
 fn wedge(a: f64, b: f64) -> Csg {
@@ -466,12 +497,12 @@ fn wedge(a: f64, b: f64) -> Csg {
 
 /// Reflect on every escape from the start, however large the normal energy.
 /// A barrier that never lets the ion through must still let it travel.
-fn reflect_at_corner(g: &CsgGeometry, azimuth: f64) -> usize {
+fn reflect_at_corner(g: &CsgGeometry, azimuth: f64, max_reflections: usize) -> usize {
     let (sin, cos) = 7f64.to_radians().sin_cos();
     let (s, c) = azimuth.to_radians().sin_cos();
     let mut dir = [cos, sin * c, sin * s];
     let start = [0.0; 3];
-    for reflections in 0..=1 {
+    for reflections in 0..=max_reflections {
         let e = g.exit(0, start, dir, 1e9).unwrap();
         if e.distance > g.tolerance_m() {
             assert_eq!(escape(&e).0, Face::Back, "{azimuth}°: {e:?}");
@@ -484,7 +515,19 @@ fn reflect_at_corner(g: &CsgGeometry, azimuth: f64) -> usize {
         assert!(dn > 0.0 && close(n.iter().map(|x| x * x).sum(), 1.0));
         dir = [0, 1, 2].map(|k| dir[k] - 2.0 * dn * n[k]);
     }
-    panic!("reflections at {azimuth}° never left the corner: {dir:?}");
+    panic!("still at the corner after {max_reflections} reflections at {azimuth}°: {dir:?}");
+}
+
+#[test]
+fn reflection_at_a_rotated_right_angle_uses_both_faces() {
+    // The sides y = ±z pass through the diagonal probes. Only the cuts
+    // between those probes reveal the inside of this corner.
+    let g = one(Csg::Intersection(vec![
+        Csg::cuboid([0.0, -1.0, -1.0], [1.0; 3]),
+        Csg::half_space([0.0, 1.0, 1.0], 0.0),
+        Csg::half_space([0.0, 1.0, -1.0], 0.0),
+    ]));
+    assert_eq!(reflect_at_corner(&g, 0.0, 2), 2);
 }
 
 #[test]
@@ -496,9 +539,16 @@ fn reflection_at_two_touching_triangles() {
         .intersect(Csg::half_space(cut, 150.0 * 40e-9));
     let right = Csg::cuboid([0.0; 3], [10e-9, 40e-9, 150e-9]).intersect(Csg::half_space(cut, 0.0));
     let slab = Csg::cuboid([10e-9, -200e-9, -200e-9], [40e-9, 200e-9, 200e-9]);
-    let g = CsgGeometry::new(vec![si()], vec![(left.union(right), 0), (slab, 0)]).unwrap();
-    assert_eq!(g.locate([0.0; 3]), Some(0));
-    assert_eq!(reflect_at_corner(&g, 225.0), 1);
+    // The bounding plane touches the tip without forming a face there.
+    // Both masks must admit the reflected ray after at most one bounce.
+    for mask in [left.union(right.clone()), right] {
+        let g = CsgGeometry::new(vec![si()], vec![(mask, 0), (slab.clone(), 0)]).unwrap();
+        assert_eq!(g.locate([0.0; 3]), Some(0));
+        assert_eq!(reflect_at_corner(&g, 225.0, 1), 1);
+        for tenth in 0..3600 {
+            reflect_at_corner(&g, f64::from(tenth) / 10.0, 1);
+        }
+    }
 }
 
 #[test]
@@ -511,14 +561,14 @@ fn reflection_at_three_touching_wedges() {
     ]));
     assert_eq!(g.locate([0.0; 3]), Some(0));
     for tenth in 0..3600 {
-        reflect_at_corner(&g, f64::from(tenth) / 10.0);
+        reflect_at_corner(&g, f64::from(tenth) / 10.0, 1);
     }
 }
 
 #[test]
 fn reflection_at_a_wedge_between_diagonal_offsets() {
     let g = one(wedge(0.1, 0.11));
-    assert_eq!(reflect_at_corner(&g, 90.0), 1);
+    assert_eq!(reflect_at_corner(&g, 90.0, 1), 1);
 }
 
 #[test]

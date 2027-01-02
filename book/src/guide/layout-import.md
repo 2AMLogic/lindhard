@@ -266,7 +266,8 @@ simulation:
 | a `klayout-tools` release different from the pin | the actual and required releases |
 | solids that shift the beam from the front centre of the window | the resolved entry point in nm |
 | a `schema_version` other than 1 | the version |
-| `truncated: true`, or fewer polygons listed than counted | the layer |
+| the tool marks the export as incomplete | `truncated: true` |
+| a layer lists a different number of polygons from its `polygon_count` | the layer and both counts |
 | a window edge off the database-unit grid | `--region` and the edge |
 | an area or vertex that disagrees with the export | the layer |
 | more than 100 000 convex pieces, counted once per film they pattern | the layer, and a smaller `--region` as the remedy |

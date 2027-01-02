@@ -789,18 +789,16 @@ fn a_beam_along_an_unfilled_edge_leaves_by_the_side_at_any_window_width() {
     }
 }
 
-/// Two triangular prisms meet at the beam position. At 225 degrees the
-/// beam heads out through z = 0. The plane y = 0 touches the right prism
-/// only at its tip and would reflect the ion into the gap.
+/// Trace the launch directly so a trapped ray fails a bounded test. Each
+/// side reflection must be below the 2 eV barrier. After the last one the
+/// flight must pass through the film and substrate.
 #[cfg(unix)]
-#[test]
-fn a_reflection_at_touching_mask_corners_enters_the_film() {
-    let export = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
-        "layers":[{"layer":1,"datatype":0,"polygon_count":1,"merged_area_um2":0.006,
-        "polygons":[{"hull_um":[[-0.04,0],[0,0.15],[0,0],[0.04,0.15],[0.04,0]],"holes_um":[]}]}]}"#;
-    let c = replay::case("touching-corners", export, export);
+fn corner_reflections(name: &str, export: &str, azimuth: f64, count: usize) -> Vec<[f64; 3]> {
+    use lindhard::ion::bca::kinematics::refract_out_normal;
+
+    let c = replay::case(&format!("corner-{name}-{azimuth}"), export, export);
     std::fs::write(&c.stack, UNFILLED_MASK).unwrap();
-    let base = base_at_azimuth(225.0)
+    let base = base_at_azimuth(azimuth)
         .replace("energy_ev = 5000.0", "energy_ev = 200.0")
         .replace("[physics]", "[physics]\nprimary_surface_binding_ev = 2.0");
     std::fs::write(&c.base, base).unwrap();
@@ -810,29 +808,64 @@ fn a_reflection_at_touching_mask_corners_enters_the_film() {
     let g = r.geometry();
     let start = g.entry_point();
     let own = g.locate(start).unwrap();
-    let d = r.beam.direction();
-    // Check both flights directly so a regression fails instead of hanging
-    // an unbounded ion history. The 2 eV barrier reflects the first flight.
-    let first = g.exit(own, start, d, 1.0).unwrap();
-    assert_eq!(first.distance, 0.0);
-    assert_eq!(
-        first.outcome,
-        ExitOutcome::Escape {
-            face: Face::Side,
-            normal: [0.0, 0.0, -1.0],
+    let mut d = r.beam.direction();
+    let barrier = r.config.primary_surface_binding_ev;
+    let mut normals = Vec::new();
+    for _ in 0..count {
+        let e = g.exit(own, start, d, 1.0).unwrap();
+        let ExitOutcome::Escape { face, normal } = e.outcome else {
+            panic!("{e:?}");
+        };
+        assert_eq!((e.distance, face), (0.0, Face::Side));
+        assert!(
+            refract_out_normal(r.beam.energy_ev, d, normal, barrier).is_none(),
+            "{name} at {azimuth}°: {e:?}"
+        );
+        match normal {
+            [0.0, -1.0, 0.0] => d[1] = -d[1],
+            [0.0, 0.0, -1.0] => d[2] = -d[2],
+            _ => panic!("unexpected side normal: {e:?}"),
         }
-    );
-    assert!(lindhard::ion::bca::kinematics::refract_out_normal(
-        r.beam.energy_ev,
-        d,
-        [0.0, 0.0, -1.0],
-        r.config.primary_surface_binding_ev,
-    )
-    .is_none());
-    let reflected = [d[0], d[1], -d[2]];
-    let next = g.exit(own, start, reflected, 1.0).unwrap();
+        normals.push(normal);
+    }
+    let next = g.exit(own, start, d, 1.0).unwrap();
     assert!((next.at[0] - 40e-9).abs() < 1e-15, "{next:?}");
-    assert_eq!(g.locate(reflected.map(|v| v * 1e-9)), Some(own));
+    assert_eq!(g.locate(d.map(|v| v * 1e-9)), Some(own));
+    normals
+}
+
+/// The two side faces each reflect a 200 eV beam at the 2 eV barrier.
+/// A single diagonal normal would let it escape at the origin.
+#[cfg(unix)]
+#[test]
+fn a_distant_rectangle_does_not_change_reflection_at_a_mask_corner() {
+    let single = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
+        "layers":[{"layer":1,"datatype":0,"polygon_count":1,"merged_area_um2":0.01,
+        "polygons":[{"hull_um":[[0,0],[0,0.1],[0.1,0.1],[0.1,0]],"holes_um":[]}]}]}"#;
+    let pair = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
+        "layers":[{"layer":1,"datatype":0,"polygon_count":2,"merged_area_um2":0.0101,
+        "polygons":[{"hull_um":[[0,0],[0,0.1],[0.1,0.1],[0.1,0]],"holes_um":[]},
+        {"hull_um":[[0.15,0.15],[0.15,0.16],[0.16,0.16],[0.16,0.15]],"holes_um":[]}]}]}"#;
+    for azimuth in [225.0, 230.0] {
+        let expected = corner_reflections("single", single, azimuth, 2);
+        assert_ne!(expected[0], expected[1]);
+        assert_eq!(corner_reflections("pair", pair, azimuth, 2), expected);
+    }
+}
+
+/// Two triangular prisms meet at the beam position. At 225 degrees the
+/// beam heads out through z = 0. The plane y = 0 touches the right prism
+/// only at its tip and would reflect the ion into the gap.
+#[cfg(unix)]
+#[test]
+fn a_reflection_at_touching_mask_corners_enters_the_film() {
+    let export = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
+        "layers":[{"layer":1,"datatype":0,"polygon_count":1,"merged_area_um2":0.006,
+        "polygons":[{"hull_um":[[-0.04,0],[0,0.15],[0,0],[0.04,0.15],[0.04,0]],"holes_um":[]}]}]}"#;
+    assert_eq!(
+        corner_reflections("touching", export, 225.0, 1),
+        [[0.0, 0.0, -1.0]]
+    );
 }
 
 #[cfg(unix)]
