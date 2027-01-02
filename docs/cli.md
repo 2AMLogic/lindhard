@@ -9,6 +9,8 @@ lindhard run electron.toml --out dir/ --table-cache cache/   # reuse built elect
 lindhard exposure --shots shots.csv ... -o dir/   # dose of a shot list (see "Exposure")
 lindhard stopping-table input.toml -o dir/ # stopping and range table (see "Stopping tables")
 lindhard import-trim TRIM.IN -o input.toml # convert a documented TRIM batch input
+lindhard import-layout device.gds --stack stack.toml --region 0,0,3,3 \
+         --base run.toml -o input.toml     # target from a layout window (see "Import: `lindhard import-layout`")
 lindhard export-srim dir/                 # SRIM-style text files from a completed ion run
 lindhard --version                         # crate version and git describe
 ```
@@ -79,6 +81,89 @@ and the stopping power version takes 0 or 1.
 
 [trim-ch8]: https://web.archive.org/web/20081203034906id_/http://www.srim.org:80/SRIM/SRIM%2008.pdf
 [trim-ch9]: https://web.archive.org/web/20081203041140id_/http://www.srim.org:80/SRIM/SRIM%2009.pdf
+
+## Import: `lindhard import-layout`
+
+```text
+lindhard import-layout device.gds --stack stack.toml --region 1.5,0.5,2.5,1.5 \
+         --base run.toml --out input.toml \
+         --klt "uvx --from klayout-tools==$(cat tools/klayout-tools.pin) klt"
+lindhard run input.toml --out dir/
+```
+
+Builds a `[[target.solids]]` target (below) from a window of a GDSII or OASIS
+layout and a process stack, and writes it after a copy of a base run
+description as one input file. The `klayout-tools` command `klt polygons`
+parses the layout and the importer reads its JSON output.
+The CLI requires the exact release in
+[`tools/klayout-tools.pin`](../tools/klayout-tools.pin). The book's
+[Layout cross-section import](../book/src/guide/layout-import.md) page has
+the fields read, the checks made and the limits.
+
+| Argument | Meaning |
+|---|---|
+| `LAYOUT` | the GDSII or OASIS file. Both calls to `klt polygons` read a private copy hashed during import |
+| `--stack FILE` | the process stack (below) |
+| `--region LEFT,BOTTOM,RIGHT,TOP` | the window to import, in micrometres, in the top cell's frame. Its edges must lie on the layout's database-unit grid |
+| `--top CELL` | the top cell, when the layout has more than one |
+| `--base FILE` | a run description with no `[target]` table: the beam or `[electron]` table, materials, physics, run and tallies |
+| `--out FILE`, `-o` | the input file written. Relative data paths of the base are resolved against its directory |
+| `--klt COMMAND` | the `klayout-tools` command, split on whitespace. Default `klt` |
+
+**Process stack.** A TOML file of `[[stack]]` entries, one per film, listed
+from the front surface into the depth, and an optional top-level `ignore`
+list of `[layer, datatype]` pairs:
+
+```toml
+ignore = [[1, 1]]           # layers left out on purpose
+
+[[stack]]                   # no `layer`: a blanket film over the window
+material = "SiO2"
+thickness_nm = 5.0
+
+[[stack]]
+layer = [1, 0]              # the (layer, datatype) that patterns this film
+rule = "etch"               # "mask": material where the layer is drawn;
+                            # "etch": material where it is not drawn
+material = "Si"
+fill = "SiO2"               # the rest of the film; vacuum without it
+thickness_nm = 60.0
+```
+
+`material` and `fill` take the three forms of a layer's `material`.
+`thickness_nm` must be finite and positive. `rule` is required with `layer`;
+neither `rule` nor `fill` is allowed without it. Every layer with geometry in the
+window must be named by a film or listed in `ignore`. Films are flat slabs:
+film 0 starts at depth `x = 0` and each film starts where the one before it
+ends.
+
+**Frame.** Layout `X` becomes target `y` and layout `Y` becomes target `z`,
+in nm from the centre of the window, so the beam enters at the window's
+centre on the axis `y = z = 0`. The import fails if the generated solids
+would move the entry point away from `(0, 0, 0)`. The centre may lie on an
+edge or a corner of a pattern: a particle there is in the material it heads
+into. A comment header records the
+layout's path and SHA-256, the top cell, the database unit, the window, the
+tool release and, for each layer, the merged polygon count and area.
+
+**Errors.** The import exits non-zero without publishing an input file if
+the stack is invalid, a mapped layer is absent, or a layer in the window
+is neither mapped nor ignored. The message identifies the key (such as
+`stack[1].thickness_nm`) or the layer (such as `1/0`). The importer also
+rejects an off-grid window, a base with a `[target]` table, a target of more
+than 100 000 convex pieces (counted once per film they pattern) or a generated
+input that fails to resolve, including a beam entry point in vacuum. For an
+electron point beam it also rejects a `landing_nm` in vacuum. It does not check
+where the other electron beam profiles land: `lindhard run` stops at the first
+electron that lands in vacuum.
+
+The tool must match the pin and return a complete export with
+`schema_version = 1` and `truncated = false` for the mapped layers.
+The importer checks each polygon's exact grid area against its convex
+pieces. It rounds each ring down to whole grid squares only when checking
+the tool's reported area.
+
+Example: [`../examples/layout/`](../examples/layout/).
 
 ## Input (TOML)
 

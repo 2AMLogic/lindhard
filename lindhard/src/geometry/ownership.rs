@@ -1,12 +1,9 @@
 //! The ownership walk shared by the triangle-mesh and the CSG target.
 //!
 //! [`MeshGeometry`](super::MeshGeometry) and [`CsgGeometry`](super::CsgGeometry)
-//! implement one set of overlap, boundary and tolerance rules -- stated in the
-//! [`mesh`](super::mesh) module docs and adopted by the [`csg`](super::csg)
-//! one -- so that a solid as a mesh, the same solid as a CSG tree and the same
-//! solid as a [`VoxelGrid`](super::VoxelGrid) agree on every shared face. The
-//! parts of that implementation which do not depend on how a solid is
-//! represented live here, so that a change to a rule is made once:
+//! use different tests for the state of the starting region (see the
+//! [`mesh`](super::mesh) and [`csg`](super::csg) module docs). They share
+//! the following parts of the ownership rules.
 //!
 //! * [`TOL_REL`], the relative size of the geometric tolerance, and
 //!   [`face_of`], the face class of an outward normal.
@@ -75,16 +72,19 @@ pub(super) fn shifted(pos: V3, sign: V3, tol: f64) -> Option<V3> {
     ])
 }
 
+/// The signs of the `m`-th of the eight diagonal offsets, `m` in `0..8`; the
+/// first is the one of [`Geometry::locate`](super::Geometry::locate).
+pub(super) fn octant(m: usize) -> V3 {
+    [0, 1, 2].map(|k| if m >> k & 1 == 0 { 1.0 } else { -1.0 })
+}
+
 /// [`Geometry::in_vacuum`](super::Geometry::in_vacuum) for a set of solids: a
 /// point on the surface of one is not in vacuum, whichever of the eight
 /// diagonal offsets (the one of [`Geometry::locate`](super::Geometry::locate)
 /// and its mirror images) would put it outside. `locate_shifted` is the
 /// target's own `locate` under the sign pattern it is given.
 pub(super) fn in_vacuum(mut locate_shifted: impl FnMut(V3) -> Option<usize>) -> bool {
-    (0..8).all(|m| {
-        let sign = |k: usize| if m >> k & 1 == 0 { 1.0 } else { -1.0 };
-        locate_shifted([sign(0), sign(1), sign(2)]).is_none()
-    })
+    (0..8).all(|m| locate_shifted(octant(m)).is_none())
 }
 
 /// [`Geometry::exit`](super::Geometry::exit) from the answer of
@@ -194,7 +194,8 @@ impl Crossing for (f64, u32, bool, V3) {
 
 /// The first event along `seg`, given every crossing of every solid within
 /// `(tol, limit + tol]` sorted by path length and the state `inside` of every
-/// solid at `t = tol` (the flight's own `region` counted as inside).
+/// solid at `t = tol` (the flight's own `region` counted as inside). CSG may
+/// prepend an exit of that region at distance zero.
 ///
 /// Crossings within `tol` of each other are one cluster and so one event
 /// (rule 4). After each cluster the owner is the first solid still inside

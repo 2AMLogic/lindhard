@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "error": {
+    "command": "polygons",
+    "message": "layer 2/0 not found in 'fixture.gds'"
+  }
+}

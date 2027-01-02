@@ -12,6 +12,7 @@ use lindhard_cli::publish;
 use lindhard_cli::table_cache::TableCache;
 use lindhard_cli::{dynamic, electron, export_srim, exposure, output, sim, stopping_table};
 
+mod import_layout;
 mod import_trim;
 
 const LONG_VERSION: &str = concat!(
@@ -44,6 +45,11 @@ enum Command {
         #[arg(long, short)]
         out: Option<PathBuf>,
     },
+    /// Build a `[[target.solids]]` target from a layout region and a process
+    /// stack, and write it with a base run description as one input file.
+    /// The layout is read by klayout-tools (docs/cli.md, "Import: `lindhard
+    /// import-layout`").
+    ImportLayout(import_layout::ImportLayoutArgs),
     /// Run an input file and write summary.json and CSV profiles
     /// (electron_summary.json and electron_*.csv for an `[electron]` input).
     Run {
@@ -474,6 +480,7 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Check { input } => check(&input),
         Command::ImportTrim { input, out } => import_trim::run(&input, out.as_deref()),
+        Command::ImportLayout(a) => import_layout::run(&a),
         Command::Exposure(a) => exposure::run(&a),
         Command::StoppingTable(a) => stopping_table::run(&a),
         Command::ExportSrim { run_dir } => export_srim::run(&run_dir),

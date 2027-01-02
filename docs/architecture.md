@@ -70,6 +70,11 @@ the core and nothing else.
   feature flag; it pulls in a C library, so it is never the default.
 - The input schema, output layout and the rules for extending them are in
   [`cli.md`](cli.md).
+- A window of a GDSII or OASIS layout and a process stack become a
+  `[[target.solids]]` input through `lindhard import-layout`. The layout is
+  read by the pinned `klayout-tools` package, run as a separate program; its
+  documented JSON export of merged polygons is the seam, and no layout reader
+  lives in this tree ([`cli.md`](cli.md), "Import: `lindhard import-layout`").
 
 ## Reproducibility
 

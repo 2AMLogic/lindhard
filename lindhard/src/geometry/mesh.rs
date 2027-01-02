@@ -23,9 +23,10 @@
 //!    space.
 //! 2. **Surface points, directional.** A flight is owned, at each point, by the
 //!    solid it is heading into. Concretely, the state of a solid at the start
-//!    of a flight is its state at `pos + tol * dir`, so a start on a surface
-//!    belongs to the solid on the side the flight enters, as the faces of a
-//!    [`VoxelGrid`](super::VoxelGrid) do. [`Geometry::locate`] has no
+//!    of a flight is its state at `pos + tol * dir`, with one exception.
+//!    Meshes count the supplied starting region as inside even if the flight
+//!    heads out of it. [CSG](super::csg) checks that region too and can
+//!    report an exit at distance zero. [`Geometry::locate`] has no
 //!    direction; it uses the fixed offset `tol * (1, 1, 1) / sqrt(3)`, so
 //!    lower faces (and edges, vertices) of an axis-aligned solid belong to it
 //!    and upper ones do not, exactly as voxel faces do.

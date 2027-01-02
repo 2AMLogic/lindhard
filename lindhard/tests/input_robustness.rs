@@ -337,13 +337,19 @@ fn seed_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Input documents have a top-level `beam` (ion) or `electron` table; other
-/// `.toml` files under `examples/` are data tables (e.g. a synthetic ELF).
+/// Input documents have a top-level `beam` (ion) or `electron` table, and a
+/// `target`; other `.toml` files under `examples/` are data tables (e.g. a
+/// synthetic ELF), or the base run description of `lindhard import-layout`
+/// (`examples/layout/`), which has a beam but leaves the target to the
+/// import and so is not an input on its own. Every input has a `target`
+/// table (it is a required key), so this drops no input from the corpus.
 fn is_input_document(p: &Path) -> bool {
     std::fs::read_to_string(p)
         .ok()
         .and_then(|t| t.parse::<toml::Table>().ok())
-        .is_some_and(|t| t.contains_key("beam") || t.contains_key("electron"))
+        .is_some_and(|t| {
+            (t.contains_key("beam") || t.contains_key("electron")) && t.contains_key("target")
+        })
 }
 
 fn examples_dir() -> PathBuf {

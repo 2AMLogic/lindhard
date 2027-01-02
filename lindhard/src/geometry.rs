@@ -69,10 +69,9 @@
 //! [`CsgGeometry`] (module [`csg`]) is a set of [`Csg`] solids built from box,
 //! cylinder and half-space [`Primitive`]s by union, intersection and
 //! difference, one region per top-level solid, classified along each flight by
-//! ray casting. It follows the mesh ownership and tolerance rules, so a box
-//! gives the same events as a CSG solid, a mesh or a voxel grid; the rules,
-//! the handling of unbounded half-spaces and the algorithms are in the
-//! [`csg`] module docs.
+//! ray casting. It shares the mesh tolerance and overlap priority. CSG also
+//! tests the flight direction at the surface of the starting region. See the
+//! [`csg`] module docs for the rules and algorithms.
 
 mod bvh;
 pub mod csg;
