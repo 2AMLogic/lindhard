@@ -554,6 +554,132 @@ fn rule_surface_start_at_a_slanted_corner_goes_to_the_solid_ahead() {
 }
 
 #[test]
+fn rule_surface_start_ignores_other_parts_of_its_solid_further_along() {
+    // One solid of two parts: a square with a corner at the origin, and a
+    // triangle elsewhere with a slanted side whose plane holds the origin. The
+    // flight leaves the square at the origin along that plane.
+    let square = Csg::cuboid([0.0; 3], [500.0, 1000.0, 1000.0]);
+    let (sin, cos) = 7f64.to_radians().sin_cos();
+    for (near, far) in [(1.0, 8.0), (3.0, 40.0), (0.01, 900.0)] {
+        for slope in [3.0, 1.0, 0.3, 1.7] {
+            let side = Csg::half_space([0.0, slope, -1.0], 0.0);
+            let triangle = Csg::Intersection(vec![
+                Csg::cuboid([0.0, -far, -slope * far], [500.0, -near, -slope * near]),
+                side,
+            ]);
+            let mask = Csg::Union(vec![square.clone(), triangle]);
+            let slab = Csg::cuboid([0.0, -1000.0, -3000.0], [500.0, 1000.0, 1000.0]);
+            let g = CsgGeometry::new(vec![si(), carbon()], vec![(mask, 0), (slab, 1)]).unwrap();
+            let o = [0.0; 3];
+            assert_eq!(g.locate(o), Some(0));
+            let w = 1f64.hypot(slope);
+            // Along the side to rounding, and turned a little either way.
+            for turn in [0.0, 1e-15, -1e-15, 1e-12, -1e-12, 1e-6, -1e-6] {
+                let d = [
+                    cos,
+                    sin * (-1.0 / w + turn),
+                    sin * (-slope / w - turn / slope),
+                ];
+                let what = format!("{near} {far} {slope} {turn}");
+                // Also on a flight far too short to reach the triangle.
+                for limit in [1e-3 * near, 1e9] {
+                    let e = g.exit(0, o, d, limit).expect(&what);
+                    assert_eq!((e.distance, enter(&e)), (0.0, (1, o)), "{what}");
+                }
+                let next = g.exit(1, o, d, 1e9).unwrap();
+                assert!(next.distance > near, "{what}: {next:?}");
+            }
+
+            // The square's own face still holds a start rounded to outside it.
+            let tol = g.tolerance_m();
+            let e = g.exit(0, [1.0, -0.1 * tol, 1.0], [1.0, 1e-3, 0.0], 1e9);
+            assert!(close(e.unwrap().at[0], 500.0));
+        }
+    }
+}
+
+#[test]
+fn rule_surface_start_leaves_by_the_face_it_runs_along_whatever_the_rounding() {
+    // Along an edge of a film and out of it by 2e-17 only, for many widths: in
+    // some of them the crossing rounds to just past the point `tol` ahead.
+    let tilt = 7f64.to_radians();
+    let azimuth = 270f64.to_radians();
+    let along = [
+        tilt.cos(),
+        tilt.sin() * azimuth.cos(),
+        tilt.sin() * azimuth.sin(),
+    ];
+    assert!(along[1] < 0.0 && along[1] > -1e-15);
+    for i in 0..400 {
+        let w = 1.0 + 0.5 * f64::from(i);
+        let g = CsgGeometry::new(
+            vec![si()],
+            vec![
+                (Csg::cuboid([0.0, 0.0, -w], [10.0, 1000.0, w]), 0),
+                (Csg::cuboid([10.0, 0.0, -w], [40.0, 1000.0, w]), 0),
+            ],
+        )
+        .unwrap();
+        // On the lower face, and mirrored on the upper one.
+        for (o, sign) in [([0.0; 3], 1.0), ([0.0, 1000.0, 0.0], -1.0)] {
+            let d = [along[0], sign * along[1], along[2]];
+            for limit in [1e-3, 1e9] {
+                let e = g.exit(0, o, d, limit).expect("the flight leaves");
+                assert_eq!(e.distance, 0.0, "{w}");
+                assert_eq!(escape(&e), (Face::Side, [0.0, -sign, 0.0]), "{w}");
+            }
+            // Turned round by a surface barrier, it stays in the film.
+            let back = [d[0], -d[1], d[2]];
+            let e = g.exit(0, o, back, 1e9).unwrap();
+            assert!(e.distance > 0.5 && e.at[0] > 1.0, "{w}: {e:?}");
+        }
+    }
+}
+
+#[test]
+fn rule_surface_start_along_a_slanted_face_neither_tunnels_nor_hangs() {
+    // A flight along a slanted face to rounding, from a start rounded to
+    // either side of it, with an unlimited surface barrier. It is turned round
+    // at the face at most a few times, then follows the film to its back.
+    let (sin, cos) = 7f64.to_radians().sin_cos();
+    let mut rng = Rng(5);
+    for i in 0..4000 {
+        let angle = 2.0 * std::f64::consts::PI * rng.dir()[0];
+        let (n, a) = (
+            [0.0, angle.sin(), -angle.cos()],
+            [0.0, angle.cos(), angle.sin()],
+        );
+        let g = one(Csg::Intersection(vec![
+            Csg::cuboid([0.0, -1.0, -1.0], [1.0; 3]),
+            Csg::half_space(n, 0.0),
+        ]));
+        let off = g.tolerance_m() * [0.0, 1e-7, -1e-7, 1e-3, -1e-3][i % 5];
+        let o = [0.0, off * n[1], off * n[2]];
+        let turn = [0.0, 1e-17, -1e-17, 1e-15, -1e-15, 1e-12, -1e-12][i % 7];
+        let mut d = [cos, sin * a[1] + turn * n[1], sin * a[2] + turn * n[2]];
+        let mut pos = o;
+        let mut events = 0;
+        loop {
+            let e = g.exit(0, pos, d, 1e9).unwrap();
+            let (face, m) = escape(&e);
+            pos = e.at;
+            if face == Face::Back {
+                break;
+            }
+            // By the slanted face, at once or as soon as the line crosses it.
+            assert!((0..3).all(|k| close(m[k], n[k])), "{i}: {e:?}");
+            assert!((pos[1] * n[1] + pos[2] * n[2]).abs() <= g.tolerance_m());
+            let dn = m[0] * d[0] + m[1] * d[1] + m[2] * d[2];
+            assert!(dn > 0.0, "{i}: {dn}");
+            d = [0, 1, 2].map(|k| d[k] - 2.0 * dn * m[k]);
+            events += 1;
+            assert!(events <= 3, "{i}: {d:?}");
+        }
+        assert!(close(pos[0], 1.0), "{i}: left the back at {pos:?}");
+    }
+}
+
+#[test]
 fn rule_surface_just_crossed_is_not_hit_again() {
     let g = abutting();
     let mut rng = Rng(99);

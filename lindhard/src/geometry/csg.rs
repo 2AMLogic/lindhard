@@ -39,8 +39,10 @@
 //!    one side. The region a flight is said to start in follows the same rule:
 //!    when the flight starts on that region's surface and heads out of it, it
 //!    leaves at distance 0, also where its line only touches the solid, at an
-//!    edge or a corner. A start rounded to just outside a face that heads in
-//!    through it is in the region.
+//!    edge or a corner. Only faces within `tol` of the start count, not other
+//!    parts of the solid further along. A start rounded to just outside a face
+//!    that heads in through it is in the region, and so is one that lies in a
+//!    face, to rounding, with vacuum on the other side.
 //! 3. **No re-hit.** Crossings at `t <= tol` along the flight are ignored, so
 //!    a particle that has just crossed a surface and sits on it (to rounding)
 //!    does not cross it again.
@@ -712,35 +714,88 @@ impl CsgGeometry {
         self.solids.iter().position(|(c, _)| c.contains(p))
     }
 
-    /// The outward normal of the face by which a flight leaves its own
-    /// `region` at its start, for a flight that is not in `region` at `t = tol`.
+    /// How a flight goes on that starts in `region` but is not in it at
+    /// `t = tol`. `covered` says whether another solid is there.
     ///
     /// On an edge or a corner the line of the flight may only touch the solid,
     /// or run along one of its faces, so it need not cross the face it leaves
-    /// by. The segment from a point of the solid next to `pos` (one of the
-    /// eight offsets of [`Geometry::in_vacuum`]) to the point `tol` along the
-    /// flight does: it starts inside and ends outside. For a convex solid the
-    /// flight heads out of the face found this way. Where no offset gives such
-    /// a face (a wedge too thin to hold one), the surface is taken to be normal
-    /// to the flight.
-    fn normal_at_start(&self, region: usize, pos: V3, dir: V3) -> V3 {
+    /// by. A segment from a point of the solid next to `pos` (one of the eight
+    /// offsets of [`Geometry::in_vacuum`]) to the point `tol` along the flight
+    /// does: it starts inside and ends outside, or on the surface to rounding,
+    /// so its crossing is accepted up to `tol` past its end. Of the faces found
+    /// this way the flight leaves by the one it heads out of most steeply.
+    ///
+    /// If it heads out of none of them, the start was rounded to outside, and
+    /// the flight stays in the region up to the face by which its parallel
+    /// through such a point leaves.
+    fn start_on_surface(&self, region: usize, pos: V3, dir: V3, covered: bool) -> Start {
         let csg = &self.solids[region].0;
         let ahead = [0, 1, 2].map(|k| pos[k] + self.tol * dir[k]);
-        (0..8)
-            .find_map(|m| {
-                let p = ownership::shifted(pos, ownership::octant(m), self.tol)?;
-                let d = sub(ahead, p);
-                let len = norm(d);
-                if len == 0.0 || !csg.contains(p) {
-                    return None;
+        let mut face: Option<(f64, V3)> = None;
+        let mut parallel: Option<(f64, V3)> = None;
+        for m in 0..8 {
+            let Some(p) = ownership::shifted(pos, ownership::octant(m), self.tol) else {
+                continue;
+            };
+            if !csg.contains(p) {
+                continue;
+            }
+            let span_at_p = |d: V3| {
+                let spans = csg.spans(p, d, 0.0);
+                spans.into_iter().find(|s| s.t0 <= self.tol && s.t1 >= 0.0)
+            };
+            if let Some(s) = span_at_p(dir) {
+                // From the crossing of the parallel to that of the flight, in
+                // the plane of the face.
+                let shift = dot(sub(p, pos), s.n1) / dot(dir, s.n1);
+                let t = (s.t1 + if shift.is_finite() { shift } else { 0.0 }).max(0.0);
+                if parallel.is_none_or(|(u, _)| t > u) {
+                    parallel = Some((t, s.n1));
                 }
-                csg.spans(p, scale(d, 1.0 / len), 0.0)
-                    .iter()
-                    .find(|s| s.t0 <= 0.0 && s.t1 >= 0.0)
-                    .filter(|s| s.t1 <= len && dot(s.n1, dir) > 0.0)
-                    .map(|s| s.n1)
-            })
-            .unwrap_or(dir)
+            }
+            let d = sub(ahead, p);
+            let len = norm(d);
+            if len == 0.0 {
+                continue;
+            }
+            if let Some(s) = span_at_p(scale(d, 1.0 / len)).filter(|s| s.t1 <= len + self.tol) {
+                let out = outward(s.n1, dir);
+                if face.is_none_or(|(o, _)| out > o) {
+                    face = Some((out, s.n1));
+                }
+            }
+        }
+        match (face, parallel) {
+            (Some((out, n)), _) if out > 0.0 || (out == 0.0 && covered) => Start::Leaves(n),
+            (_, Some((t, n))) => Start::Stays(t, n),
+            // A wedge too thin to hold any of the offsets: take its surface to
+            // be normal to the flight.
+            _ => Start::Leaves(dir),
+        }
+    }
+}
+
+/// The answer of [`CsgGeometry::start_on_surface`].
+enum Start {
+    /// The flight leaves its region at the start, by a face with this outward
+    /// normal.
+    Leaves(V3),
+    /// The flight stays in its region up to this path length, where it leaves
+    /// by a face with this outward normal.
+    Stays(f64, V3),
+}
+
+/// The component of the unit vector `dir` along the normal `n`, or 0 where it
+/// is within the rounding error of the scalar product: the flight then lies in
+/// the face, and reflecting it in the face would not turn it round. A
+/// component along a coordinate axis is exact, however small.
+fn outward(n: V3, dir: V3) -> f64 {
+    let c = dot(n, dir);
+    let size: f64 = (0..3).map(|k| (n[k] * dir[k]).abs()).sum();
+    if c.abs() <= 4.0 * f64::EPSILON * size {
+        0.0
+    } else {
+        c
     }
 }
 
@@ -784,16 +839,15 @@ impl Geometry for CsgGeometry {
         // the state of every solid at t = tol (rules 2 and 3).
         let mut events: Vec<(f64, u32, bool, V3)> = Vec::new();
         let mut inside = vec![false; n];
-        // Whether the flight enters its own region by a face that `pos` lies
-        // on to within `tol`.
-        let mut grazes = false;
+        // Where the flight next enters its own region.
+        let mut own_entry = f64::INFINITY;
         for (j, (csg, _)) in self.solids.iter().enumerate() {
             for s in csg.spans(pos, dir, tol) {
                 if s.t0 <= tol && s.t1 > tol {
                     inside[j] = true;
                 }
                 if j == region && s.t0 > tol {
-                    grazes |= -s.t0 * dot(s.n0, dir) <= tol;
+                    own_entry = own_entry.min(s.t0);
                 }
                 for (t, entering, normal) in [(s.t0, true, s.n0), (s.t1, false, s.n1)] {
                     if t > tol && t <= limit + tol {
@@ -803,14 +857,17 @@ impl Geometry for CsgGeometry {
             }
         }
         // The walk starts in the flight's own region. If that region is not
-        // inside, the flight heads out of it and leaves at once, whatever face
-        // it leaves by. The one exception is rounding: a start just outside
-        // that heads in at grazing incidence meets the face beyond `tol`, and
-        // stays in its region.
+        // inside, the flight leaves it at once or, where only rounding put the
+        // start outside, stays. Its line may then never cross into the region,
+        // so the region ends where the parallel just inside it does.
         if !inside[region] {
-            if !grazes {
-                let normal = self.normal_at_start(region, pos, dir);
-                events.push((0.0, region as u32, false, normal));
+            let covered = inside.contains(&true);
+            let (t, normal) = match self.start_on_surface(region, pos, dir, covered) {
+                Start::Leaves(normal) => (0.0, normal),
+                Start::Stays(t, normal) => (t, normal),
+            };
+            if t < own_entry && t <= limit + tol {
+                events.push((t, region as u32, false, normal));
             }
             inside[region] = true;
         }

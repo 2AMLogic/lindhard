@@ -588,25 +588,14 @@ thickness_nm = 10.0
     ] {
         let c = replay::case(&format!("launch-{name}"), export, export);
         std::fs::write(&c.stack, FILM).unwrap();
-        let base = std::fs::read_to_string(repo("examples/layout/b_5keV_base.toml")).unwrap();
-        let tilted = base.replace(
-            "tilt_deg = 7.0",
-            &format!("tilt_deg = 7.0\nazimuth_deg = {azimuth:?}"),
-        );
-        assert_ne!(tilted, base);
-        std::fs::write(&c.base, tilted).unwrap();
+        std::fs::write(&c.base, base_at_azimuth(azimuth)).unwrap();
         ok(&c.import(region));
 
         let (_, r) = c.imported();
         let g = r.geometry();
         let material = |region: usize| r.layers[region].source.as_str();
         let start = g.entry_point();
-        let (tilt, azimuth) = (7f64.to_radians(), azimuth.to_radians());
-        let dir = [
-            tilt.cos(),
-            tilt.sin() * azimuth.cos(),
-            tilt.sin() * azimuth.sin(),
-        ];
+        let dir = tilted_beam(azimuth);
         let first = g.exit(g.locate(start).unwrap(), start, dir, 1.0).unwrap();
         let ExitOutcome::Enter { region, pos } = first.outcome else {
             panic!("{name}: {first:?}");
@@ -614,7 +603,7 @@ thickness_nm = 10.0
         assert_eq!((first.distance, material(region)), (0.0, "SiO2"), "{name}");
         // Through the oxide and out of the back of the film.
         let second = g.exit(region, pos, dir, 1.0).unwrap();
-        assert!((second.distance - 10e-9 / tilt.cos()).abs() < 1e-15);
+        assert!((second.distance - 10e-9 / dir[0]).abs() < 1e-15);
         assert!(matches!(
             second.outcome,
             ExitOutcome::Escape {
@@ -647,6 +636,158 @@ thickness_nm = 10.0
             }
         }
         assert!(stopped > 0, "{name}: no ion stopped\n{ions}");
+    }
+}
+
+/// The unit vector of a beam tilted by 7 degrees at this azimuth.
+fn tilted_beam(azimuth_deg: f64) -> [f64; 3] {
+    let (tilt, azimuth) = (7f64.to_radians(), azimuth_deg.to_radians());
+    [
+        tilt.cos(),
+        tilt.sin() * azimuth.cos(),
+        tilt.sin() * azimuth.sin(),
+    ]
+}
+
+/// The example's base run description with this beam azimuth.
+fn base_at_azimuth(azimuth_deg: f64) -> String {
+    let base = std::fs::read_to_string(repo("examples/layout/b_5keV_base.toml")).unwrap();
+    let tilted = base.replace(
+        "tilt_deg = 7.0",
+        &format!("tilt_deg = 7.0\nazimuth_deg = {azimuth_deg:?}"),
+    );
+    assert_ne!(tilted, base);
+    tilted
+}
+
+#[cfg(unix)]
+#[test]
+fn a_distant_polygon_of_the_same_layer_does_not_hold_a_beam_that_leaves_at_an_edge() {
+    // The square from the origin, and a triangle whose slanted side lies on a
+    // line through the origin. The beam heads along that line, and is 25.95 nm
+    // away from the triangle's nearest corner.
+    let layers = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
+        "layers":[{"layer":1,"datatype":0,"polygon_count":2,"merged_area_um2":1.000073,
+        "polygons":[{"hull_um":[[0,0],[0,1],[1,1],[1,0]],"holes_um":[]},
+        {"hull_um":[[-0.008,-0.024],[-0.008,-0.003],[-0.001,-0.003]],"holes_um":[]}]}]}"#;
+    let c = replay::case("launch-distant-polygon", layers, layers);
+    std::fs::write(
+        &c.stack,
+        r#"
+[[stack]]
+layer = [1, 0]
+rule = "mask"
+material = "Si"
+fill = "SiO2"
+thickness_nm = 500.0
+"#,
+    )
+    .unwrap();
+    let azimuth = 251.56505117707798;
+    std::fs::write(&c.base, base_at_azimuth(azimuth)).unwrap();
+    ok(&c.import("-1,-1,1,1"));
+
+    let (_, r) = c.imported();
+    let g = r.geometry();
+    let (start, dir) = (g.entry_point(), tilted_beam(azimuth));
+    let own = g.locate(start).unwrap();
+    assert_eq!(r.layers[own].source, "Si");
+    // Also on a flight of 1 nm, far too short to reach the triangle.
+    for limit in [1e-9, 1.0] {
+        let e = g.exit(own, start, dir, limit).unwrap();
+        let ExitOutcome::Enter { region, .. } = e.outcome else {
+            panic!("{e:?}");
+        };
+        assert_eq!(
+            (e.distance, r.layers[region].source.as_str()),
+            (0.0, "SiO2")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_beam_along_an_unfilled_edge_leaves_by_the_side_at_any_window_width() {
+    // Without a fill the beam runs along the edge of both films, out of them
+    // by rounding: a lateral exit, or a reflection where there is a barrier.
+    for half in ["0.15", "0.151"] {
+        let square = format!(
+            r#"{{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
+            "layers":[{{"layer":1,"datatype":0,"polygon_count":1,"merged_area_um2":{half},
+            "polygons":[{{"hull_um":[[0,0],[0,1],[{half},1],[{half},0]],"holes_um":[]}}]}}]}}"#
+        );
+        let c = replay::case(&format!("launch-unfilled-{half}"), &square, &square);
+        std::fs::write(
+            &c.stack,
+            r#"
+ignore = [[1, 1]]
+[[stack]]
+layer = [1, 0]
+rule = "mask"
+material = "Si"
+thickness_nm = 10.0
+[[stack]]
+material = "Si"
+thickness_nm = 30.0
+"#,
+        )
+        .unwrap();
+        let base = base_at_azimuth(270.0);
+        for barrier in [0.0, 2.0] {
+            let physics = format!("[physics]\nprimary_surface_binding_ev = {barrier:?}");
+            let with = base.replace("[physics]", &physics);
+            assert_ne!(with, base);
+            std::fs::write(&c.base, with).unwrap();
+            let _ = std::fs::remove_file(c.out());
+            ok(&c.import(&format!("-{half},0,{half},1")));
+
+            let (_, r) = c.imported();
+            let g = r.geometry();
+            let (start, dir) = (g.entry_point(), tilted_beam(270.0));
+            let e = g.exit(g.locate(start).unwrap(), start, dir, 1.0).unwrap();
+            let ExitOutcome::Escape { face, normal } = e.outcome else {
+                panic!("{half}: {e:?}");
+            };
+            assert_eq!(
+                (e.distance, face, normal),
+                (0.0, Face::Side, [0.0, -1.0, 0.0]),
+                "{half}"
+            );
+
+            let run = c.dir.join(format!("run-{barrier}"));
+            ok(&Command::new(BIN)
+                .arg("run")
+                .arg(c.out())
+                .arg("--out")
+                .arg(&run)
+                .args(["--ions", "50"])
+                .output()
+                .unwrap());
+            let ions = std::fs::read_to_string(run.join("ions.csv")).unwrap();
+            let mut lines = ions.lines().filter(|l| !l.starts_with('#'));
+            let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+            let column = |name: &str| header.iter().position(|h| *h == name).unwrap();
+            let (fate, x) = (column("fate"), column("x_nm"));
+            let (mut rows, mut stopped) = (0, 0);
+            for line in lines {
+                let row: Vec<&str> = line.split(',').collect();
+                let depth: f64 = row[x].parse().unwrap();
+                if barrier == 0.0 {
+                    assert_eq!((row[fate], depth), ("lateral", 0.0), "{half}: {line}");
+                } else {
+                    // Turned round at the edge, so the ions go into the films;
+                    // one that is transmitted leaves at 40 nm depth.
+                    assert!(
+                        row[fate] != "transmitted" || (depth - 40.0).abs() < 1e-6,
+                        "{half}: {line}"
+                    );
+                    stopped += usize::from(row[fate] == "stopped");
+                }
+                rows += 1;
+            }
+            assert_eq!(rows, 50);
+            assert!(barrier == 0.0 || stopped > 0, "{half}: no ion stopped");
+        }
     }
 }
 
