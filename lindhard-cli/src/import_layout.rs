@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
+use lindhard::electron::beam::BeamProfile;
 use lindhard::input::electron::ElectronInput;
 use lindhard::input::{Input, MaterialRef, SolidShape, SolidSpec};
 use lindhard_cli::publish::publish_text;
@@ -1004,10 +1005,12 @@ fn validate(text: &str, dir: &Path) -> Result<()> {
     // The CSG scene bounds come from the solids that remain after masking.
     // Resolution checks for vacuum at the scene's entry point, but that
     // point can itself have moved away from the window's front centre.
-    let target = if ElectronInput::is_electron_toml(text) {
-        ElectronInput::from_toml_str(text)?.resolve_in(dir)?.target
+    let (target, landing) = if ElectronInput::is_electron_toml(text) {
+        let r = ElectronInput::from_toml_str(text)?.resolve_in(dir)?;
+        let point = matches!(r.beam.profile, BeamProfile::Point);
+        (r.target, point.then_some(r.beam.landing_m))
     } else {
-        Input::from_toml_str(text)?.resolve_in(dir)?.target
+        (Input::from_toml_str(text)?.resolve_in(dir)?.target, None)
     };
     let entry = target.geometry().entry_point();
     ensure!(
@@ -1016,6 +1019,17 @@ fn validate(text: &str, dir: &Path) -> Result<()> {
          front centre [0, 0, 0] nm. Adjust --region or add a fill or blanket film",
         entry.map(|m| m * 1e9)
     );
+    // An electron beam may land away from the entry point. Where a point beam
+    // lands is known here; the other profiles are sampled by the run.
+    if let Some([y, z]) = landing {
+        ensure!(
+            target.geometry().locate([0.0, y, z]).is_some(),
+            "electron.beam.landing_nm: the beam would land at y = {} nm, z = {} nm, in vacuum \
+             on the front surface. Move it, change --region or add a fill",
+            y * 1e9,
+            z * 1e9
+        );
+    }
     Ok(())
 }
 

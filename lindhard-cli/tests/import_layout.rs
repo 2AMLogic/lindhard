@@ -528,6 +528,28 @@ seed = 1
                 .target
         };
         assert_eq!(target.geometry().entry_point(), [0.0; 3]);
+
+        // A point beam may land off the centre, but not where a mask without
+        // a fill leaves vacuum: here y < 0.
+        if kind == "electron" {
+            let square = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP",
+                "truncated":false,"layers":[{"layer":1,"datatype":0,"polygon_count":1,
+                "merged_area_um2":1.0,
+                "polygons":[{"hull_um":[[0,0],[0,1],[1,1],[1,0]],"holes_um":[]}]}]}"#;
+            replay::set(&c, "export.json", square);
+            replay::set(&c, "survey.json", square);
+            std::fs::write(&c.stack, format!("{MASK}{blanket}")).unwrap();
+            std::fs::remove_file(c.out()).unwrap();
+            let landing = |y: &str| {
+                let energy = "energy_ev = 1000.0";
+                let base = ELECTRON.replace(energy, &format!("{energy}\nlanding_nm = [{y}, 0.0]"));
+                std::fs::write(&c.base, base).unwrap();
+            };
+            landing("-200.0");
+            c.refused("-1,0,1,1", &["electron.beam.landing_nm", "-200", "vacuum"]);
+            landing("200.0");
+            ok(&c.import("-1,0,1,1"));
+        }
     }
 }
 
@@ -551,12 +573,20 @@ thickness_nm = 10.0
     let square = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
         "layers":[{"layer":1,"datatype":0,"polygon_count":1,"merged_area_um2":1.0,
         "polygons":[{"hull_um":[[0,0],[0,1],[1,1],[1,0]],"holes_um":[]}]}]}"#;
-    // At azimuth 315 degrees the beam leaves the corner with y > 0 > z.
-    for (name, region, azimuth) in [
-        ("edge", "-1,0,1,1", 180.0_f64),
-        ("corner", "-1,-1,1,1", 315.0),
+    // The same for a layout whose 1/0 is the triangle below its diagonal.
+    let triangle = r#"{"schema_version":1,"dbu_um":0.001,"top_cell":"TOP","truncated":false,
+        "layers":[{"layer":1,"datatype":0,"polygon_count":1,"merged_area_um2":0.5,
+        "polygons":[{"hull_um":[[0,0],[1,1],[1,0]],"holes_um":[]}]}]}"#;
+    // At azimuth 315 degrees the beam leaves the corner with y > 0 > z. At
+    // 270 degrees it runs along the edge, out of the mask by rounding. At 90
+    // degrees it touches the triangle only at its corner.
+    for (name, export, region, azimuth) in [
+        ("edge", square, "-1,0,1,1", 180.0_f64),
+        ("corner", square, "-1,-1,1,1", 315.0),
+        ("along-edge", square, "-1,0,1,1", 270.0),
+        ("slanted-corner", triangle, "-1,-1,1,1", 90.0),
     ] {
-        let c = replay::case(&format!("launch-{name}"), square, square);
+        let c = replay::case(&format!("launch-{name}"), export, export);
         std::fs::write(&c.stack, FILM).unwrap();
         let base = std::fs::read_to_string(repo("examples/layout/b_5keV_base.toml")).unwrap();
         let tilted = base.replace(

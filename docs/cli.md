@@ -152,7 +152,10 @@ is neither mapped nor ignored. The message identifies the key (such as
 `stack[1].thickness_nm`) or the layer (such as `1/0`). The importer also
 rejects an off-grid window, a base with a `[target]` table, a target of more
 than 100 000 convex pieces (counted once per film they pattern) or a generated
-input that fails to resolve, including a beam entry point in vacuum.
+input that fails to resolve, including a beam entry point in vacuum. For an
+electron point beam it also rejects a `landing_nm` in vacuum. It does not check
+where the other electron beam profiles land: `lindhard run` stops at the first
+electron that lands in vacuum.
 
 The tool must match the pin and return a complete export with
 `schema_version = 1` and `truncated = false` for the mapped layers.

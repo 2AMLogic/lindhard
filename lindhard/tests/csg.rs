@@ -454,6 +454,105 @@ fn rule_surface_start_heading_out_of_its_own_region_leaves_at_once() {
     assert_eq!((e.distance, escape(&e).1), (0.0, [0.0, -1.0, 0.0]));
 }
 
+/// The part of the slab `0 <= x <= 1` between the angles `a` and `b` (radians,
+/// `a < b < a + pi`) about the `x` axis, measured from `y` towards `z`.
+fn wedge(a: f64, b: f64) -> Csg {
+    Csg::Intersection(vec![
+        Csg::cuboid([0.0, -1.0, -1.0], [1.0; 3]),
+        Csg::half_space([0.0, a.sin(), -a.cos()], 0.0),
+        Csg::half_space([0.0, -b.sin(), b.cos()], 0.0),
+    ])
+}
+
+#[test]
+fn rule_surface_start_at_a_slanted_corner_goes_to_the_solid_ahead() {
+    let slab = || Csg::cuboid([0.0, -1.0, -1.0], [1.0; 3]);
+    let filled =
+        |mask: Csg| CsgGeometry::new(vec![si(), carbon()], vec![(mask, 0), (slab(), 1)]).unwrap();
+    // The wedge alone, in a scene of the same size.
+    let bare = |mask: Csg| {
+        let far = Csg::cuboid([2.0, -1.0, -1.0], [3.0, 1.0, 1.0]);
+        CsgGeometry::new(vec![si(), carbon()], vec![(mask, 0), (far, 1)]).unwrap()
+    };
+    let o = [0.0; 3];
+    let (sin, cos) = 7f64.to_radians().sin_cos();
+    let towards = |phi: f64| [cos, sin * phi.cos(), sin * phi.sin()];
+
+    // Wedges and directions on multiples of 45 degrees, so that flights also
+    // run in the faces, exactly or to rounding (cos 270 degrees is -2e-16).
+    // Wherever the flight starts, it ends at the back of the slab.
+    let eighth = std::f64::consts::FRAC_PI_4;
+    for a in 0..8 {
+        for width in 1..4 {
+            let g = filled(wedge(f64::from(a) * eighth, f64::from(a + width) * eighth));
+            for k in 0..8 {
+                let mut d = towards(f64::from(k) * eighth);
+                for exact in [false, true] {
+                    if exact {
+                        d = d.map(|c| if c.abs() < 1e-12 { 0.0 } else { c });
+                    }
+                    for start in 0..2 {
+                        let what = format!("{a} {width} {k} {exact} {start}");
+                        let (mut region, mut pos, mut events) = (start, o, 0);
+                        let e = loop {
+                            let e = g.exit(region, pos, d, 1e9).expect(&what);
+                            if matches!(e.outcome, ExitOutcome::Escape { .. }) {
+                                break e;
+                            }
+                            (region, pos) = enter(&e);
+                            events += 1;
+                            assert!(events <= 2, "{what}: {e:?}");
+                        };
+                        assert!(close(e.at[0], 1.0), "{what}: {e:?}");
+                        assert_eq!(escape(&e).0, Face::Back, "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    // The mask z <= y of a slanted polygon, and a flight along z.
+    let g = filled(Csg::Intersection(vec![
+        Csg::cuboid([0.0; 3], [1.0; 3]),
+        Csg::half_space([0.0, -1.0, 1.0], 0.0),
+    ]));
+    assert_eq!(g.locate(o), Some(0));
+    let d = [cos, 0.0, sin];
+    let e = g.exit(0, o, d, 1e9).unwrap();
+    assert_eq!((e.distance, enter(&e)), (0.0, (1, o)));
+    assert!(close(g.exit(1, o, d, 1e9).unwrap().distance, 1.0 / cos));
+
+    // Any wedge, also one too thin to hold a diagonal offset, and any
+    // direction.
+    let mut rng = Rng(11);
+    let mut turn = || {
+        let d = rng.dir();
+        d[2].atan2(d[1]) + std::f64::consts::PI
+    };
+    for _ in 0..2000 {
+        let (a, width, phi) = (turn(), 0.02 + 0.49 * turn(), turn());
+        let ahead = (phi - a).rem_euclid(std::f64::consts::TAU);
+        let edges = [0.0, width, std::f64::consts::TAU];
+        if edges.iter().any(|edge| (ahead - edge).abs() < 1e-3) {
+            continue;
+        }
+        let d = towards(phi);
+        let what = format!("{a} {width} {phi}");
+        let e = filled(wedge(a, a + width)).exit(0, o, d, 1e9).unwrap();
+        let alone = bare(wedge(a, a + width)).exit(0, o, d, 1e9).unwrap();
+        if ahead < width {
+            assert!(close(e.at[0], 1.0) && close(alone.at[0], 1.0), "{what}");
+            continue;
+        }
+        assert_eq!((e.distance, enter(&e)), (0.0, (1, o)), "{what}");
+        // Without a fill it escapes at once, by a surface it heads out of.
+        assert_eq!(alone.distance, 0.0, "{what}");
+        let n = escape(&alone).1;
+        assert!(close(n[0] * n[0] + n[1] * n[1] + n[2] * n[2], 1.0));
+        assert!(n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0.0, "{what}");
+    }
+}
+
 #[test]
 fn rule_surface_just_crossed_is_not_hit_again() {
     let g = abutting();

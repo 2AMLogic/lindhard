@@ -38,7 +38,9 @@
 //!    component points away from. Each plane thus gives its points to exactly
 //!    one side. The region a flight is said to start in follows the same rule:
 //!    when the flight starts on that region's surface and heads out of it, it
-//!    leaves at distance 0.
+//!    leaves at distance 0, also where its line only touches the solid, at an
+//!    edge or a corner. A start rounded to just outside a face that heads in
+//!    through it is in the region.
 //! 3. **No re-hit.** Crossings at `t <= tol` along the flight are ignored, so
 //!    a particle that has just crossed a surface and sits on it (to rounding)
 //!    does not cross it again.
@@ -710,28 +712,35 @@ impl CsgGeometry {
         self.solids.iter().position(|(c, _)| c.contains(p))
     }
 
-    /// The crossing by which a flight leaves its own `region` at its start, or
-    /// `None` when it does not (rule 2). For a flight whose region is not
-    /// inside at `t = tol`.
+    /// The outward normal of the face by which a flight leaves its own
+    /// `region` at its start, for a flight that is not in `region` at `t = tol`.
     ///
-    /// On an edge or a corner the line through `pos` may only touch the solid,
-    /// so that it has no span to take a normal from. The flight is therefore
-    /// followed from a point of the solid next to `pos`, one of the eight
-    /// offsets of [`Geometry::in_vacuum`], to the face it leaves by. That face
-    /// is within `2 tol` of the point when the flight heads out. It is farther
-    /// when a start rounded to just outside heads in at grazing incidence, and
-    /// such a flight stays in its region.
-    fn left_at_start(&self, region: usize, pos: V3, dir: V3) -> Option<(f64, u32, bool, V3)> {
+    /// On an edge or a corner the line of the flight may only touch the solid,
+    /// or run along one of its faces, so it need not cross the face it leaves
+    /// by. The segment from a point of the solid next to `pos` (one of the
+    /// eight offsets of [`Geometry::in_vacuum`]) to the point `tol` along the
+    /// flight does: it starts inside and ends outside. For a convex solid the
+    /// flight heads out of the face found this way. Where no offset gives such
+    /// a face (a wedge too thin to hold one), the surface is taken to be normal
+    /// to the flight.
+    fn normal_at_start(&self, region: usize, pos: V3, dir: V3) -> V3 {
         let csg = &self.solids[region].0;
-        (0..8).find_map(|m| {
-            let p = ownership::shifted(pos, ownership::octant(m), self.tol)?;
-            if !csg.contains(p) {
-                return None;
-            }
-            let spans = csg.spans(p, dir, 0.0);
-            let s = spans.iter().find(|s| s.t0 <= 0.0 && s.t1 > 0.0)?;
-            (s.t1 * dot(s.n1, dir) <= 2.0 * self.tol).then_some((0.0, region as u32, false, s.n1))
-        })
+        let ahead = [0, 1, 2].map(|k| pos[k] + self.tol * dir[k]);
+        (0..8)
+            .find_map(|m| {
+                let p = ownership::shifted(pos, ownership::octant(m), self.tol)?;
+                let d = sub(ahead, p);
+                let len = norm(d);
+                if len == 0.0 || !csg.contains(p) {
+                    return None;
+                }
+                csg.spans(p, scale(d, 1.0 / len), 0.0)
+                    .iter()
+                    .find(|s| s.t0 <= 0.0 && s.t1 >= 0.0)
+                    .filter(|s| s.t1 <= len && dot(s.n1, dir) > 0.0)
+                    .map(|s| s.n1)
+            })
+            .unwrap_or(dir)
     }
 }
 
@@ -775,10 +784,16 @@ impl Geometry for CsgGeometry {
         // the state of every solid at t = tol (rules 2 and 3).
         let mut events: Vec<(f64, u32, bool, V3)> = Vec::new();
         let mut inside = vec![false; n];
+        // Whether the flight enters its own region by a face that `pos` lies
+        // on to within `tol`.
+        let mut grazes = false;
         for (j, (csg, _)) in self.solids.iter().enumerate() {
             for s in csg.spans(pos, dir, tol) {
                 if s.t0 <= tol && s.t1 > tol {
                     inside[j] = true;
+                }
+                if j == region && s.t0 > tol {
+                    grazes |= -s.t0 * dot(s.n0, dir) <= tol;
                 }
                 for (t, entering, normal) in [(s.t0, true, s.n0), (s.t1, false, s.n1)] {
                     if t > tol && t <= limit + tol {
@@ -787,11 +802,16 @@ impl Geometry for CsgGeometry {
                 }
             }
         }
-        // The walk starts in the flight's own region and, if the flight heads
-        // out of it, leaves at once. Otherwise a region that is not inside is
-        // a matter of rounding.
+        // The walk starts in the flight's own region. If that region is not
+        // inside, the flight heads out of it and leaves at once, whatever face
+        // it leaves by. The one exception is rounding: a start just outside
+        // that heads in at grazing incidence meets the face beyond `tol`, and
+        // stays in its region.
         if !inside[region] {
-            events.extend(self.left_at_start(region, pos, dir));
+            if !grazes {
+                let normal = self.normal_at_start(region, pos, dir);
+                events.push((0.0, region as u32, false, normal));
+            }
             inside[region] = true;
         }
         events.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
